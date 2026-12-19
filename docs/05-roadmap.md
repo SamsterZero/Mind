@@ -23,11 +23,15 @@
 ### Phase 4 — Dialect Parity & PostgreSQL Depth
 - [x] Dialect-aware SQL lexer, formatter, diagnostics, completion catalogs, and scope resolver
 - [x] PostgreSQL TLS/SSL (`rustls`) and OS keyring (`org.freedesktop.secrets`) integration
-- [x] Schema-grouped Explorer & ERD (views, materialized views, foreign tables, functions,
-      procedures, sequences, enums/domains/composites)
+- [x] Schema-grouped Explorer & ERD (views, materialized views, foreign tables, functions, procedures, sequences, enums/domains/composites)
 - [x] SQLite & PostgreSQL maintenance actions (`ANALYZE`, `VACUUM`, `REINDEX`, `REFRESH MATERIALIZED VIEW`)
 - [x] Read-only PostgreSQL Administration views (`pg_stat_activity`, locks, sizes, index stats)
 - [x] Redesigned `Open` / `Connect` dialogs (Devicon DBMS tabs) and compact `View` popover
+
+### Phase 5 — Cross-Platform Distribution
+- [x] Linux packaging: Flatpak, RPM, Snap, and DEB (x86_64 and aarch64)
+- [x] Windows portable builds for x64 and ARM64
+- [x] Automated GitHub Actions release pipeline
 
 ---
 
@@ -37,4 +41,6 @@
 - [ ] **DuckDB** local analytics backend support
 - [ ] **MongoDB** & **Redis** inspection backends (matching upcoming tabs in `Connect`)
 - [ ] SSH tunnel support for remote network database servers
-- [ ] Release packaging (AppImage / Flatpak / AUR metadata and signed release artifacts)
+- [ ] **AppImage** packaging
+- [ ] **AUR** packaging metadata
+- [ ] Signed release artifacts
