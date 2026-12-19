@@ -1,7 +1,6 @@
 # System Architecture
 
-Mind separates GTK4 UI components, application actions/state, pure-Rust SQL/ERD services, and
-database drivers behind the object-safe `DatabaseBackend` contract.
+Mind separates GTK4 UI components, application actions and state, framework-independent Rust services, and database drivers behind an object-safe `DatabaseBackend` contract.
 
 ```mermaid
 flowchart TD
@@ -18,7 +17,7 @@ flowchart TD
     State["state.rs — AppState, ThemeManager, Stores"]
   end
 
-  subgraph Services["src/services — Pure Logic & Workers"]
+  subgraph Services["src/services — Framework-Independent Logic & Workers"]
     Sql["sql/ — Dialect Lexer, Formatter, Diagnostics, Completion, Scope"]
     Erd["erd/ — Graph Model & Sugiyama-style Layout"]
     Worker["query_service/worker.rs — DbSession Worker Thread"]
@@ -49,31 +48,43 @@ flowchart TD
 
 ## Layer Responsibilities
 
-1. **`src/ui/`**: Owns GTK4 widgets, custom Adwaita CSS (`styles.rs`), theming (`theme/` —
-   `colors.rs`, `schemes.rs`, `mod.rs`), menu popover (`app_menu.rs`, `view_menu.rs`), dialogs,
-   workspace tabs, `Settings → Appearance` (`settings_theme.rs`), and the theme-aware ERD Cairo
-   renderer. UI widgets communicate upward via callbacks and `gio::SimpleAction`s without directly
-   running database drivers.
-2. **`src/app/`**: Connects GTK actions (`database.rs`, `query/`, `browse.rs`, `transaction.rs`,
-   `maintenance.rs`, `view.rs`) to `AppState`, persists preferences (`settings.ini`), custom themes
-   (`themes/*.toml`), and keybindings, and coordinates workspace transitions cleanly.
-3. **`src/services/`**: Framework-independent pure Rust logic for SQL lexing/formatting/completion/
-   diagnostics/scope resolution, CSV delimiter/type inference, ERD graph construction/layout, and
-   the dedicated background query worker thread (`DbSession`).
-4. **`src/db/`**:
-   - `DatabaseBackend` trait defines driver capabilities (`BackendCapabilities`), schema loading,
-     SQL execution/validation/explain, transactions, table browsing/mutations, maintenance, and backup.
-   - `DriverRegistry` resolves a `ConnectionConfig` (`driver` + params) to either `SqliteBackend`
-     or `PostgresBackend`.
-   - Local SQLite persistence stores (`ConnectionStore`, `HistoryStore`, `EditorSessionStore`) track
-     saved connections, history, saved queries, and open tab state inside `$XDG_DATA_HOME/mind/mind.db`.
+1. **`src/ui/` — Presentation Layer**
+
+   Owns GTK4 widgets, custom Adwaita CSS (`styles.rs`), theming (`theme/` — `colors.rs`, `schemes.rs`, `mod.rs`), menu popovers (`app_menu.rs`, `view_menu.rs`), dialogs, workspace tabs, Settings → Appearance (`settings_theme.rs`), and the theme-aware Cairo ERD renderer.
+
+   UI components communicate with the application layer through callbacks and `gio::SimpleAction`s. They do not directly execute database drivers.
+
+2. **`src/app/` — Application Layer**
+
+   Coordinates GTK actions (`database.rs`, `query/`, `browse.rs`, `transaction.rs`, `maintenance.rs`, `view.rs`) with `AppState` and manages application workflows.
+
+   Handles preferences (`settings.ini`), custom themes (`themes/*.toml`), keyboard shortcuts, and workspace transitions.
+
+3. **`src/services/` — Service Layer**
+
+   Contains framework-independent Rust logic for SQL lexing, formatting, completion, diagnostics, and scope resolution; CSV delimiter detection and type inference; ERD graph construction and layout; and background query execution through the dedicated worker thread.
+
+   These services keep core processing logic independent of GTK widgets and database-specific implementations wherever possible.
+
+4. **`src/db/` — Database Layer**
+
+   Provides database abstraction, driver implementations, and local persistence.
+
+   - **`DatabaseBackend`:** An object-safe trait defining backend capabilities (`BackendCapabilities`), schema loading, SQL execution, validation and explain operations, transactions, table browsing and mutations, maintenance, and backup.
+   - **`DriverRegistry`:** Resolves a `ConnectionConfig` (`driver` and connection parameters) to the appropriate backend implementation, currently `SqliteBackend` or `PostgresBackend`.
+   - **Local Stores:** `ConnectionStore`, `HistoryStore`, and `EditorSessionStore` manage saved connection profiles, query history, saved queries, and editor session state. On Linux, application data is stored under `$XDG_DATA_HOME/mind/mind.db` by default.
 
 ---
 
 ## Worker Thread & Cancellation Model
 
-Long-running database work runs off the GTK main loop inside `DbSession`'s background worker thread
-(`src/services/query_service/worker.rs`). Results stream back to the GTK main context via channels
-and glib polling/dispatch, while cooperative `CancelToken` handles let the user abort active queries
-(`sqlite3_interrupt` for SQLite and PostgreSQL backend cancellation tokens for Postgres) without
-freezing the window.
+Long-running database operations execute outside the GTK main loop through the dedicated `DbSession` background worker thread (`src/services/query_service/worker.rs`).
+
+Results are delivered back to the GTK main context through channels and GLib polling/dispatch, keeping the interface responsive while database operations are running.
+
+Query cancellation uses cooperative `CancelToken` handles and backend-specific cancellation mechanisms:
+
+- **SQLite:** Uses `sqlite3_interrupt` to interrupt an active database operation.
+- **PostgreSQL:** Uses PostgreSQL backend cancellation support to request cancellation of an active query.
+
+Cancellation behavior depends on the active backend and operation. The worker and UI coordinate cancellation without blocking the GTK main loop.

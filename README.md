@@ -43,20 +43,23 @@ Choose the package matching your operating system and architecture. Windows buil
 
 ## How data and privacy work
 
-Mind runs purely as a local desktop application without telemetry or cloud sync:
+Mind runs as a local desktop application without telemetry or cloud sync.
 
-- **Application state:** Connection profiles (excluding passwords), query history, saved queries, and open workspace tabs are stored locally in `$XDG_DATA_HOME/mind/mind.db` (default `~/.local/share/mind/mind.db`).
-- **Preferences:** Theme mode, active theme selection, editor settings, zoom level, and custom shortcuts are stored in `$XDG_CONFIG_HOME/mind/settings.ini` (default `~/.config/mind/settings.ini`), and user-created themes are stored as `.toml` files in `$XDG_CONFIG_HOME/mind/themes/` (default `~/.config/mind/themes/`).
-- **Secrets:** PostgreSQL passwords are never written into config files or `mind.db`. When enabled, they are stored exclusively in the system D-Bus Secret Service (`org.freedesktop.secrets`).
+- **Application state:** Connection profiles (excluding passwords), query history, saved queries, and open workspace tabs are stored locally. On Linux, the default database location is `~/.local/share/mind/mind.db`, configurable through `$XDG_DATA_HOME`.
+- **Preferences:** On Linux, theme mode, active theme selection, editor settings, zoom level, and custom shortcuts are stored in `~/.config/mind/settings.ini`, configurable through `$XDG_CONFIG_HOME`. User-created themes are stored in `~/.config/mind/themes/`.
+- **Secrets:** PostgreSQL passwords are not written into application configuration files or `mind.db`. On Linux, when Secret Service integration is available and enabled, credentials are stored in the system D-Bus Secret Service (`org.freedesktop.secrets`).
 - **Transport security:** PostgreSQL connections use `rustls` with configurable SSL modes (`prefer`, `require`, `verify-ca`, `verify-full`, `disable`) and optional PEM Root CA paths.
 
-See [Data Security & Privacy](docs/03-data-security-and-privacy.md) for the full trust model.
+Storage locations and credential integration are platform-dependent. See [Data Security & Privacy](docs/03-data-security-and-privacy.md) for the full trust model.
 
 ## Getting started
 
 ### Download a release
 
-Visit the [GitHub Releases](https://github.com/SamsterZero/Mind/releases) page to download a prebuilt package for your platform.
+Visit the [GitHub Releases](https://github.com/SamsterZero/Mind/releases) page and download the package matching your platform and architecture.
+
+- **Linux:** Install the downloaded Flatpak, RPM, Snap, or DEB package using the appropriate package manager or software installer.
+- **Windows:** Extract the portable ZIP archive and launch the Mind executable.
 
 ### Build from source
 
