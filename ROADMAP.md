@@ -4,8 +4,8 @@ Mind is an editor-centric native Android SQL client built with Kotlin and Jetpac
 
 ## Overview
 
-- **Current Milestone:** Phase 1 — SQL Editor (Hardening & CI)
-- **Immediate Next Milestone:** Phase 2 — SQL Execution (SQLite connectivity & query runner)
+- **Current Milestone:** Phase 2 — SQL Execution (SQLite connectivity & query runner)
+- **Immediate Next Milestone:** Phase 3 — Database Workspace (multi-tab editor & schema explorer)
 - **Known Technical Debt:**
   - `TextDocument.fromString` performs an $O(N)$ newline scan on `Dispatchers.Default` per edit; for multi-megabyte scripts, incremental line-offset splicing or a rope/piece-table will be needed.
   - `app/build.gradle.kts` currently sets `minSdk = 37` (from initial commit `2f128a2`); `editor.core` and `SqlEditor` do not require API 37-only APIs, so lowering `minSdk` to API 29 (Android 10+) should be evaluated explicitly in a dedicated compatibility PR.
@@ -51,10 +51,11 @@ Mind is an editor-centric native Android SQL client built with Kotlin and Jetpac
 
 | Item | Status | Priority | Dependencies | Acceptance Criteria | Milestone |
 |---|---|---|---|---|---|
-| SQLite database file open/create & connection interface | Planned | P0 | Phase 1 editor | Clean interface between editor and database layer; open/create local SQLite `.db` files | Phase 2 |
-| Statement execution, cancellation & transaction handling | Planned | P0 | SQLite integration | Execute selected/full SQL statements off the main thread; support cancellation and explicit transactions | Phase 2 |
-| Parameterized query support | Planned | P1 | SQLite integration | Bind `?`, `:name`, `@name` parameters safely | Phase 2 |
-| Query results table, execution timing & error reporting | Planned | P0 | Statement execution | Scrollable results table handling large result sets, execution duration display, and SQLite error/offset reporting | Phase 2 |
+| SQLite database file open/create & connection interface | Done | P0 | Phase 1 editor | `SqlExecutor` interface + `SqliteExecutor` open/create `.db` files and `:memory:` DBs; `DatabaseSelectorDialog` wired | Phase 2 |
+| Statement execution, cancellation & transaction handling | Done | P0 | SQLite integration | `SqlStatementSplitter` + `SqliteExecutor` execute scripts on `Dispatchers.IO` with `CancellationSignal` and explicit transactions | Phase 2 |
+| Parameterized query support | In Progress | P1 | SQLite integration | `SqlStatementSplitter.bindParameters` tested for `?`, `?1`, `:name`, `@name`, `$name`; UI parameter input dialog deferred | Phase 2 |
+| Query results table, execution timing & error reporting | Done | P0 | Statement execution | `QueryResultsPanel` shows scrollable table, distinct `NULL` styling, execution duration, and SQLite error offset | Phase 2 |
+| On-device `SqliteExecutor` integration verification | In Progress | P0 | Connected device/emulator | Verify end-to-end `SQLiteDatabase` queries, cancellation, and transactions on Android hardware/emulator | Phase 2 |
 
 ---
 

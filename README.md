@@ -2,7 +2,7 @@
 
 An editor-centric native Android SQL client built with Kotlin and Jetpack Compose.
 
-**Current Status:** Phase 1 — Custom SQL Editor (hardening & CI). See [ROADMAP.md](ROADMAP.md) for milestones, dependencies, and upcoming work.
+**Current Status:** Phase 2 — SQL Execution (SQLite connectivity, statement splitting, and results table). See [ROADMAP.md](ROADMAP.md) for milestones, dependencies, and upcoming work.
 
 ## Implemented Capabilities
 
@@ -13,6 +13,7 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 - **Smart Editing:** auto-indentation on newline, context-aware bracket/quote auto-pairing & skip-over, word/line selection, indent/outdent, indentation-preserving `-- ` line commenting, and line duplication
 - **Hardware Keyboard Shortcuts** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, `Ctrl/Cmd+F`, `Ctrl/Cmd+H`, `Ctrl/Cmd+L`, `Ctrl/Cmd+/`, `Ctrl/Cmd+D`, `Tab`, `Shift+Tab`)
 - **Thread-Safe File-Backed Persistence:** `Mutex`-serialized draft, cursor selection, and `EditorPreferences` recovery across rotation and process death without Activity `Bundle` bloat
+- **SQLite Execution & Results:** `SqlExecutor` / `SqliteExecutor` with `CancellationSignal`, multi-statement transaction wrapping, `SqlStatementSplitter`, `DatabaseSelectorDialog` (`.db` files & `:memory:`), and collapsible `QueryResultsPanel` with distinct `NULL` rendering and timing
 
 ## Tech Stack
 
@@ -53,6 +54,7 @@ Pull requests to `main` and pushes to `main` / `feat/**` are validated by [Andro
 - [Development Roadmap](ROADMAP.md)
 - [Wiki Home](docs/wiki/Home.md)
 - [Editor Architecture](docs/wiki/Editor-Architecture.md)
+- [Database Execution](docs/wiki/Database-Execution.md)
 - [Keyboard Shortcuts](docs/wiki/Keyboard-Shortcuts.md)
 - [ADR 0001: Editor Architecture](docs/adr/0001-editor-architecture.md)
 - [ADR 0002: Draft Persistence & Background Lexing](docs/adr/0002-draft-persistence-and-background-lexing.md)
