@@ -81,5 +81,6 @@ class Phase1EditorFeaturesTest {
         assertTrue(SmartEditHelper.shouldAutoClose("WHERE x = '", 10, '\''))
         assertFalse(SmartEditHelper.shouldAutoClose("(abc", 0, '('))
         assertTrue(SmartEditHelper.shouldAutoClose("COUNT(", 5, '('))
+        assertTrue(SmartEditHelper.shouldAutoClose("SELECT [", 7, '['))
     }
 }

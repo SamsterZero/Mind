@@ -23,6 +23,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     val textFieldState: TextFieldState get() = session.textFieldState
+    val isRestoring: StateFlow<Boolean> get() = session.isRestoring
     val benchmarkTextFieldState: StateFlow<TextFieldState?> get() = session.benchmarkTextFieldState
     val highlightSnapshot: StateFlow<HighlightSnapshot> get() = session.highlightSnapshot
     val cursorPosition: StateFlow<TextPosition> get() = session.cursorPosition

@@ -69,6 +69,7 @@ import com.mysteriouszero.mind.editor.core.SmartEditHelper
 fun SqlEditor(
     state: TextFieldState,
     highlightSnapshot: State<HighlightSnapshot>,
+    enabled: Boolean = true,
     preferences: EditorPreferences = EditorPreferences(),
     searchMatches: State<List<SearchMatch>> = remember { mutableStateOf(emptyList()) },
     activeMatchIndex: State<Int> = remember { mutableIntStateOf(-1) },
@@ -246,6 +247,7 @@ fun SqlEditor(
         ) {
             BasicTextField(
                 state = state,
+                enabled = enabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(verticalScroll),

@@ -49,6 +49,9 @@ class EditorSession(
 
     val textFieldState: TextFieldState = TextFieldState(initialText = INITIAL_SQL)
 
+    private val _isRestoring = MutableStateFlow(true)
+    val isRestoring: StateFlow<Boolean> = _isRestoring.asStateFlow()
+
     private val _benchmarkTextFieldState = MutableStateFlow<TextFieldState?>(null)
     val benchmarkTextFieldState: StateFlow<TextFieldState?> = _benchmarkTextFieldState.asStateFlow()
 
@@ -91,27 +94,31 @@ class EditorSession(
     init {
         restoreDraftAndPreferences()
         observeTextForHighlighting()
-        observeTextForAutoSave()
+        observeTextAndSelectionForAutoSave()
         observeSelectionForCursor()
         observeSearchMatches()
     }
 
     private fun restoreDraftAndPreferences() {
         scope.launch {
-            val loadedPrefs = draftRepository.loadPreferences()
-            _preferences.value = loadedPrefs
+            try {
+                val loadedPrefs = draftRepository.loadPreferences()
+                _preferences.value = loadedPrefs
 
-            val saved = draftRepository.loadDraft()
-            if (saved != null) {
-                textFieldState.edit {
-                    replace(0, length, saved.text)
-                    selection = TextRange(
-                        saved.selectionStart.coerceIn(0, length),
-                        saved.selectionEnd.coerceIn(0, length),
-                    )
+                val saved = draftRepository.loadDraft()
+                if (saved != null) {
+                    textFieldState.edit {
+                        replace(0, length, saved.text)
+                        selection = TextRange(
+                            saved.selectionStart.coerceIn(0, length),
+                            saved.selectionEnd.coerceIn(0, length),
+                        )
+                    }
                 }
+            } finally {
+                isRestored = true
+                _isRestoring.value = false
             }
-            isRestored = true
         }
     }
 
@@ -120,13 +127,15 @@ class EditorSession(
             snapshotFlow {
                 val bench = _benchmarkTextFieldState.value
                 val active = bench ?: textFieldState
-                Triple(bench != null, active.text.toString(), highlightRevision.incrementAndGet())
+                Triple(bench != null, active.text, highlightRevision.incrementAndGet())
             }
-                .distinctUntilChanged { old, new -> old.first == new.first && old.second == new.second }
-                .mapLatest { (isBenchmark, text, rev) ->
+                .distinctUntilChanged { old, new ->
+                    old.first == new.first && old.second == new.second
+                }
+                .mapLatest { (isBenchmark, textSeq, rev) ->
                     withContext(defaultDispatcher) {
                         val highlighter = if (isBenchmark) benchmarkHighlighter else userHighlighter
-                        val doc = TextDocument.fromString(text)
+                        val doc = TextDocument.fromString(textSeq.toString())
                         val stats = highlighter.update(doc)
                         highlighter.snapshot(doc, stats, revision = rev)
                     }
@@ -139,14 +148,16 @@ class EditorSession(
         }
     }
 
-    private fun observeTextForAutoSave() {
+    private fun observeTextAndSelectionForAutoSave() {
         scope.launch {
-            snapshotFlow { textFieldState.text.toString() }
+            snapshotFlow {
+                textFieldState.text to textFieldState.selection
+            }
                 .distinctUntilChanged()
                 .debounce(500L)
-                .collectLatest { text ->
+                .collectLatest { (textSeq, sel) ->
                     if (!isRestored) return@collectLatest
-                    val sel = textFieldState.selection
+                    val text = withContext(ioDispatcher) { textSeq.toString() }
                     draftRepository.saveDraft(
                         DraftDocument(
                             text = text,
@@ -174,16 +185,16 @@ class EditorSession(
     private fun observeSearchMatches() {
         scope.launch {
             combine(
-                snapshotFlow { activeState.text.toString() }.distinctUntilChanged(),
+                snapshotFlow { activeState.text }.distinctUntilChanged(),
                 _findQuery,
                 _matchCase,
                 _isFindVisible,
-            ) { text, query, caseSensitive, visible ->
+            ) { textSeq, query, caseSensitive, visible ->
                 if (!visible || query.isEmpty()) {
                     emptyList()
                 } else {
                     withContext(defaultDispatcher) {
-                        FindReplaceEngine.findAll(text, query, caseSensitive)
+                        FindReplaceEngine.findAll(textSeq, query, caseSensitive)
                     }
                 }
             }
@@ -232,6 +243,7 @@ class EditorSession(
     }
 
     fun findNext() {
+        if (_isRestoring.value) return
         val matches = FindReplaceEngine.findAll(activeState.text, _findQuery.value, _matchCase.value)
         _searchMatches.value = matches
         if (matches.isEmpty()) {
@@ -244,6 +256,7 @@ class EditorSession(
     }
 
     fun findPrevious() {
+        if (_isRestoring.value) return
         val matches = FindReplaceEngine.findAll(activeState.text, _findQuery.value, _matchCase.value)
         _searchMatches.value = matches
         if (matches.isEmpty()) {
@@ -256,6 +269,7 @@ class EditorSession(
     }
 
     fun replaceCurrent() {
+        if (_isRestoring.value) return
         val query = _findQuery.value
         if (query.isEmpty()) return
         val replacement = _replaceQuery.value
@@ -284,6 +298,7 @@ class EditorSession(
     }
 
     fun replaceAll() {
+        if (_isRestoring.value) return
         val query = _findQuery.value
         if (query.isEmpty()) return
         val replacement = _replaceQuery.value
@@ -312,6 +327,7 @@ class EditorSession(
     }
 
     fun indentSelection() {
+        if (_isRestoring.value) return
         val prefs = _preferences.value
         activeState.edit {
             val res = EditorBufferOps.indent(asCharSequence(), selection.min, selection.max, prefs)
@@ -325,6 +341,7 @@ class EditorSession(
     }
 
     fun outdentSelection() {
+        if (_isRestoring.value) return
         val prefs = _preferences.value
         activeState.edit {
             val res = EditorBufferOps.outdent(asCharSequence(), selection.min, selection.max, prefs)
@@ -338,6 +355,7 @@ class EditorSession(
     }
 
     fun toggleLineComment() {
+        if (_isRestoring.value) return
         activeState.edit {
             val res = EditorBufferOps.toggleLineComment(asCharSequence(), selection.min, selection.max)
             val edit = res.edit ?: return@edit
@@ -350,6 +368,7 @@ class EditorSession(
     }
 
     fun duplicateCurrentLine() {
+        if (_isRestoring.value) return
         activeState.edit {
             val res = EditorBufferOps.duplicateLine(asCharSequence(), selection.end)
             val edit = res.edit ?: return@edit
@@ -362,6 +381,7 @@ class EditorSession(
     }
 
     fun selectCurrentLine() {
+        if (_isRestoring.value) return
         activeState.edit {
             val sel = EditorBufferOps.selectLine(asCharSequence(), selection.end)
             selection = TextRange(sel.start.coerceIn(0, length), sel.end.coerceIn(0, length))
@@ -370,9 +390,10 @@ class EditorSession(
 
     fun flushDraft() {
         if (!isRestored) return
-        val text = textFieldState.text.toString()
+        val textSeq = textFieldState.text
         val sel = textFieldState.selection
         scope.launch(NonCancellable) {
+            val text = withContext(ioDispatcher) { textSeq.toString() }
             draftRepository.saveDraft(
                 DraftDocument(
                     text = text,
@@ -399,6 +420,7 @@ class EditorSession(
     }
 
     fun toggleBenchmark5kLines() {
+        if (_isRestoring.value) return
         if (_benchmarkTextFieldState.value != null) {
             _benchmarkTextFieldState.value = null
             return

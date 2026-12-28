@@ -22,6 +22,12 @@ class EditorViewModelTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             queue.addLast(block)
         }
+
+        fun runAll() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
     }
 
     @Test
@@ -115,6 +121,128 @@ class EditorViewModelTest {
             session.toggleBenchmark5kLines()
             assertEquals(null, session.benchmarkTextFieldState.value)
             assertEquals("SELECT 'keep me';", session.textFieldState.text.toString())
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `isRestoring blocks edits until initial draft restoration completes`() {
+        val tempDir = Files.createTempDirectory("mind_vm_restore_race").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val seedRepo = DocumentDraftRepository(tempDir, ioDispatcher = Dispatchers.Unconfined)
+            kotlinx.coroutines.runBlocking {
+                seedRepo.saveDraft(
+                    com.mysteriouszero.mind.feature.editor.data.DraftDocument(
+                        text = "SELECT 'restored';",
+                        selectionStart = 7,
+                        selectionEnd = 17,
+                    ),
+                )
+            }
+
+            val pausedIo = PausedDispatcher()
+            val repo = DocumentDraftRepository(tempDir, ioDispatcher = pausedIo)
+            val session = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = pausedIo,
+                scope = scope,
+            )
+
+            assertTrue(session.isRestoring.value)
+            val beforeText = session.textFieldState.text.toString()
+            // Commands invoked while restoring must be ignored so restoration isn't raced
+            session.toggleLineComment()
+            assertEquals(beforeText, session.textFieldState.text.toString())
+
+            pausedIo.runAll()
+            assertTrue(!session.isRestoring.value)
+            assertEquals("SELECT 'restored';", session.textFieldState.text.toString())
+            assertEquals(TextRange(7, 17), session.textFieldState.selection)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `cursor selection changes persist and restore without text edits`() {
+        val tempDir = Files.createTempDirectory("mind_vm_sel_persist").toFile()
+        val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = DocumentDraftRepository(tempDir, ioDispatcher = Dispatchers.Unconfined)
+            val s1 = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope1,
+            )
+            s1.textFieldState.edit {
+                replace(0, length, "SELECT id, name FROM users;")
+                selection = TextRange(7, 9)
+            }
+            s1.flushDraft()
+
+            // Move selection without changing text
+            s1.textFieldState.edit {
+                selection = TextRange(11, 15)
+            }
+            s1.flushDraft()
+
+            val s2 = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope2,
+            )
+            assertEquals("SELECT id, name FROM users;", s2.textFieldState.text.toString())
+            assertEquals(TextRange(11, 15), s2.textFieldState.selection)
+        } finally {
+            scope1.cancel()
+            scope2.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `search navigation wraparound and replaceCurrent work with SQL comments and strings`() {
+        val tempDir = Files.createTempDirectory("mind_vm_search").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = DocumentDraftRepository(tempDir, ioDispatcher = Dispatchers.Unconfined)
+            val session = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope,
+            )
+            session.textFieldState.edit {
+                replace(0, length, "-- select\nSELECT 'select' FROM t;")
+                selection = TextRange(0)
+            }
+            session.openFind(showReplace = true)
+            session.updateFindQuery("select")
+
+            session.findNext()
+            assertEquals(TextRange(3, 9), session.textFieldState.selection)
+            session.findNext()
+            assertEquals(TextRange(10, 16), session.textFieldState.selection)
+            session.findNext()
+            assertEquals(TextRange(18, 24), session.textFieldState.selection)
+            // Wrap around to first match
+            session.findNext()
+            assertEquals(TextRange(3, 9), session.textFieldState.selection)
+            // Previous wraps back to last match
+            session.findPrevious()
+            assertEquals(TextRange(18, 24), session.textFieldState.selection)
+
+            session.updateReplaceQuery("PICK")
+            session.replaceCurrent()
+            assertEquals("-- select\nSELECT 'PICK' FROM t;", session.textFieldState.text.toString())
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()
