@@ -220,4 +220,43 @@ class ErdLayoutEngineTest {
         )
         assertTrue(fit.scale in 0.35f..1.5f)
     }
+
+    @Test
+    fun `clamping near canvas boundary keeps connectors attached to valid entity edges`() {
+        val users = tableNode("users", DatabaseObjectField("id", "INTEGER", isPrimaryKey = true))
+        val orders = tableNode(
+            "orders",
+            DatabaseObjectField("id", "INTEGER", isPrimaryKey = true),
+            DatabaseObjectField("user_id", "INTEGER", nullable = false),
+        )
+        val diagram = SchemaDiagram(
+            tables = listOf(users, orders),
+            relationships = listOf(
+                SchemaRelationship(
+                    fromEntityId = orders.entityId,
+                    toEntityId = users.entityId,
+                    fromTable = "orders",
+                    fromColumns = listOf("user_id"),
+                    toTable = "users",
+                    toColumns = listOf("id"),
+                    cardinality = RelationshipCardinality.ONE_TO_MANY,
+                    isFromOptional = false,
+                ),
+            ),
+        )
+
+        val clamped = ErdLayoutEngine.clampPosition(ErdPoint(-120f, -45f))
+        assertEquals(ErdPoint(0f, 0f), clamped)
+
+        val positions = mapOf(users.entityId to clamped, orders.entityId to ErdPoint(350f, 20f))
+        val rects = ErdLayoutEngine.buildRects(diagram, positions, metrics)
+        val routes = ErdLayoutEngine.computeConnectorRoutes(diagram, rects, metrics)
+
+        assertEquals(1, routes.size)
+        val route = routes.first()
+        assertEquals(350f, route.waypoints.first().x)
+        assertEquals(metrics.cardWidth, route.waypoints.last().x)
+        assertEquals(ErdEndSymbol.MANDATORY_MANY, route.startSymbol)
+        assertEquals(ErdEndSymbol.MANDATORY_ONE, route.endSymbol)
+    }
 }

@@ -3,8 +3,8 @@ package com.mysteriouszero.mind.feature.database.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
@@ -114,9 +115,10 @@ fun ErdDiagramSheet(
 
     var positions by remember { mutableStateOf<Map<String, ErdPoint>>(emptyMap()) }
     var hasFittedInitial by remember { mutableStateOf(false) }
+    var isDraggingEntity by remember { mutableStateOf(false) }
 
     LaunchedEffect(diagram, savedPositions) {
-        if (diagram != null && diagram.tables.isNotEmpty()) {
+        if (!isDraggingEntity && diagram != null && diagram.tables.isNotEmpty()) {
             val reconciled = ErdLayoutEngine.reconcilePositions(diagram, savedPositions, metrics)
             positions = reconciled
             if (!hasFittedInitial && viewportSize.width > 0 && viewportSize.height > 0) {
@@ -466,38 +468,84 @@ fun ErdDiagramSheet(
                                 .offset { IntOffset(rect.x.roundToInt(), rect.y.roundToInt()) }
                                 .width(cardWidthDp)
                                 .pointerInput(node.entityId) {
-                                    detectTapGestures(
-                                        onTap = {
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        var totalDelta = Offset.Zero
+                                        var dragging = false
+                                        var cancelledByMultiTouch = false
+
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressedCount = event.changes.count { it.pressed }
+                                            if (pressedCount > 1) {
+                                                // Yield to parent two-finger pinch/pan gesture
+                                                cancelledByMultiTouch = true
+                                                if (dragging) {
+                                                    isDraggingEntity = false
+                                                    onSavePositions(positions)
+                                                }
+                                                break
+                                            }
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                            if (!change.pressed) {
+                                                break
+                                            }
+                                            // Note: change.positionChange() is already in the card's local
+                                            // (diagram) coordinate space because Compose applies the parent
+                                            // graphicsLayer scale inverse before delivering pointer events.
+                                            val delta = change.positionChange()
+                                            totalDelta += delta
+                                            if (!dragging && totalDelta.getDistance() > touchSlop) {
+                                                dragging = true
+                                                isDraggingEntity = true
+                                                selectedEntityId = node.entityId
+                                                // Apply accumulated slop delta once so the card stays attached
+                                                val current = positions[node.entityId]
+                                                if (current != null) {
+                                                    val updated = ErdLayoutEngine.clampPosition(
+                                                        ErdPoint(
+                                                            x = current.x + totalDelta.x,
+                                                            y = current.y + totalDelta.y,
+                                                        ),
+                                                    )
+                                                    positions = positions.toMutableMap().apply {
+                                                        put(node.entityId, updated)
+                                                    }
+                                                }
+                                                change.consume()
+                                            } else if (dragging) {
+                                                change.consume()
+                                                if (delta != Offset.Zero) {
+                                                    val current = positions[node.entityId]
+                                                    if (current != null) {
+                                                        val updated = ErdLayoutEngine.clampPosition(
+                                                            ErdPoint(
+                                                                x = current.x + delta.x,
+                                                                y = current.y + delta.y,
+                                                            ),
+                                                        )
+                                                        positions = positions.toMutableMap().apply {
+                                                            put(node.entityId, updated)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (dragging) {
+                                            isDraggingEntity = false
+                                            onSavePositions(positions)
+                                        } else if (!cancelledByMultiTouch) {
                                             if (selectedEntityId == node.entityId) {
                                                 onNavigateToTable(node.obj)
                                             } else {
                                                 selectedEntityId = node.entityId
                                             }
-                                        },
-                                    )
-                                }
-                                .pointerInput(node.entityId, scale) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            selectedEntityId = node.entityId
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val current = positions[node.entityId] ?: return@detectDragGestures
-                                            val updated = ErdLayoutEngine.clampPosition(
-                                                ErdPoint(
-                                                    x = current.x + dragAmount.x / scale,
-                                                    y = current.y + dragAmount.y / scale,
-                                                ),
-                                            )
-                                            positions = positions.toMutableMap().apply {
-                                                put(node.entityId, updated)
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            onSavePositions(positions)
-                                        },
-                                    )
+                                        }
+                                    }
                                 },
                         )
                     }
