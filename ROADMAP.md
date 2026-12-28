@@ -30,7 +30,7 @@ Long-term database targets (not commitments to implement every engine immediatel
 
 ## Overview
 
-- **Current Milestone:** Phase 4 — Productivity & SQL Intelligence (Query history/saved queries, CSV/JSON import & export, and pluggable SQL language intelligence implemented)
+- **Current Milestone:** Phase 4 — Productivity & SQL Intelligence (Query history/saved queries, CSV/JSON import & export, pluggable SQL language intelligence, Index Explorer/Management, ER Diagrams, SQL Beautify, and SQL Uglify/Minify implemented)
 - **Immediate Next Milestone:** Phase 5 — Relational Database Expansion (plus pending on-device verification from Phases 1–2)
 - **Known Technical Debt:**
   - `TextDocument.fromString` performs an $O(N)$ newline scan on `Dispatchers.Default` per edit; for multi-megabyte scripts, incremental line-offset splicing or a rope/piece-table will be needed.
@@ -113,7 +113,12 @@ Build a mobile-first workspace around capability-driven drivers, without assumin
 |---|---|---|---|---|---|
 | Query history & saved queries | Done | P1 | Phase 2 & Phase 3 | Searchable query history and reusable saved query library per connection/engine | Phase 4 |
 | CSV/JSON import & export where supported | Done | P1 | Phase 2 & Phase 3 | Export query results/objects to CSV/JSON and import data for engines that support it | Phase 4 |
-| Pluggable language intelligence (completion, diagnostics, formatting) | Done | P1 | Phase 1 language extension points & Phase 2 metadata | Dialect-aware keyword/function/object autocomplete, bracket matching, diagnostics, and formatting | Phase 4 |
+| Pluggable language intelligence (completion, diagnostics, formatting) | Done | P1 | Phase 1 language extension points & Phase 2 metadata | Dialect-aware keyword/function/object autocomplete, bracket matching, diagnostics, and baseline formatting | Phase 4 |
+| Index Explorer | Done | P1 | Phase 2 metadata contracts & Phase 3 Object explorer | Capability-gated index inspection (`DatabaseIndexProvider`, `PRAGMA index_list`/`index_info` in SQLite) listing indexes per parent table with indexed columns, uniqueness, origin/partial metadata, and `definitionSql` without assuming SQL indexes for NoSQL engines | Phase 4 |
+| Index Management | Done | P1 | Phase 4 Index Explorer & `DatabaseCapabilities` | Capability-gated index creation and deletion (`DatabaseIndexManager`, `CREATE INDEX` / `DROP INDEX`) with configurable name, target table, ordered columns, uniqueness, and optional `WHERE` filter; validates inputs, requires confirmation before destructive drop, and refreshes schema/index metadata on success; disabled for engines without index management | Phase 4 |
+| ER Diagrams (ERD) | Done | P2 | Phase 3 Object explorer & relationship metadata | Capability-gated visual schema diagrams (`DatabaseDiagramProvider`, `ErdDiagramSheet`, `PRAGMA foreign_key_list` in SQLite) showing tables, columns, primary/foreign keys, relationship lines & cardinality, tap navigation to schema objects, and schema-change refresh; omitted or adapted for non-relational/NoSQL engines | Phase 4 |
+| SQL Beautify | Done | P1 | Phase 1 `editor.core` & Phase 4 language intelligence | Pure-Kotlin, dialect-aware token-based formatter (`SqlBeautifyOptions`, no regex replacements) with configurable indentation, line breaks, and keyword casing, preserving comments, string literals, and quoted identifiers; supports undo and selection-only formatting without mutating the query unless explicitly applied | Phase 4 |
+| SQL Uglify / Minify | Done | P2 | Phase 4 language intelligence | Pure-Kotlin, dialect-aware token-based minifier (`SqlUglifyOptions`, no regex replacements) that removes unnecessary whitespace and line breaks while preserving string literals, quoted identifiers, and query semantics, with configurable comment handling (strip vs preserve); supports undo and selection-only formatting without mutating the query unless explicitly applied | Phase 4 |
 
 ---
 

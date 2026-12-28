@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
@@ -13,6 +14,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
@@ -21,6 +23,7 @@ import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
+import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
 import java.util.concurrent.Executors
@@ -61,6 +64,9 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     val savedQueries: StateFlow<List<SavedQuery>> get() = session.savedQueries
     val isImportingData: StateFlow<Boolean> get() = session.isImportingData
     val lastImportResult: StateFlow<DataImportResult?> get() = session.lastImportResult
+    val indexes: StateFlow<List<DatabaseIndexInfo>> get() = session.indexes
+    val schemaDiagram: StateFlow<SchemaDiagram?> get() = session.schemaDiagram
+    val isLoadingDiagram: StateFlow<Boolean> get() = session.isLoadingDiagram
 
     fun runSql(fullText: CharSequence, selectionStart: Int, selectionEnd: Int) =
         session.runSql(fullText, selectionStart, selectionEnd)
@@ -100,6 +106,9 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         csvOptions: CsvImportOptions = CsvImportOptions(),
     ) = session.importObjectData(obj, format, content, atomicity, csvOptions)
     fun clearImportResult() = session.clearImportResult()
+    fun loadSchemaDiagram() = session.loadSchemaDiagram()
+    fun createIndex(request: CreateIndexRequest) = session.createIndex(request)
+    fun dropIndex(indexName: String) = session.dropIndex(indexName)
 
     override fun onCleared() {
         // Cancel any active SQLite query immediately on the main thread, then close

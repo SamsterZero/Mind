@@ -122,6 +122,51 @@ class SqlLanguageIntelligenceTest {
     }
 
     @Test
+    fun `beautify supports configurable keyword casing and comma placement`() {
+        val raw = "SELECT id, name FROM [select] WHERE active = 1;"
+        val lower = intel.beautify(
+            raw,
+            SqlBeautifyOptions(
+                keywordCasing = SqlKeywordCasing.LOWERCASE,
+                breakBeforeComma = true,
+            ),
+        )
+        assertEquals(
+            "select id\n, name\nfrom [select]\nwhere active = 1;",
+            lower,
+        )
+
+        val preserved = intel.beautify(
+            "SeLeCt id FrOm users;",
+            SqlBeautifyOptions(
+                keywordCasing = SqlKeywordCasing.PRESERVE,
+                breakMajorClauses = false,
+            ),
+        )
+        assertEquals("SeLeCt id FrOm users;", preserved)
+    }
+
+    @Test
+    fun `uglify compacts whitespace and handles comments according to options`() {
+        val raw = """
+            -- header comment
+            SELECT   id,  'a   b', [from table] /* inline */
+            FROM   users
+            WHERE  id = 1 AND status = 'ok';
+        """.trimIndent()
+
+        val stripped = intel.uglify(raw, SqlUglifyOptions(preserveComments = false))
+        assertEquals(
+            "SELECT id,'a   b',[from table] FROM users WHERE id=1 AND status='ok';",
+            stripped,
+        )
+
+        val kept = intel.uglify(raw, SqlUglifyOptions(preserveComments = true))
+        assertTrue(kept.startsWith("-- header comment\nSELECT id,'a   b',[from table] /* inline */ FROM users"))
+        assertTrue(kept.endsWith("WHERE id=1 AND status='ok';"))
+    }
+
+    @Test
     fun `bracket matcher finds matching pair and ignores strings`() {
         val sql = "SELECT COUNT(id) FROM users WHERE name = '(x)'"
         val openIdx = sql.indexOf('(')

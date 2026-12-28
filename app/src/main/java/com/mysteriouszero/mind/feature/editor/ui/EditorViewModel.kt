@@ -10,6 +10,8 @@ import com.mysteriouszero.mind.editor.core.EditorDiagnostic
 import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.SearchMatch
+import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
+import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
 import java.io.File
@@ -45,6 +47,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val completionItems: StateFlow<List<CompletionItem>> get() = session.completionItems
     val diagnostics: StateFlow<List<EditorDiagnostic>> get() = session.diagnostics
     val bracketMatch: StateFlow<BracketMatch?> get() = session.bracketMatch
+    val beautifyOptions: StateFlow<SqlBeautifyOptions> get() = session.beautifyOptions
+    val uglifyOptions: StateFlow<SqlUglifyOptions> get() = session.uglifyOptions
 
     fun updatePreferences(newPreferences: EditorPreferences) = session.updatePreferences(newPreferences)
     fun openFind(showReplace: Boolean = false) = session.openFind(showReplace)
@@ -81,6 +85,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun applyCompletion(item: CompletionItem) = session.applyCompletion(item)
     fun dismissCompletions() = session.dismissCompletions()
     fun formatDocument() = session.formatDocument()
+    fun beautifySelectionOrDocument(options: SqlBeautifyOptions = beautifyOptions.value) =
+        session.beautifySelectionOrDocument(options)
+    fun uglifySelectionOrDocument(options: SqlUglifyOptions = uglifyOptions.value) =
+        session.uglifySelectionOrDocument(options)
+    fun updateBeautifyOptions(options: SqlBeautifyOptions) = session.updateBeautifyOptions(options)
+    fun updateUglifyOptions(options: SqlUglifyOptions) = session.updateUglifyOptions(options)
     fun loadSqlInActiveTab(sql: String) = session.loadSqlInActiveTab(sql)
 
     override fun onCleared() {

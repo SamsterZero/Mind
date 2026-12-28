@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteProgram
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
@@ -15,8 +16,12 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCategory
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDataProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDiagramProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDriver
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexManager
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
@@ -27,6 +32,10 @@ import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
+import com.mysteriouszero.mind.feature.database.domain.RelationshipCardinality
+import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
+import com.mysteriouszero.mind.feature.database.domain.SchemaRelationship
+import com.mysteriouszero.mind.feature.database.domain.SchemaTableNode
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
@@ -50,7 +59,12 @@ import kotlinx.coroutines.withContext
  */
 class SqliteExecutor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : SqlExecutor, DatabaseMetadataProvider, DatabaseDataProvider {
+) : SqlExecutor,
+    DatabaseMetadataProvider,
+    DatabaseDataProvider,
+    DatabaseIndexProvider,
+    DatabaseIndexManager,
+    DatabaseDiagramProvider {
 
     override val engine: DatabaseEngine = SqliteDriver.engine
     override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
@@ -675,6 +689,229 @@ class SqliteExecutor(
         }
     }
 
+    override suspend fun listIndexes(tableName: String?): List<DatabaseIndexInfo> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock emptyList()
+            readIndexesLocked(db, tableName)
+        }
+    }
+
+    override suspend fun createIndex(request: CreateIndexRequest): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            val idxName = request.indexName.trim()
+            val tblName = request.tableName.trim()
+            val cols = request.columns.map { it.trim() }.filter { it.isNotEmpty() }
+            if (idxName.isEmpty()) {
+                return@withLock Result.failure(IllegalArgumentException("Index name must not be blank."))
+            }
+            if (tblName.isEmpty()) {
+                return@withLock Result.failure(IllegalArgumentException("Target table must not be blank."))
+            }
+            if (cols.isEmpty()) {
+                return@withLock Result.failure(IllegalArgumentException("Select at least one column to index."))
+            }
+            try {
+                val sql = buildString {
+                    append("CREATE ")
+                    if (request.isUnique) append("UNIQUE ")
+                    append("INDEX ")
+                    if (request.ifNotExists) append("IF NOT EXISTS ")
+                    append(quoteIdentifier(idxName))
+                    append(" ON ")
+                    append(quoteIdentifier(tblName))
+                    append(" (")
+                    append(cols.joinToString(", ") { quoteIdentifier(it) })
+                    append(")")
+                    val where = request.whereClause?.trim()
+                    if (!where.isNullOrEmpty()) {
+                        append(" WHERE ")
+                        append(where)
+                    }
+                }
+                db.execSQL(sql)
+                Result.success(Unit)
+            } catch (e: SQLiteException) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    override suspend fun dropIndex(indexName: String, ifExists: Boolean): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            val cleanName = indexName.trim()
+            if (cleanName.isEmpty()) {
+                return@withLock Result.failure(IllegalArgumentException("Index name must not be blank."))
+            }
+            try {
+                val sql = buildString {
+                    append("DROP INDEX ")
+                    if (ifExists) append("IF EXISTS ")
+                    append(quoteIdentifier(cleanName))
+                }
+                db.execSQL(sql)
+                Result.success(Unit)
+            } catch (e: SQLiteException) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    override suspend fun loadSchemaDiagram(): SchemaDiagram = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock SchemaDiagram(emptyList(), emptyList())
+            val tableNames = ArrayList<String>()
+            db.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    cursor.getString(0)?.let { tableNames.add(it) }
+                }
+            }
+
+            val nodes = ArrayList<SchemaTableNode>(tableNames.size)
+            val relationships = ArrayList<SchemaRelationship>()
+
+            for (tblName in tableNames) {
+                val quoted = quoteIdentifier(tblName)
+                val fields = readTableFields(db, tblName)
+                val rowCount = try {
+                    db.rawQuery("SELECT COUNT(*) FROM $quoted", null).use { c ->
+                        if (c.moveToFirst()) c.getLong(0) else null
+                    }
+                } catch (_: SQLiteException) {
+                    null
+                }
+                nodes.add(
+                    SchemaTableNode(
+                        obj = DatabaseObject(name = tblName, kind = DatabaseObjectKind.TABLE),
+                        fields = fields,
+                        rowCountEstimate = rowCount,
+                    ),
+                )
+
+                val uniqueColumnSets = readIndexesLocked(db, tblName)
+                    .filter { it.isUnique }
+                    .map { it.columns.toSet() }
+                    .toSet()
+                val pkSet = fields.filter { it.isPrimaryKey }.map { it.name }.toSet()
+
+                val fkGroups = LinkedHashMap<Int, MutableList<FkRow>>()
+                db.rawQuery("PRAGMA foreign_key_list($quoted)", null).use { fkCursor ->
+                    while (fkCursor.moveToNext()) {
+                        val fkId = fkCursor.getInt(0)
+                        val seq = fkCursor.getInt(1)
+                        val targetTable = fkCursor.getString(2) ?: continue
+                        val fromCol = fkCursor.getString(3) ?: continue
+                        val toCol = fkCursor.getString(4).orEmpty()
+                        val onUpdate = fkCursor.getString(5)
+                        val onDelete = fkCursor.getString(6)
+                        fkGroups.getOrPut(fkId) { ArrayList() }.add(
+                            FkRow(seq, targetTable, fromCol, toCol, onUpdate, onDelete),
+                        )
+                    }
+                }
+
+                for (group in fkGroups.values) {
+                    val ordered = group.sortedBy { it.seq }
+                    val first = ordered.first()
+                    val fromCols = ordered.map { it.fromCol }
+                    val toCols = ordered.map { it.toCol }
+                    val fromSet = fromCols.toSet()
+                    val cardinality = if (fromSet == pkSet || fromSet in uniqueColumnSets) {
+                        RelationshipCardinality.ONE_TO_ONE
+                    } else {
+                        RelationshipCardinality.ONE_TO_MANY
+                    }
+                    relationships.add(
+                        SchemaRelationship(
+                            fromTable = tblName,
+                            fromColumns = fromCols,
+                            toTable = first.targetTable,
+                            toColumns = toCols,
+                            cardinality = cardinality,
+                            onUpdate = first.onUpdate,
+                            onDelete = first.onDelete,
+                        ),
+                    )
+                }
+            }
+
+            SchemaDiagram(tables = nodes, relationships = relationships)
+        }
+    }
+
+    private data class FkRow(
+        val seq: Int,
+        val targetTable: String,
+        val fromCol: String,
+        val toCol: String,
+        val onUpdate: String?,
+        val onDelete: String?,
+    )
+
+    private fun readIndexesLocked(db: SQLiteDatabase, tableName: String?): List<DatabaseIndexInfo> {
+        val targetTables = if (tableName != null) {
+            listOf(tableName)
+        } else {
+            val list = ArrayList<String>()
+            db.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    cursor.getString(0)?.let { list.add(it) }
+                }
+            }
+            list
+        }
+
+        val indexes = ArrayList<DatabaseIndexInfo>()
+        for (tbl in targetTables) {
+            val quotedTbl = quoteIdentifier(tbl)
+            db.rawQuery("PRAGMA index_list($quotedTbl)", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val idxName = cursor.getString(1) ?: continue
+                    val isUnique = cursor.getInt(2) != 0
+                    val origin = if (cursor.columnCount > 3) cursor.getString(3) else null
+                    val isPartial = cursor.columnCount > 4 && cursor.getInt(4) != 0
+
+                    val cols = ArrayList<String>()
+                    db.rawQuery("PRAGMA index_info(${quoteIdentifier(idxName)})", null).use { infoCursor ->
+                        while (infoCursor.moveToNext()) {
+                            infoCursor.getString(2)?.let { cols.add(it) }
+                        }
+                    }
+
+                    var defSql: String? = null
+                    db.rawQuery(
+                        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+                        arrayOf(idxName),
+                    ).use { sqlCursor ->
+                        if (sqlCursor.moveToFirst()) {
+                            defSql = sqlCursor.getString(0)
+                        }
+                    }
+
+                    indexes.add(
+                        DatabaseIndexInfo(
+                            name = idxName,
+                            tableName = tbl,
+                            columns = cols,
+                            isUnique = isUnique,
+                            origin = origin,
+                            isPartial = isPartial,
+                            definitionSql = defSql,
+                        ),
+                    )
+                }
+            }
+        }
+        return indexes
+    }
+
     private fun resolveWhereClause(
         db: SQLiteDatabase,
         obj: DatabaseObject,
@@ -744,6 +981,9 @@ object SqliteDriver : DatabaseDriver {
         supportsDataBrowsing = true,
         supportsDataMutation = true,
         supportsAtomicBatchImport = true,
+        supportsIndexInspection = true,
+        supportsIndexManagement = true,
+        supportsSchemaDiagram = true,
     )
 
     override fun createExecutor(): SqlExecutor = SqliteExecutor()

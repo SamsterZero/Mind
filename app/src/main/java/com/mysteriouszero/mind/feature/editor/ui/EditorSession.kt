@@ -14,7 +14,9 @@ import com.mysteriouszero.mind.editor.core.IncrementalHighlighter
 import com.mysteriouszero.mind.editor.core.LanguageIntelligenceProvider
 import com.mysteriouszero.mind.editor.core.SchemaCompletionSource
 import com.mysteriouszero.mind.editor.core.SearchMatch
+import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
 import com.mysteriouszero.mind.editor.core.SqlLanguageIntelligence
+import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
 import com.mysteriouszero.mind.editor.core.TextDocument
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
@@ -131,6 +133,12 @@ class EditorSession(
 
     private val _bracketMatch = MutableStateFlow<BracketMatch?>(null)
     val bracketMatch: StateFlow<BracketMatch?> = _bracketMatch.asStateFlow()
+
+    private val _beautifyOptions = MutableStateFlow(SqlBeautifyOptions())
+    val beautifyOptions: StateFlow<SqlBeautifyOptions> = _beautifyOptions.asStateFlow()
+
+    private val _uglifyOptions = MutableStateFlow(SqlUglifyOptions())
+    val uglifyOptions: StateFlow<SqlUglifyOptions> = _uglifyOptions.asStateFlow()
 
     @Volatile
     private var isRestored = false
@@ -406,19 +414,50 @@ class EditorSession(
         _completionItems.value = emptyList()
     }
 
+    fun updateBeautifyOptions(options: SqlBeautifyOptions) {
+        _beautifyOptions.value = options
+    }
+
+    fun updateUglifyOptions(options: SqlUglifyOptions) {
+        _uglifyOptions.value = options
+    }
+
     fun formatDocument() {
+        beautifySelectionOrDocument()
+    }
+
+    fun beautifySelectionOrDocument(options: SqlBeautifyOptions = _beautifyOptions.value) {
         if (_isRestoring.value) return
-        val state = activeState
         val prefs = _preferences.value
-        val formatted = languageIntelligence.format(
-            text = state.text,
-            tabSize = prefs.tabSize,
-            useSpaces = prefs.useSpaces,
-        )
-        if (formatted == state.text.toString()) return
+        val resolved = options.copy(tabSize = prefs.tabSize, useSpaces = prefs.useSpaces)
+        applyTextTransform { target ->
+            languageIntelligence.beautify(target, resolved)
+        }
+    }
+
+    fun uglifySelectionOrDocument(options: SqlUglifyOptions = _uglifyOptions.value) {
+        if (_isRestoring.value) return
+        applyTextTransform { target ->
+            languageIntelligence.uglify(target, options)
+        }
+    }
+
+    private inline fun applyTextTransform(transform: (CharSequence) -> String) {
+        val state = activeState
+        val sel = state.selection
+        val hasSelection = !sel.collapsed && sel.min < sel.max
+        val start = if (hasSelection) sel.min.coerceIn(0, state.text.length) else 0
+        val end = if (hasSelection) sel.max.coerceIn(start, state.text.length) else state.text.length
+        val slice = state.text.subSequence(start, end)
+        val transformed = transform(slice)
+        if (transformed == slice.toString()) return
         state.edit {
-            replace(0, length, formatted)
-            selection = TextRange(formatted.length)
+            replace(start, end, transformed)
+            selection = if (hasSelection) {
+                TextRange(start, start + transformed.length)
+            } else {
+                TextRange(transformed.length)
+            }
         }
     }
 

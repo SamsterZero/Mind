@@ -359,11 +359,19 @@ class SqlLanguageIntelligence(
         text: CharSequence,
         tabSize: Int,
         useSpaces: Boolean,
+    ): String = beautify(
+        text = text,
+        options = SqlBeautifyOptions(tabSize = tabSize, useSpaces = useSpaces),
+    )
+
+    override fun beautify(
+        text: CharSequence,
+        options: SqlBeautifyOptions,
     ): String {
         val raw = text.toString()
         if (raw.isBlank()) return raw
 
-        val indentUnit = if (useSpaces) " ".repeat(tabSize.coerceIn(1, 8)) else "\t"
+        val indentUnit = if (options.useSpaces) " ".repeat(options.tabSize.coerceIn(1, 8)) else "\t"
         val tokens = tokenizeForFormatting(raw)
         if (tokens.isEmpty()) return raw
 
@@ -383,25 +391,31 @@ class SqlLanguageIntelligence(
                     } else {
                         null
                     }
-                    val formattedWord = if (upper in dialect.keywords || upper in dialect.functions) {
-                        upper
-                    } else {
-                        tok.text
-                    }
+                    val formattedWord = applyKeywordCasing(tok.text, options.keywordCasing)
 
-                    if (twoWordClause != null && twoWordClause in MAJOR_TWO_WORD_CLAUSES) {
+                    if (options.breakMajorClauses &&
+                        twoWordClause != null &&
+                        twoWordClause in MAJOR_TWO_WORD_CLAUSES
+                    ) {
+                        val casedFirst = applyKeywordCasing(tok.text, options.keywordCasing)
+                        val casedSecond = applyKeywordCasing(tokens[i + 1].text, options.keywordCasing)
+                        val casedTwoWord = "$casedFirst $casedSecond"
                         if (sb.isNotEmpty() && !endsWithNewline(sb)) {
                             sb.append('\n')
                             appendIndent(sb, indentUnit, indentLevel)
                         }
-                        sb.append(twoWordClause)
+                        sb.append(casedTwoWord)
                         needSpace = true
-                        prevToken = FormatToken(FormatTokenType.WORD, twoWordClause)
+                        prevToken = FormatToken(FormatTokenType.WORD, casedTwoWord)
                         i += 2
                         continue
                     }
 
-                    if (upper in MAJOR_CLAUSE_KEYWORDS && sb.isNotEmpty() && !endsWithNewline(sb)) {
+                    if (options.breakMajorClauses &&
+                        upper in MAJOR_CLAUSE_KEYWORDS &&
+                        sb.isNotEmpty() &&
+                        !endsWithNewline(sb)
+                    ) {
                         sb.append('\n')
                         appendIndent(sb, indentUnit, indentLevel)
                         needSpace = false
@@ -454,8 +468,15 @@ class SqlLanguageIntelligence(
                             needSpace = true
                         }
                         "," -> {
-                            sb.append(',')
-                            needSpace = true
+                            if (options.breakBeforeComma) {
+                                sb.append('\n')
+                                appendIndent(sb, indentUnit, indentLevel)
+                                sb.append(", ")
+                                needSpace = false
+                            } else {
+                                sb.append(',')
+                                needSpace = true
+                            }
                         }
                         ";" -> {
                             sb.append(';')
@@ -482,6 +503,77 @@ class SqlLanguageIntelligence(
         }
 
         return sb.toString().trim()
+    }
+
+    override fun uglify(
+        text: CharSequence,
+        options: SqlUglifyOptions,
+    ): String {
+        val raw = text.toString()
+        if (raw.isBlank()) return ""
+
+        val tokens = tokenizeForFormatting(raw)
+        if (tokens.isEmpty()) return ""
+
+        val sb = StringBuilder(raw.length)
+        var prevEmitted: FormatToken? = null
+        var endedWithLineComment = false
+
+        for (tok in tokens) {
+            when (tok.type) {
+                FormatTokenType.LINE_COMMENT -> {
+                    if (!options.preserveComments) continue
+                    if (sb.isNotEmpty() && !endedWithLineComment) {
+                        sb.append(' ')
+                    }
+                    sb.append(tok.text.trimEnd())
+                    sb.append('\n')
+                    prevEmitted = tok
+                    endedWithLineComment = true
+                }
+                FormatTokenType.BLOCK_COMMENT -> {
+                    if (!options.preserveComments) continue
+                    if (sb.isNotEmpty() && !endedWithLineComment && needsSeparatorBetween(prevEmitted, tok)) {
+                        sb.append(' ')
+                    }
+                    sb.append(tok.text)
+                    prevEmitted = tok
+                    endedWithLineComment = false
+                }
+                else -> {
+                    if (sb.isNotEmpty() && !endedWithLineComment && needsSeparatorBetween(prevEmitted, tok)) {
+                        sb.append(' ')
+                    }
+                    sb.append(tok.text)
+                    prevEmitted = tok
+                    endedWithLineComment = false
+                }
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun applyKeywordCasing(word: String, casing: SqlKeywordCasing): String {
+        val upper = word.uppercase()
+        if (upper !in dialect.keywords && upper !in dialect.functions) {
+            return word
+        }
+        return when (casing) {
+            SqlKeywordCasing.UPPERCASE -> upper
+            SqlKeywordCasing.LOWERCASE -> word.lowercase()
+            SqlKeywordCasing.PRESERVE -> word
+        }
+    }
+
+    private fun needsSeparatorBetween(prev: FormatToken?, next: FormatToken): Boolean {
+        if (prev == null) return false
+        if (prev.type == FormatTokenType.PUNCTUATION && next.type == FormatTokenType.PUNCTUATION) {
+            return false
+        }
+        if (prev.type == FormatTokenType.PUNCTUATION || next.type == FormatTokenType.PUNCTUATION) {
+            return false
+        }
+        return true
     }
 
     private fun findPreviousWord(text: CharSequence, offset: Int): String? {

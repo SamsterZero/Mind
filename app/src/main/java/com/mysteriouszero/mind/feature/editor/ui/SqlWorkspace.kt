@@ -75,6 +75,9 @@ import com.mysteriouszero.mind.editor.core.CompletionItem
 import com.mysteriouszero.mind.editor.core.CompletionKind
 import com.mysteriouszero.mind.editor.core.EditorCommand
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
+import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
+import com.mysteriouszero.mind.editor.core.SqlKeywordCasing
+import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchange
@@ -85,6 +88,7 @@ import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.ui.DatabaseExplorerSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
 import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
+import com.mysteriouszero.mind.feature.database.ui.ErdDiagramSheet
 import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
 import com.mysteriouszero.mind.feature.database.ui.QueryLibrarySheet
 import com.mysteriouszero.mind.feature.database.ui.QueryResultsPanel
@@ -120,6 +124,8 @@ fun SqlWorkspace(
     val completionItems by editorViewModel.completionItems.collectAsState()
     val diagnosticsState = editorViewModel.diagnostics.collectAsState()
     val bracketMatchState = editorViewModel.bracketMatch.collectAsState()
+    val beautifyOptions by editorViewModel.beautifyOptions.collectAsState()
+    val uglifyOptions by editorViewModel.uglifyOptions.collectAsState()
     val activeConnection by databaseViewModel.activeConnection.collectAsState()
     val availableDatabases by databaseViewModel.availableDatabases.collectAsState()
     val isExecuting by databaseViewModel.isExecuting.collectAsState()
@@ -138,9 +144,14 @@ fun SqlWorkspace(
     val savedQueries by databaseViewModel.savedQueries.collectAsState()
     val isImportingData by databaseViewModel.isImportingData.collectAsState()
     val lastImportResult by databaseViewModel.lastImportResult.collectAsState()
+    val indexes by databaseViewModel.indexes.collectAsState()
+    val schemaDiagram by databaseViewModel.schemaDiagram.collectAsState()
+    val isLoadingDiagram by databaseViewModel.isLoadingDiagram.collectAsState()
     var showDbSelector by remember { mutableStateOf(false) }
     var showExplorer by remember { mutableStateOf(false) }
+    var showErd by remember { mutableStateOf(false) }
     var showQueryLibrary by remember { mutableStateOf(false) }
+    var showFormatOptions by remember { mutableStateOf(false) }
     var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
     var pendingExportPayload by remember { mutableStateOf<String?>(null) }
     var pendingImportRequest by remember { mutableStateOf<PendingImportRequest?>(null) }
@@ -398,10 +409,22 @@ fun SqlWorkspace(
                                 Text("Comment")
                             }
                             TextButton(
-                                onClick = { editorViewModel.formatDocument() },
+                                onClick = { editorViewModel.beautifySelectionOrDocument() },
                                 enabled = !isRestoring,
                             ) {
-                                Text("Format")
+                                Text("Beautify")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.uglifySelectionOrDocument() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Uglify")
+                            }
+                            TextButton(
+                                onClick = { showFormatOptions = true },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Format...")
                             }
                             TextButton(
                                 onClick = { editorViewModel.selectCurrentLine() },
@@ -588,10 +611,51 @@ fun SqlWorkspace(
                     pendingImportRequest = PendingImportRequest(obj, format, atomicity, csvOptions)
                     openImportLauncher.launch(arrayOf("*/*"))
                 },
+                indexes = indexes,
+                onOpenErd = {
+                    showExplorer = false
+                    databaseViewModel.loadSchemaDiagram()
+                    showErd = true
+                },
+                onCreateIndex = databaseViewModel::createIndex,
+                onDropIndex = databaseViewModel::dropIndex,
                 onDismiss = {
                     showExplorer = false
                     databaseViewModel.closeDataBrowser()
                 },
+            )
+        }
+
+        if (showErd) {
+            ErdDiagramSheet(
+                connectionName = activeConnection?.displayName ?: "No DB",
+                diagram = schemaDiagram,
+                isLoading = isLoadingDiagram,
+                onRefresh = databaseViewModel::loadSchemaDiagram,
+                onNavigateToTable = { tableObj ->
+                    showErd = false
+                    databaseViewModel.inspectObject(tableObj)
+                    showExplorer = true
+                },
+                onDismiss = { showErd = false },
+            )
+        }
+
+        if (showFormatOptions) {
+            SqlFormatOptionsDialog(
+                initialBeautify = beautifyOptions,
+                initialUglify = uglifyOptions,
+                onApplyBeautify = { opts ->
+                    editorViewModel.updateBeautifyOptions(opts)
+                    editorViewModel.beautifySelectionOrDocument(opts)
+                    showFormatOptions = false
+                },
+                onApplyUglify = { opts ->
+                    editorViewModel.updateUglifyOptions(opts)
+                    editorViewModel.uglifySelectionOrDocument(opts)
+                    showFormatOptions = false
+                },
+                onDismiss = { showFormatOptions = false },
             )
         }
 
@@ -872,6 +936,116 @@ private data class PendingImportRequest(
     val atomicity: ImportAtomicityPolicy,
     val csvOptions: CsvImportOptions,
 )
+
+@Composable
+private fun SqlFormatOptionsDialog(
+    initialBeautify: SqlBeautifyOptions,
+    initialUglify: SqlUglifyOptions,
+    onApplyBeautify: (SqlBeautifyOptions) -> Unit,
+    onApplyUglify: (SqlUglifyOptions) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var keywordCasing by remember { mutableStateOf(initialBeautify.keywordCasing) }
+    var breakMajorClauses by remember { mutableStateOf(initialBeautify.breakMajorClauses) }
+    var breakBeforeComma by remember { mutableStateOf(initialBeautify.breakBeforeComma) }
+    var preserveCommentsOnUglify by remember { mutableStateOf(initialUglify.preserveComments) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("SQL Formatting Options") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Beautify Keyword Casing", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (casing in SqlKeywordCasing.entries) {
+                        val label = when (casing) {
+                            SqlKeywordCasing.UPPERCASE -> "UPPER"
+                            SqlKeywordCasing.LOWERCASE -> "lower"
+                            SqlKeywordCasing.PRESERVE -> "Keep"
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            tonalElevation = if (keywordCasing == casing) 4.dp else 1.dp,
+                            color = if (keywordCasing == casing) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier.clickable { keywordCasing = casing },
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { breakMajorClauses = !breakMajorClauses },
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = breakMajorClauses,
+                        onCheckedChange = { breakMajorClauses = it },
+                    )
+                    Text("Break major clauses onto new lines", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { breakBeforeComma = !breakBeforeComma },
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = breakBeforeComma,
+                        onCheckedChange = { breakBeforeComma = it },
+                    )
+                    Text("Break before commas", style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+                Text("Uglify / Minify", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { preserveCommentsOnUglify = !preserveCommentsOnUglify },
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = preserveCommentsOnUglify,
+                        onCheckedChange = { preserveCommentsOnUglify = it },
+                    )
+                    Text("Preserve SQL comments when minifying", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        onApplyUglify(SqlUglifyOptions(preserveComments = preserveCommentsOnUglify))
+                    },
+                ) {
+                    Text("Uglify")
+                }
+                TextButton(
+                    onClick = {
+                        onApplyBeautify(
+                            initialBeautify.copy(
+                                keywordCasing = keywordCasing,
+                                breakMajorClauses = breakMajorClauses,
+                                breakBeforeComma = breakBeforeComma,
+                            ),
+                        )
+                    },
+                ) {
+                    Text("Beautify")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
 
 @Composable
 private fun AutocompleteSuggestionStrip(

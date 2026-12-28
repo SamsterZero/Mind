@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.ui
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
@@ -10,8 +11,12 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCategory
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDataProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDiagramProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseExecutor
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexManager
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
@@ -22,6 +27,10 @@ import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
+import com.mysteriouszero.mind.feature.database.domain.RelationshipCardinality
+import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
+import com.mysteriouszero.mind.feature.database.domain.SchemaRelationship
+import com.mysteriouszero.mind.feature.database.domain.SchemaTableNode
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
@@ -568,6 +577,104 @@ class DatabaseSessionTest {
             session.openDataBrowser(tableObj)
             assertEquals("Browse boom", session.dataOperationError.value)
             assertFalse(session.isLoadingData.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `index explorer management and schema diagram refresh via capabilities`() {
+        val tempDir = Files.createTempDirectory("mind_db_idx_erd").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val usersObj = DatabaseObject("users", DatabaseObjectKind.TABLE)
+            val ordersObj = DatabaseObject("orders", DatabaseObjectKind.TABLE)
+            val indexList = mutableListOf(
+                DatabaseIndexInfo(
+                    name = "idx_orders_user",
+                    tableName = "orders",
+                    columns = listOf("user_id"),
+                    isUnique = false,
+                    origin = "c",
+                ),
+            )
+
+            val executor = object :
+                DatabaseExecutor,
+                DatabaseMetadataProvider,
+                DatabaseIndexProvider,
+                DatabaseIndexManager,
+                DatabaseDiagramProvider {
+                override val engine = SqliteDriver.engine
+                override val capabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun open(config: ConnectionConfig) =
+                    DatabaseConnectionInfo("mem", "mem", ":memory:", true).also { _active.value = it }
+
+                override suspend fun close() = Unit
+
+                override suspend fun listObjects() = listOf(usersObj, ordersObj)
+
+                override suspend fun listIndexes(tableName: String?) =
+                    if (tableName == null) indexList.toList() else indexList.filter { it.tableName == tableName }
+
+                override suspend fun createIndex(request: CreateIndexRequest): Result<Unit> {
+                    indexList.add(
+                        DatabaseIndexInfo(
+                            name = request.indexName,
+                            tableName = request.tableName,
+                            columns = request.columns,
+                            isUnique = request.isUnique,
+                            origin = "c",
+                        ),
+                    )
+                    return Result.success(Unit)
+                }
+
+                override suspend fun dropIndex(indexName: String, ifExists: Boolean): Result<Unit> {
+                    indexList.removeAll { it.name == indexName }
+                    return Result.success(Unit)
+                }
+
+                override suspend fun loadSchemaDiagram() = SchemaDiagram(
+                    tables = listOf(
+                        SchemaTableNode(usersObj, listOf(DatabaseObjectField("id", "INTEGER", isPrimaryKey = true))),
+                        SchemaTableNode(ordersObj, listOf(DatabaseObjectField("user_id", "INTEGER"))),
+                    ),
+                    relationships = listOf(
+                        SchemaRelationship(
+                            fromTable = "orders",
+                            fromColumns = listOf("user_id"),
+                            toTable = "users",
+                            toColumns = listOf("id"),
+                            cardinality = RelationshipCardinality.ONE_TO_MANY,
+                        ),
+                    ),
+                )
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = true)
+            assertEquals(1, session.indexes.value.size)
+
+            session.loadSchemaDiagram()
+            assertEquals(2, session.schemaDiagram.value?.tables?.size)
+            assertEquals(1, session.schemaDiagram.value?.relationships?.size)
+
+            session.createIndex(
+                CreateIndexRequest(
+                    indexName = "idx_users_id",
+                    tableName = "users",
+                    columns = listOf("id"),
+                    isUnique = true,
+                ),
+            )
+            assertEquals(2, session.indexes.value.size)
+
+            session.dropIndex("idx_users_id")
+            assertEquals(1, session.indexes.value.size)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

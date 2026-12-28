@@ -28,6 +28,9 @@ data class DatabaseCapabilities(
     val supportsDataBrowsing: Boolean = false,
     val supportsDataMutation: Boolean = false,
     val supportsAtomicBatchImport: Boolean = false,
+    val supportsIndexInspection: Boolean = false,
+    val supportsIndexManagement: Boolean = false,
+    val supportsSchemaDiagram: Boolean = false,
 )
 
 sealed interface ConnectionConfig {
@@ -77,6 +80,75 @@ data class DatabaseObjectDetails(
 interface DatabaseMetadataProvider {
     suspend fun listObjects(): List<DatabaseObject>
     suspend fun describeObject(obj: DatabaseObject): DatabaseObjectDetails? = null
+}
+
+data class DatabaseIndexInfo(
+    val name: String,
+    val tableName: String,
+    val columns: List<String>,
+    val isUnique: Boolean,
+    val origin: String? = null,
+    val isPartial: Boolean = false,
+    val definitionSql: String? = null,
+)
+
+data class CreateIndexRequest(
+    val indexName: String,
+    val tableName: String,
+    val columns: List<String>,
+    val isUnique: Boolean = false,
+    val ifNotExists: Boolean = true,
+    val whereClause: String? = null,
+)
+
+/**
+ * Optional capability interface for drivers that expose structured index metadata.
+ */
+interface DatabaseIndexProvider {
+    suspend fun listIndexes(tableName: String? = null): List<DatabaseIndexInfo>
+}
+
+/**
+ * Optional capability interface for drivers that support creating and dropping indexes.
+ */
+interface DatabaseIndexManager {
+    suspend fun createIndex(request: CreateIndexRequest): Result<Unit>
+    suspend fun dropIndex(indexName: String, ifExists: Boolean = true): Result<Unit>
+}
+
+enum class RelationshipCardinality {
+    ONE_TO_ONE,
+    ONE_TO_MANY,
+    MANY_TO_MANY,
+}
+
+data class SchemaRelationship(
+    val fromTable: String,
+    val fromColumns: List<String>,
+    val toTable: String,
+    val toColumns: List<String>,
+    val cardinality: RelationshipCardinality = RelationshipCardinality.ONE_TO_MANY,
+    val onUpdate: String? = null,
+    val onDelete: String? = null,
+)
+
+data class SchemaTableNode(
+    val obj: DatabaseObject,
+    val fields: List<DatabaseObjectField>,
+    val rowCountEstimate: Long? = null,
+)
+
+data class SchemaDiagram(
+    val tables: List<SchemaTableNode>,
+    val relationships: List<SchemaRelationship>,
+)
+
+/**
+ * Optional capability interface for relational/schema-graph drivers that expose
+ * tables, keys, and relationships for ER diagram visualization.
+ */
+interface DatabaseDiagramProvider {
+    suspend fun loadSchemaDiagram(): SchemaDiagram
 }
 
 sealed interface DataValue {

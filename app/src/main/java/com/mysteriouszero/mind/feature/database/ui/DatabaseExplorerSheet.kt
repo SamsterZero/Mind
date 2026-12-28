@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
@@ -67,6 +69,7 @@ import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
@@ -102,6 +105,10 @@ fun DatabaseExplorerSheet(
     onDismissImportResult: () -> Unit = {},
     onExportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
     onImportObject: ((DatabaseObject, DataExchangeFormat, ImportAtomicityPolicy, CsvImportOptions) -> Unit)? = null,
+    indexes: List<DatabaseIndexInfo> = emptyList(),
+    onOpenErd: (() -> Unit)? = null,
+    onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
+    onDropIndex: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -148,6 +155,10 @@ fun DatabaseExplorerSheet(
                     onImportObject = onImportObject?.let {
                         { obj, fmt -> pendingImportDialog = obj to fmt }
                     },
+                    indexes = indexes,
+                    onOpenErd = onOpenErd,
+                    onCreateIndex = onCreateIndex,
+                    onDropIndex = onDropIndex,
                 )
             }
         }
@@ -304,6 +315,10 @@ private fun ObjectExplorerContent(
     isImportingData: Boolean = false,
     onExportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
     onImportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
+    indexes: List<DatabaseIndexInfo> = emptyList(),
+    onOpenErd: (() -> Unit)? = null,
+    onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
+    onDropIndex: ((String) -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -323,8 +338,15 @@ private fun ObjectExplorerContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        IconButton(onClick = onRefresh) {
-            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh schema")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (capabilities.supportsSchemaDiagram && onOpenErd != null) {
+                IconButton(onClick = onOpenErd) {
+                    Icon(Icons.Rounded.AccountTree, contentDescription = "ER Diagram")
+                }
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh schema")
+            }
         }
     }
 
@@ -414,11 +436,14 @@ private fun ObjectExplorerContent(
                             details = selectedDetails,
                             capabilities = capabilities,
                             supportsSql = engine.defaultQueryLanguage.startsWith("sql"),
+                            indexes = indexes,
                             onBrowse = { onBrowseObject(obj) },
                             onInsertName = { onInsertName(obj.name) },
                             onGenerateQuery = { onGenerateQuery(obj) },
                             onExport = onExportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
                             onImport = onImportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
+                            onCreateIndex = onCreateIndex,
+                            onDropIndex = onDropIndex,
                         )
                     }
                 }
@@ -433,12 +458,17 @@ private fun ObjectDetailsPanel(
     details: DatabaseObjectDetails,
     capabilities: DatabaseCapabilities,
     supportsSql: Boolean,
+    indexes: List<DatabaseIndexInfo> = emptyList(),
     onBrowse: () -> Unit,
     onInsertName: () -> Unit,
     onGenerateQuery: () -> Unit,
     onExport: ((DataExchangeFormat) -> Unit)? = null,
     onImport: ((DataExchangeFormat) -> Unit)? = null,
+    onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
+    onDropIndex: ((String) -> Unit)? = null,
 ) {
+    var showCreateIndexDialog by remember { mutableStateOf(false) }
+    var indexPendingDrop by remember { mutableStateOf<String?>(null) }
     Surface(
         shape = MaterialTheme.shapes.small,
         tonalElevation = 2.dp,
@@ -494,6 +524,93 @@ private fun ObjectDetailsPanel(
                 if (supportsSql && details.obj.kind != DatabaseObjectKind.INDEX) {
                     OutlinedButton(onClick = onGenerateQuery) {
                         Text("SELECT")
+                    }
+                }
+            }
+            if (details.obj.kind == DatabaseObjectKind.INDEX && capabilities.supportsIndexInspection) {
+                val indexInfo = indexes.firstOrNull { it.name == details.obj.name }
+                if (indexInfo != null) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Text(
+                        text = buildString {
+                            append("Table: ${indexInfo.tableName}")
+                            if (indexInfo.isUnique) append(" • UNIQUE")
+                            if (indexInfo.isPartial) append(" • PARTIAL")
+                            indexInfo.origin?.let { append(" • $it") }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    indexInfo.definitionSql?.let { sql ->
+                        Text(
+                            text = sql,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (capabilities.supportsIndexManagement && onDropIndex != null && indexInfo.origin != "pk") {
+                        OutlinedButton(onClick = { indexPendingDrop = indexInfo.name }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Drop Index")
+                        }
+                    }
+                }
+            }
+            if (details.obj.kind == DatabaseObjectKind.TABLE && capabilities.supportsIndexInspection) {
+                val tableIndexes = indexes.filter { it.tableName == details.obj.name }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Indexes (${tableIndexes.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (capabilities.supportsIndexManagement && onCreateIndex != null) {
+                        TextButton(onClick = { showCreateIndexDialog = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("Create Index")
+                        }
+                    }
+                }
+                for (idx in tableIndexes) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = buildString {
+                                    append(idx.name)
+                                    if (idx.isUnique) append(" [UNIQUE]")
+                                    if (idx.isPartial) append(" [PARTIAL]")
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                            Text(
+                                text = "(${idx.columns.joinToString(", ")})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (capabilities.supportsIndexManagement && onDropIndex != null && idx.origin != "pk") {
+                            IconButton(
+                                onClick = { indexPendingDrop = idx.name },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Drop ${idx.name}",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -576,6 +693,149 @@ private fun ObjectDetailsPanel(
             }
         }
     }
+
+    if (showCreateIndexDialog && onCreateIndex != null) {
+        CreateIndexDialog(
+            tableName = details.obj.name,
+            availableColumns = details.fields.map { it.name },
+            onConfirm = { request ->
+                showCreateIndexDialog = false
+                onCreateIndex(request)
+            },
+            onDismiss = { showCreateIndexDialog = false },
+        )
+    }
+
+    indexPendingDrop?.let { targetIndex ->
+        AlertDialog(
+            onDismissRequest = { indexPendingDrop = null },
+            title = { Text("Drop index") },
+            text = { Text("Drop index '$targetIndex'? This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = targetIndex
+                        indexPendingDrop = null
+                        onDropIndex?.invoke(name)
+                    },
+                ) {
+                    Text("Drop", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { indexPendingDrop = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CreateIndexDialog(
+    tableName: String,
+    availableColumns: List<String>,
+    onConfirm: (CreateIndexRequest) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var indexName by remember { mutableStateOf("idx_${tableName}_") }
+    var selectedColumns by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isUnique by remember { mutableStateOf(false) }
+    var whereClause by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Index on $tableName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = indexName,
+                    onValueChange = { indexName = it },
+                    label = { Text("Index name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Columns (tap in order):",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 150.dp),
+                ) {
+                    for (col in availableColumns) {
+                        val order = selectedColumns.indexOf(col)
+                        val checked = order >= 0
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedColumns = if (checked) {
+                                        selectedColumns - col
+                                    } else {
+                                        selectedColumns + col
+                                    }
+                                },
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = {
+                                    selectedColumns = if (it) {
+                                        selectedColumns + col
+                                    } else {
+                                        selectedColumns - col
+                                    }
+                                },
+                            )
+                            Text(
+                                text = if (checked) "$col (#${order + 1})" else col,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { isUnique = !isUnique },
+                ) {
+                    Checkbox(checked = isUnique, onCheckedChange = { isUnique = it })
+                    Text("Unique index", style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(
+                    value = whereClause,
+                    onValueChange = { whereClause = it },
+                    label = { Text("Partial WHERE clause (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        CreateIndexRequest(
+                            indexName = indexName.trim(),
+                            tableName = tableName,
+                            columns = selectedColumns,
+                            isUnique = isUnique,
+                            whereClause = whereClause.trim().ifEmpty { null },
+                        ),
+                    )
+                },
+                enabled = indexName.isNotBlank() && selectedColumns.isNotEmpty(),
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

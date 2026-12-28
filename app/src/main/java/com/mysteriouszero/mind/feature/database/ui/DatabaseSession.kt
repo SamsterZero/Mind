@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.ui
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchange
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
@@ -11,8 +12,12 @@ import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDataProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDiagramProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseExecutor
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexManager
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
@@ -23,6 +28,7 @@ import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
+import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
@@ -90,6 +96,15 @@ class DatabaseSession(
 
     private val _lastImportResult = MutableStateFlow<DataImportResult?>(null)
     val lastImportResult: StateFlow<DataImportResult?> = _lastImportResult.asStateFlow()
+
+    private val _indexes = MutableStateFlow<List<DatabaseIndexInfo>>(emptyList())
+    val indexes: StateFlow<List<DatabaseIndexInfo>> = _indexes.asStateFlow()
+
+    private val _schemaDiagram = MutableStateFlow<SchemaDiagram?>(null)
+    val schemaDiagram: StateFlow<SchemaDiagram?> = _schemaDiagram.asStateFlow()
+
+    private val _isLoadingDiagram = MutableStateFlow(false)
+    val isLoadingDiagram: StateFlow<Boolean> = _isLoadingDiagram.asStateFlow()
 
     private val _isExecuting = MutableStateFlow(false)
     val isExecuting: StateFlow<Boolean> = _isExecuting.asStateFlow()
@@ -235,6 +250,18 @@ class DatabaseSession(
                 }
             }
             _schemaColumnsByObject.value = columnsMap
+            if (capabilities.supportsIndexInspection) {
+                val indexProvider = executor as? DatabaseIndexProvider
+                _indexes.value = indexProvider?.listIndexes().orEmpty()
+            } else {
+                _indexes.value = emptyList()
+            }
+            if (_schemaDiagram.value != null && capabilities.supportsSchemaDiagram) {
+                val diagramProvider = executor as? DatabaseDiagramProvider
+                if (diagramProvider != null) {
+                    _schemaDiagram.value = runCatching { diagramProvider.loadSchemaDiagram() }.getOrNull()
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -597,6 +624,64 @@ class DatabaseSession(
 
     fun clearImportResult() {
         _lastImportResult.value = null
+    }
+
+    fun loadSchemaDiagram() {
+        if (!capabilities.supportsSchemaDiagram) return
+        val provider = executor as? DatabaseDiagramProvider ?: return
+        _isLoadingDiagram.value = true
+        _schemaError.value = null
+        scope.launch {
+            try {
+                _schemaDiagram.value = provider.loadSchemaDiagram()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _schemaError.value = e.message ?: "Failed to load ER diagram."
+            } finally {
+                _isLoadingDiagram.value = false
+            }
+        }
+    }
+
+    fun createIndex(request: CreateIndexRequest) {
+        if (!capabilities.supportsIndexManagement) {
+            _schemaError.value = "${engine.displayName} does not support index management."
+            return
+        }
+        val manager = executor as? DatabaseIndexManager ?: return
+        _schemaError.value = null
+        scope.launch {
+            try {
+                val res = manager.createIndex(request)
+                res.onFailure { _schemaError.value = it.message ?: "Failed to create index." }
+                res.onSuccess { refreshSchemaInternal() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _schemaError.value = e.message ?: "Failed to create index."
+            }
+        }
+    }
+
+    fun dropIndex(indexName: String) {
+        if (!capabilities.supportsIndexManagement) {
+            _schemaError.value = "${engine.displayName} does not support index management."
+            return
+        }
+        val manager = executor as? DatabaseIndexManager ?: return
+        _schemaError.value = null
+        scope.launch {
+            try {
+                val res = manager.dropIndex(indexName, ifExists = true)
+                res.onFailure { _schemaError.value = it.message ?: "Failed to drop index." }
+                res.onSuccess { refreshSchemaInternal() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _schemaError.value = e.message ?: "Failed to drop index."
+            }
+        }
     }
 
     private fun recordQueryHistory(sql: String, summary: QueryExecutionSummary) {
