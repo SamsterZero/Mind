@@ -136,10 +136,19 @@ class EditorController(
             undoManager.breakCoalescing()
             true
         }
+        EditorCommand.SELECT_WORD -> {
+            setSelection(SmartEditHelper.selectWordRange(document.text, selection.active))
+            true
+        }
+        EditorCommand.SELECT_LINE -> {
+            setSelection(SmartEditHelper.selectLineRange(document, selection.active))
+            true
+        }
         EditorCommand.INDENT -> indentSelectedLines()
         EditorCommand.OUTDENT -> outdentSelectedLines()
         EditorCommand.TOGGLE_LINE_COMMENT -> toggleLineComment()
         EditorCommand.DUPLICATE_LINE -> duplicateCurrentLine()
+        EditorCommand.FIND, EditorCommand.REPLACE -> false
     }
 
     private fun applyInverseOrRedo(edit: TextEdit, targetSelection: TextSelection) {
