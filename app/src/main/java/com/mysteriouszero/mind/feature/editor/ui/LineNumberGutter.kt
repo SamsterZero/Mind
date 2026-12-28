@@ -10,7 +10,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
 import com.mysteriouszero.mind.editor.core.TextDocument
@@ -32,7 +31,7 @@ fun LineNumberGutter(
     val numberStyle = remember(color) {
         TextStyle(
             color = color,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = JetBrainsMonoFontFamily,
             fontSize = 14.sp,
             lineHeight = 22.sp,
         )

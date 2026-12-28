@@ -51,7 +51,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,7 +93,7 @@ fun SqlEditor(
             textMeasurer.measure(
                 text = AnnotatedString("9".repeat(digitCount)),
                 style = TextStyle(
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 14.sp,
                 ),
             ).size.width.toDp() + 8.dp
@@ -253,7 +252,7 @@ fun SqlEditor(
                     .verticalScroll(verticalScroll),
                 textStyle = TextStyle(
                     color = defaultTextColor,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 14.sp,
                     lineHeight = 22.sp,
                 ),
