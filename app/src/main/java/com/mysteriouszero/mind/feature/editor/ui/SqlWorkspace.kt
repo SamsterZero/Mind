@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -16,20 +17,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -51,6 +63,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mysteriouszero.mind.editor.core.EditorCommand
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.TextPosition
+import com.mysteriouszero.mind.feature.database.ui.DatabaseExplorerSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
 import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
 import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
@@ -67,7 +80,11 @@ fun SqlWorkspace(
 ) {
     val isRestoring by editorViewModel.isRestoring.collectAsState()
     val benchmarkState by editorViewModel.benchmarkTextFieldState.collectAsState()
-    val editorState = benchmarkState ?: editorViewModel.textFieldState
+    val activeTabState by editorViewModel.activeTextFieldState.collectAsState()
+    val editorState = benchmarkState ?: activeTabState
+    val tabs by editorViewModel.tabs.collectAsState()
+    val activeTabId by editorViewModel.activeTabId.collectAsState()
+    val pendingCloseTabId by editorViewModel.pendingCloseTabId.collectAsState()
     val highlightSnapshotState = editorViewModel.highlightSnapshot.collectAsState()
     val preferences by editorViewModel.preferences.collectAsState()
     val isFindVisible by editorViewModel.isFindVisible.collectAsState()
@@ -83,7 +100,16 @@ fun SqlWorkspace(
     val isResultsVisible by databaseViewModel.isResultsVisible.collectAsState()
     val executionSummary by databaseViewModel.executionSummary.collectAsState()
     val pendingParameters by databaseViewModel.pendingParameters.collectAsState()
+    val schemaObjects by databaseViewModel.schemaObjects.collectAsState()
+    val isLoadingSchema by databaseViewModel.isLoadingSchema.collectAsState()
+    val schemaError by databaseViewModel.schemaError.collectAsState()
+    val selectedObjectDetails by databaseViewModel.selectedObjectDetails.collectAsState()
+    val browsingPage by databaseViewModel.browsingPage.collectAsState()
+    val isLoadingData by databaseViewModel.isLoadingData.collectAsState()
+    val dataOperationError by databaseViewModel.dataOperationError.collectAsState()
     var showDbSelector by remember { mutableStateOf(false) }
+    var showExplorer by remember { mutableStateOf(false) }
+    var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, editorViewModel) {
@@ -110,16 +136,17 @@ fun SqlWorkspace(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Mind")
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                tonalElevation = 2.dp,
-                            ) {
-                                Text(
-                                    text = if (benchmarkState != null) "benchmark_5k.sql" else "query.sql",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+                            if (benchmarkState != null) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    tonalElevation = 2.dp,
+                                ) {
+                                    Text(
+                                        text = "benchmark_5k.sql",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                             Surface(
                                 onClick = {
@@ -143,11 +170,31 @@ fun SqlWorkspace(
                     }
                 },
                 actions = {
+                    val activeTab = tabs.firstOrNull { it.id == activeTabId }
+                    if (activeTab?.isDirty == true && benchmarkState == null) {
+                        IconButton(onClick = { editorViewModel.saveTab(activeTab.id) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Save,
+                                contentDescription = "Save tab",
+                            )
+                        }
+                    }
+                    if (databaseViewModel.capabilities.supportsSchemaInspection) {
+                        IconButton(onClick = {
+                            databaseViewModel.refreshSchema()
+                            showExplorer = true
+                        }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = "Object explorer",
+                            )
+                        }
+                    }
                     IconButton(onClick = {
                         if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
                     }) {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = Icons.Rounded.Search,
                             contentDescription = "Find and replace",
                         )
                     }
@@ -163,7 +210,7 @@ fun SqlWorkspace(
                         }
                     }) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Run query",
                             tint = MaterialTheme.colorScheme.primary,
                         )
@@ -237,6 +284,18 @@ fun SqlWorkspace(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            if (benchmarkState == null) {
+                EditorTabBar(
+                    tabs = tabs,
+                    activeTabId = activeTabId,
+                    onSelectTab = editorViewModel::selectTab,
+                    onCreateTab = { editorViewModel.createTab() },
+                    onRenameTab = { renamingTab = it },
+                    onSaveTab = { editorViewModel.saveTab(it.id) },
+                    onCloseTab = { editorViewModel.requestCloseTab(it.id) },
+                )
+            }
+
             if (isFindVisible) {
                 FindReplaceBar(
                     findQuery = findQuery,
@@ -312,12 +371,87 @@ fun SqlWorkspace(
 
         if (showDbSelector) {
             DatabaseSelectorDialog(
+                engine = databaseViewModel.engine,
+                capabilities = databaseViewModel.capabilities,
                 activeConnection = activeConnection,
                 availableDatabases = availableDatabases,
                 onSelectDatabase = databaseViewModel::openDatabase,
                 onSelectInMemory = databaseViewModel::openInMemory,
+                onDeleteDatabase = databaseViewModel::deleteDatabase,
                 onDismiss = { showDbSelector = false },
             )
+        }
+
+        if (showExplorer) {
+            DatabaseExplorerSheet(
+                engine = databaseViewModel.engine,
+                capabilities = databaseViewModel.capabilities,
+                connectionName = activeConnection?.displayName ?: "No DB",
+                objects = schemaObjects,
+                isLoadingSchema = isLoadingSchema,
+                schemaError = schemaError,
+                selectedDetails = selectedObjectDetails,
+                browsingPage = browsingPage,
+                isLoadingData = isLoadingData,
+                dataError = dataOperationError,
+                onRefreshSchema = databaseViewModel::refreshSchema,
+                onInspectObject = databaseViewModel::inspectObject,
+                onBrowseObject = databaseViewModel::openDataBrowser,
+                onCloseDataBrowser = databaseViewModel::closeDataBrowser,
+                onInsertName = { name ->
+                    editorViewModel.insertTextAtCursor(name)
+                    showExplorer = false
+                },
+                onGenerateQuery = { obj ->
+                    val quoted = "\"${obj.name.replace("\"", "\"\"")}\""
+                    editorViewModel.insertTextAtCursor("SELECT * FROM $quoted LIMIT 100;\n")
+                    showExplorer = false
+                },
+                onInsertRecord = databaseViewModel::insertRecord,
+                onUpdateRecord = databaseViewModel::updateRecord,
+                onDeleteRecord = databaseViewModel::deleteRecord,
+                onDismiss = {
+                    showExplorer = false
+                    databaseViewModel.closeDataBrowser()
+                },
+            )
+        }
+
+        renamingTab?.let { tab ->
+            RenameTabDialog(
+                initialTitle = tab.title,
+                onConfirm = { newTitle ->
+                    editorViewModel.renameTab(tab.id, newTitle)
+                    renamingTab = null
+                },
+                onDismiss = { renamingTab = null },
+            )
+        }
+
+        pendingCloseTabId?.let { pendingId ->
+            val pendingTab = tabs.firstOrNull { it.id == pendingId }
+            if (pendingTab != null) {
+                AlertDialog(
+                    onDismissRequest = editorViewModel::dismissCloseTabPrompt,
+                    title = { Text("Unsaved changes") },
+                    text = { Text("Tab '${pendingTab.title}' has unsaved changes.") },
+                    confirmButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = editorViewModel::confirmCloseTab) {
+                                Text("Discard", color = MaterialTheme.colorScheme.error)
+                            }
+                            TextButton(onClick = editorViewModel::saveAndClosePendingTab) {
+                                Text("Save & Close")
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = editorViewModel::dismissCloseTabPrompt) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
         }
 
         pendingParameters?.let { pending ->
@@ -376,16 +510,16 @@ private fun FindReplaceBar(
                     Text(if (matchCase) "Aa*" else "Aa")
                 }
                 IconButton(onClick = onFindPrevious, enabled = matchCount > 0) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous match")
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match")
                 }
                 IconButton(onClick = onFindNext, enabled = matchCount > 0) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next match")
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
                 }
                 TextButton(onClick = onToggleReplace) {
                     Text(if (isReplaceVisible) "Hide" else "Replace")
                 }
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "Close find")
+                    Icon(Icons.Rounded.Close, contentDescription = "Close find")
                 }
             }
 
@@ -426,5 +560,146 @@ private fun EditorStatusSubtitle(
             "${stats.linesRelexed}/${stats.totalLines} lines lexed",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun EditorTabBar(
+    tabs: List<EditorTab>,
+    activeTabId: String,
+    onSelectTab: (String) -> Unit,
+    onCreateTab: () -> Unit,
+    onRenameTab: (EditorTab) -> Unit,
+    onSaveTab: (EditorTab) -> Unit,
+    onCloseTab: (EditorTab) -> Unit,
+) {
+    val selectedIndex = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (tabs.isNotEmpty()) {
+            SecondaryScrollableTabRow(
+                selectedTabIndex = selectedIndex,
+                edgePadding = 4.dp,
+                modifier = Modifier.weight(1f),
+            ) {
+                tabs.forEach { tab ->
+                    val isActive = tab.id == activeTabId
+                    var menuExpanded by remember(tab.id) { mutableStateOf(false) }
+
+                    Tab(
+                        selected = isActive,
+                        onClick = { onSelectTab(tab.id) },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = if (tab.isDirty) "${tab.title} •" else tab.title,
+                                    maxLines = 1,
+                                )
+                                if (isActive) {
+                                    Box {
+                                        IconButton(
+                                            onClick = { menuExpanded = true },
+                                            modifier = Modifier.size(20.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = "Tab options",
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Rename") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onRenameTab(tab)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Save") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onSaveTab(tab)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Close") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onCloseTab(tab)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onCloseTab(tab) },
+                                    modifier = Modifier.size(20.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close ${tab.title}",
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        IconButton(
+            onClick = onCreateTab,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "New tab",
+            )
+        }
+    }
+}
+
+@Composable
+private fun RenameTabDialog(
+    initialTitle: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename Tab") },
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Tab name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(title) },
+                enabled = title.isNotBlank(),
+            ) {
+                Text("Rename")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
     )
 }

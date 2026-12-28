@@ -23,6 +23,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     val textFieldState: TextFieldState get() = session.textFieldState
+    val activeTextFieldState: StateFlow<TextFieldState> get() = session.activeTextFieldState
+    val tabs: StateFlow<List<EditorTab>> get() = session.tabs
+    val activeTabId: StateFlow<String> get() = session.activeTabId
+    val pendingCloseTabId: StateFlow<String?> get() = session.pendingCloseTabId
     val isRestoring: StateFlow<Boolean> get() = session.isRestoring
     val benchmarkTextFieldState: StateFlow<TextFieldState?> get() = session.benchmarkTextFieldState
     val highlightSnapshot: StateFlow<HighlightSnapshot> get() = session.highlightSnapshot
@@ -54,6 +58,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun selectCurrentLine() = session.selectCurrentLine()
     fun flushDraft() = session.flushDraft()
     fun toggleBenchmark5kLines() = session.toggleBenchmark5kLines()
+    fun createTab(title: String? = null, initialText: String = "") = session.createTab(title, initialText)
+    fun selectTab(tabId: String) = session.selectTab(tabId)
+    fun renameTab(tabId: String, newTitle: String) = session.renameTab(tabId, newTitle)
+    fun saveTab(tabId: String = activeTabId.value) = session.saveTab(tabId)
+    fun requestCloseTab(tabId: String) = session.requestCloseTab(tabId)
+    fun confirmCloseTab() = session.confirmCloseTab()
+    fun saveAndClosePendingTab() = session.saveAndClosePendingTab()
+    fun dismissCloseTabPrompt() = session.dismissCloseTabPrompt()
+    fun insertTextAtCursor(snippet: String) = session.insertTextAtCursor(snippet)
 
     override fun onCleared() {
         session.flushDraftBlocking()

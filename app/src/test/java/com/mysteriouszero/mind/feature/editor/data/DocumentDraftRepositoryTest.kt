@@ -84,4 +84,72 @@ class DocumentDraftRepositoryTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `persists and recovers multiple workspace tabs and active tab id`() = runBlocking {
+        val tempDir = Files.createTempDirectory("mind_drafts_tabs").toFile()
+        try {
+            val repo = DocumentDraftRepository(tempDir)
+            val state = WorkspaceTabsState(
+                tabs = listOf(
+                    PersistedTab(
+                        id = "tab_1",
+                        title = "users.sql",
+                        text = "SELECT * FROM users;",
+                        selectionStart = 7,
+                        selectionEnd = 8,
+                        isDirty = false,
+                    ),
+                    PersistedTab(
+                        id = "tab_2",
+                        title = "orders.sql",
+                        text = "SELECT count(*) FROM orders;",
+                        selectionStart = 0,
+                        selectionEnd = 6,
+                        isDirty = true,
+                    ),
+                ),
+                activeTabId = "tab_2",
+            )
+            repo.saveWorkspaceTabs(state)
+
+            val loaded = DocumentDraftRepository(tempDir).loadWorkspaceTabs()
+            assertNotNull(loaded)
+            assertEquals("tab_2", loaded!!.activeTabId)
+            assertEquals(2, loaded.tabs.size)
+            assertEquals("users.sql", loaded.tabs[0].title)
+            assertFalse(loaded.tabs[0].isDirty)
+            assertEquals("orders.sql", loaded.tabs[1].title)
+            assertEquals("SELECT count(*) FROM orders;", loaded.tabs[1].text)
+            assertEquals(0, loaded.tabs[1].selectionStart)
+            assertEquals(6, loaded.tabs[1].selectionEnd)
+            assertEquals(true, loaded.tabs[1].isDirty)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `migrates persisted legacy query_N sql titles to QueryN`() = runBlocking {
+        val tempDir = Files.createTempDirectory("mind_drafts_legacy_titles").toFile()
+        try {
+            val repo = DocumentDraftRepository(tempDir)
+            repo.saveWorkspaceTabs(
+                WorkspaceTabsState(
+                    tabs = listOf(
+                        PersistedTab(id = "tab_1", title = "query_1.sql", text = "SELECT 1;"),
+                        PersistedTab(id = "tab_2", title = "query_2.sql", text = "SELECT 2;"),
+                        PersistedTab(id = "tab_3", title = "custom_notes.sql", text = "SELECT 3;"),
+                    ),
+                    activeTabId = "tab_1",
+                ),
+            )
+
+            val loaded = repo.loadWorkspaceTabs()
+            assertNotNull(loaded)
+            assertEquals(listOf("Query1", "Query2", "custom_notes.sql"), loaded!!.tabs.map { it.title })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

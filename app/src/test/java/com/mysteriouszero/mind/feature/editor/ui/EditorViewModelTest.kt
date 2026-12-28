@@ -248,4 +248,105 @@ class EditorViewModelTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `multi-tab create rename dirty tracking unsaved close protection and recovery`() {
+        val tempDir = Files.createTempDirectory("mind_vm_tabs").toFile()
+        val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = DocumentDraftRepository(tempDir, ioDispatcher = Dispatchers.Unconfined)
+            val s1 = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope1,
+            )
+
+            val tab2Id = s1.createTab(title = "scratch.sql", initialText = "SELECT 42;")
+            assertEquals(2, s1.tabs.value.size)
+            assertEquals(tab2Id, s1.activeTabId.value)
+            assertEquals(false, s1.tabs.value.first { it.id == tab2Id }.isDirty)
+
+            // Editing marks tab dirty
+            s1.textFieldState.edit {
+                replace(0, length, "SELECT 99;")
+            }
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            assertTrue(s1.tabs.value.first { it.id == tab2Id }.isDirty)
+
+            // Requesting close on dirty tab sets pendingCloseTabId instead of closing immediately
+            s1.requestCloseTab(tab2Id)
+            assertEquals(tab2Id, s1.pendingCloseTabId.value)
+            assertEquals(2, s1.tabs.value.size)
+
+            s1.dismissCloseTabPrompt()
+            assertEquals(null, s1.pendingCloseTabId.value)
+
+            s1.renameTab(tab2Id, "answer.sql")
+            assertEquals("answer.sql", s1.tabs.value.first { it.id == tab2Id }.title)
+            s1.flushDraft()
+
+            // Recreate session and verify tabs & dirty state recover
+            val s2 = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope2,
+            )
+            assertEquals(2, s2.tabs.value.size)
+            assertEquals(tab2Id, s2.activeTabId.value)
+            assertEquals("answer.sql", s2.tabs.value[1].title)
+            assertEquals("SELECT 99;", s2.textFieldState.text.toString())
+            assertTrue(s2.tabs.value[1].isDirty)
+
+            // Save marks clean and allows immediate close
+            s2.saveTab(tab2Id)
+            assertEquals(false, s2.tabs.value[1].isDirty)
+            s2.requestCloseTab(tab2Id)
+            assertEquals(null, s2.pendingCloseTabId.value)
+            assertEquals(1, s2.tabs.value.size)
+        } finally {
+            scope1.cancel()
+            scope2.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `default tab names are Query1 Query2 and reuse lowest deleted number`() {
+        val tempDir = Files.createTempDirectory("mind_vm_tab_names").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = DocumentDraftRepository(tempDir, ioDispatcher = Dispatchers.Unconfined)
+            val session = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope,
+            )
+
+            assertEquals(listOf("Query1"), session.tabs.value.map { it.title })
+
+            val q2Id = session.createTab()
+            assertEquals(listOf("Query1", "Query2"), session.tabs.value.map { it.title })
+
+            // Delete Query2 and add new -> should be Query2, not Query3
+            session.requestCloseTab(q2Id)
+            val reusedQ2Id = session.createTab()
+            assertEquals(listOf("Query1", "Query2"), session.tabs.value.map { it.title })
+
+            // Adding another while Query1 and Query2 exist -> Query3
+            session.createTab()
+            assertEquals(listOf("Query1", "Query2", "Query3"), session.tabs.value.map { it.title })
+
+            // Deleting Query2 in the middle and adding new -> reuses Query2
+            session.requestCloseTab(reusedQ2Id)
+            session.createTab()
+            assertEquals(listOf("Query1", "Query3", "Query2"), session.tabs.value.map { it.title })
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }
