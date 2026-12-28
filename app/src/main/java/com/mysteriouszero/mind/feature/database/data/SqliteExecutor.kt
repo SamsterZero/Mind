@@ -9,6 +9,7 @@ import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
+import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCategory
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
@@ -405,13 +406,18 @@ class SqliteExecutor(
             val offset = safePage * safeSize
             val quoted = quoteIdentifier(obj.name)
             val tableFields = readTableFields(db, obj.name)
+            val pkFields = tableFields.filter { it.isPrimaryKey }
+            val unshadowedAlias = if (obj.kind == DatabaseObjectKind.TABLE) {
+                SqliteRowIdentity.selectUnshadowedRowIdAlias(tableFields)
+            } else {
+                null
+            }
 
-            val canTryRowId = obj.kind == DatabaseObjectKind.TABLE
             var usingRowId = false
-            val cursor = if (canTryRowId) {
+            val cursor = if (unshadowedAlias != null) {
                 try {
                     val c = db.rawQuery(
-                        "SELECT rowid AS _mind_rowid_, * FROM $quoted LIMIT ? OFFSET ?",
+                        "SELECT $unshadowedAlias AS _mind_rowid_, * FROM $quoted LIMIT ? OFFSET ?",
                         arrayOf((safeSize + 1).toString(), offset.toString()),
                     )
                     usingRowId = true
@@ -436,6 +442,11 @@ class SqliteExecutor(
                 val resolvedFields = colNames.map { name ->
                     fieldsByName[name] ?: DatabaseObjectField(name = name, type = "")
                 }
+                val pkColIndices = pkFields.mapNotNull { pk ->
+                    val idx = colNames.indexOf(pk.name)
+                    if (idx >= 0) pk.name to idx else null
+                }
+                val canUsePkKey = pkFields.isNotEmpty() && pkColIndices.size == pkFields.size
 
                 val rows = ArrayList<DataRecord>()
                 var hasMore = false
@@ -444,14 +455,21 @@ class SqliteExecutor(
                         hasMore = true
                         break
                     }
-                    val key = if (usingRowId && it.getType(0) == Cursor.FIELD_TYPE_INTEGER) {
-                        RecordKey.RowId(it.getLong(0))
-                    } else {
-                        null
-                    }
                     val values = ArrayList<CellValue>(colNames.size)
                     for (colIdx in startCol until it.columnCount) {
                         values.add(readCell(it, colIdx))
+                    }
+                    val key: RecordKey? = when {
+                        usingRowId && it.getType(0) == Cursor.FIELD_TYPE_INTEGER ->
+                            RecordKey.RowId(it.getLong(0))
+                        canUsePkKey -> {
+                            val pkMap = LinkedHashMap<String, CellValue>(pkColIndices.size)
+                            for ((pkName, colIdx) in pkColIndices) {
+                                pkMap[pkName] = values[colIdx]
+                            }
+                            RecordKey.PrimaryKey(pkMap)
+                        }
+                        else -> null
                     }
                     rows.add(DataRecord(key = key, values = values))
                 }
@@ -463,7 +481,7 @@ class SqliteExecutor(
                     page = safePage,
                     pageSize = safeSize,
                     hasMore = hasMore,
-                    isEditable = usingRowId && obj.kind == DatabaseObjectKind.TABLE,
+                    isEditable = obj.kind == DatabaseObjectKind.TABLE && (usingRowId || canUsePkKey),
                 )
             }
         }
@@ -471,7 +489,7 @@ class SqliteExecutor(
 
     override suspend fun insertRecord(
         obj: DatabaseObject,
-        values: Map<String, SqlParameterValue>,
+        values: Map<String, DataValue>,
     ): Result<Unit> = withContext(ioDispatcher) {
         dbMutex.withLock {
             val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
@@ -480,21 +498,24 @@ class SqliteExecutor(
             }
             try {
                 val quotedTable = quoteIdentifier(obj.name)
-                if (values.isEmpty()) {
+                val presentEntries = values.entries.filter { it.value !is DataValue.Missing }
+                if (presentEntries.isEmpty()) {
                     db.execSQL("INSERT INTO $quotedTable DEFAULT VALUES")
                 } else {
-                    val entries = values.entries.toList()
-                    val cols = entries.joinToString(", ") { quoteIdentifier(it.key) }
-                    val placeholders = entries.joinToString(", ") { "?" }
+                    val cols = presentEntries.joinToString(", ") { quoteIdentifier(it.key) }
+                    val placeholders = presentEntries.joinToString(", ") { "?" }
+                    val bindArgs = presentEntries.map { SqliteRowIdentity.toSqlParameterValue(it.value) }
                     val stmt = db.compileStatement("INSERT INTO $quotedTable ($cols) VALUES ($placeholders)")
                     try {
-                        bindProgramArgs(stmt, entries.map { it.value })
+                        bindProgramArgs(stmt, bindArgs)
                         stmt.executeInsert()
                     } finally {
                         stmt.close()
                     }
                 }
                 Result.success(Unit)
+            } catch (e: IllegalArgumentException) {
+                Result.failure(e)
             } catch (e: SQLiteException) {
                 Result.failure(e)
             }
@@ -504,25 +525,27 @@ class SqliteExecutor(
     override suspend fun updateRecord(
         obj: DatabaseObject,
         key: RecordKey,
-        updates: Map<String, SqlParameterValue>,
+        updates: Map<String, DataValue>,
     ): Result<Unit> = withContext(ioDispatcher) {
         dbMutex.withLock {
             val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
-            if (updates.isEmpty()) return@withLock Result.success(Unit)
-            val rowId = (key as? RecordKey.RowId)?.value
-                ?: return@withLock Result.failure(IllegalArgumentException("RowId key is required for SQLite updates."))
+            val presentEntries = updates.entries.filter { it.value !is DataValue.Missing }
+            if (presentEntries.isEmpty()) return@withLock Result.success(Unit)
             try {
+                val (whereClause, whereArgs) = resolveWhereClause(db, obj, key)
                 val quotedTable = quoteIdentifier(obj.name)
-                val entries = updates.entries.toList()
-                val setClause = entries.joinToString(", ") { "${quoteIdentifier(it.key)} = ?" }
-                val stmt = db.compileStatement("UPDATE $quotedTable SET $setClause WHERE rowid = ?")
+                val setClause = presentEntries.joinToString(", ") { "${quoteIdentifier(it.key)} = ?" }
+                val updateArgs = presentEntries.map { SqliteRowIdentity.toSqlParameterValue(it.value) }
+                val stmt = db.compileStatement("UPDATE $quotedTable SET $setClause WHERE $whereClause")
                 try {
-                    bindProgramArgs(stmt, entries.map { it.value } + SqlParameterValue.Integer(rowId))
+                    bindProgramArgs(stmt, updateArgs + whereArgs)
                     stmt.executeUpdateDelete()
                 } finally {
                     stmt.close()
                 }
                 Result.success(Unit)
+            } catch (e: IllegalArgumentException) {
+                Result.failure(e)
             } catch (e: SQLiteException) {
                 Result.failure(e)
             }
@@ -535,22 +558,39 @@ class SqliteExecutor(
     ): Result<Unit> = withContext(ioDispatcher) {
         dbMutex.withLock {
             val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
-            val rowId = (key as? RecordKey.RowId)?.value
-                ?: return@withLock Result.failure(IllegalArgumentException("RowId key is required for SQLite deletion."))
             try {
+                val (whereClause, whereArgs) = resolveWhereClause(db, obj, key)
                 val quotedTable = quoteIdentifier(obj.name)
-                val stmt = db.compileStatement("DELETE FROM $quotedTable WHERE rowid = ?")
+                val stmt = db.compileStatement("DELETE FROM $quotedTable WHERE $whereClause")
                 try {
-                    stmt.bindLong(1, rowId)
+                    bindProgramArgs(stmt, whereArgs)
                     stmt.executeUpdateDelete()
                 } finally {
                     stmt.close()
                 }
                 Result.success(Unit)
+            } catch (e: IllegalArgumentException) {
+                Result.failure(e)
             } catch (e: SQLiteException) {
                 Result.failure(e)
             }
         }
+    }
+
+    private fun resolveWhereClause(
+        db: SQLiteDatabase,
+        obj: DatabaseObject,
+        key: RecordKey,
+    ): Pair<String, List<SqlParameterValue>> = when (key) {
+        is RecordKey.RowId -> {
+            val alias = SqliteRowIdentity.selectUnshadowedRowIdAlias(readTableFields(db, obj.name))
+                ?: throw IllegalArgumentException(
+                    "Table '${obj.name}' shadows all rowid aliases; primary key is required.",
+                )
+            "$alias = ?" to listOf(SqlParameterValue.Integer(key.value))
+        }
+        is RecordKey.PrimaryKey -> SqliteRowIdentity.buildPrimaryKeyWhereClause(key.columns)
+        is RecordKey.DocumentId -> throw IllegalArgumentException("DocumentId is not supported by SQLite.")
     }
 
     private fun readTableFields(db: SQLiteDatabase, tableName: String): List<DatabaseObjectField> {

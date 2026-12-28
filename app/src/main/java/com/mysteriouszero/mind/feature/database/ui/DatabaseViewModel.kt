@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
+import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
@@ -13,7 +14,6 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
-import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
 import java.util.concurrent.Executors
@@ -25,9 +25,9 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     private val driverRegistry = DatabaseDriverRegistry().apply {
         register(SqliteDriver)
     }
-    private val sqliteExecutor = driverRegistry.get("sqlite")!!.createExecutor() as SqlExecutor
+    private val activeExecutor = driverRegistry.get("sqlite")!!.createExecutor()
     private val session = DatabaseSession(
-        sqlExecutor = sqliteExecutor,
+        executor = activeExecutor,
         databasesDir = File(application.filesDir, "databases"),
         scope = viewModelScope,
     )
@@ -43,6 +43,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     val pendingParameters: StateFlow<DatabaseSession.PendingParameterRequest?> get() = session.pendingParameters
     val schemaObjects: StateFlow<List<DatabaseObject>> get() = session.schemaObjects
     val isLoadingSchema: StateFlow<Boolean> get() = session.isLoadingSchema
+    val schemaError: StateFlow<String?> get() = session.schemaError
     val selectedObjectDetails: StateFlow<DatabaseObjectDetails?> get() = session.selectedObjectDetails
     val browsingPage: StateFlow<ObjectDataPage?> get() = session.browsingPage
     val isLoadingData: StateFlow<Boolean> get() = session.isLoadingData
@@ -65,11 +66,12 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun clearObjectDetails() = session.clearObjectDetails()
     fun openDataBrowser(obj: DatabaseObject, page: Int = 0) = session.openDataBrowser(obj, page)
     fun closeDataBrowser() = session.closeDataBrowser()
-    fun insertRecord(obj: DatabaseObject, values: Map<String, SqlParameterValue>) = session.insertRecord(obj, values)
-    fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, SqlParameterValue>) =
+    fun insertRecord(obj: DatabaseObject, values: Map<String, DataValue>) = session.insertRecord(obj, values)
+    fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, DataValue>) =
         session.updateRecord(obj, key, updates)
     fun deleteRecord(obj: DatabaseObject, key: RecordKey) = session.deleteRecord(obj, key)
     fun clearDataError() = session.clearDataError()
+    fun clearSchemaError() = session.clearSchemaError()
 
     override fun onCleared() {
         // Cancel any active SQLite query immediately on the main thread, then close

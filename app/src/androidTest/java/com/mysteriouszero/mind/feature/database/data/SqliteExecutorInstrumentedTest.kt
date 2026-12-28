@@ -2,6 +2,9 @@ package com.mysteriouszero.mind.feature.database.data
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataValue
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
@@ -177,6 +180,43 @@ class SqliteExecutorInstrumentedTest {
                 "WITH cte AS (SELECT 2, 'b') INSERT INTO t(id, v) SELECT * FROM cte;",
             ).primaryResult as QueryResult.Update
             assertEquals(1L, withInsert.affectedRows)
+        } finally {
+            executor.close()
+        }
+    }
+
+    @Test
+    fun shadowedRowIdAliasesUpdateAndDeleteOnlyTargetedRow() = runBlocking {
+        val executor = SqliteExecutor()
+        try {
+            executor.openInMemory("shadowed_rowid")
+            executor.executeScript(
+                """
+                CREATE TABLE shadowed (
+                    rowid TEXT,
+                    name TEXT
+                );
+                INSERT INTO shadowed (rowid, name) VALUES ('dup', 'first');
+                INSERT INTO shadowed (rowid, name) VALUES ('dup', 'second');
+                """.trimIndent(),
+            )
+
+            val table = DatabaseObject("shadowed", DatabaseObjectKind.TABLE)
+            val page = executor.browseObject(table)
+            assertTrue(page.isEditable)
+            assertEquals(2, page.rows.size)
+
+            val secondKey = page.rows[1].key!!
+            val updateResult = executor.updateRecord(
+                table,
+                secondKey,
+                mapOf("name" to DataValue.Text("second_updated")),
+            )
+            assertTrue(updateResult.isSuccess)
+
+            val afterUpdate = executor.browseObject(table)
+            assertEquals("first", afterUpdate.rows[0].values[1].displayText())
+            assertEquals("second_updated", afterUpdate.rows[1].values[1].displayText())
         } finally {
             executor.close()
         }

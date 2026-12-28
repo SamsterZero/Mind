@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
+import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
@@ -63,7 +64,6 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
-import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +73,7 @@ fun DatabaseExplorerSheet(
     connectionName: String,
     objects: List<DatabaseObject>,
     isLoadingSchema: Boolean,
+    schemaError: String? = null,
     selectedDetails: DatabaseObjectDetails?,
     browsingPage: ObjectDataPage?,
     isLoadingData: Boolean,
@@ -83,8 +84,8 @@ fun DatabaseExplorerSheet(
     onCloseDataBrowser: () -> Unit,
     onInsertName: (String) -> Unit,
     onGenerateQuery: (DatabaseObject) -> Unit,
-    onInsertRecord: (DatabaseObject, Map<String, SqlParameterValue>) -> Unit,
-    onUpdateRecord: (DatabaseObject, RecordKey, Map<String, SqlParameterValue>) -> Unit,
+    onInsertRecord: (DatabaseObject, Map<String, DataValue>) -> Unit,
+    onUpdateRecord: (DatabaseObject, RecordKey, Map<String, DataValue>) -> Unit,
     onDeleteRecord: (DatabaseObject, RecordKey) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -119,6 +120,7 @@ fun DatabaseExplorerSheet(
                     connectionName = connectionName,
                     objects = objects,
                     isLoading = isLoadingSchema,
+                    schemaError = schemaError,
                     selectedDetails = selectedDetails,
                     onRefresh = onRefreshSchema,
                     onInspectObject = onInspectObject,
@@ -138,6 +140,7 @@ private fun ObjectExplorerContent(
     connectionName: String,
     objects: List<DatabaseObject>,
     isLoading: Boolean,
+    schemaError: String?,
     selectedDetails: DatabaseObjectDetails?,
     onRefresh: () -> Unit,
     onInspectObject: (DatabaseObject) -> Unit,
@@ -170,6 +173,14 @@ private fun ObjectExplorerContent(
 
     if (isLoading) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+    if (schemaError != null) {
+        Text(
+            text = schemaError,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
     }
     HorizontalDivider()
 
@@ -337,8 +348,8 @@ private fun DataBrowserContent(
     dataError: String?,
     onBack: () -> Unit,
     onPageChange: (Int) -> Unit,
-    onInsertRecord: (Map<String, SqlParameterValue>) -> Unit,
-    onUpdateRecord: (RecordKey, Map<String, SqlParameterValue>) -> Unit,
+    onInsertRecord: (Map<String, DataValue>) -> Unit,
+    onUpdateRecord: (RecordKey, Map<String, DataValue>) -> Unit,
     onDeleteRecord: (RecordKey) -> Unit,
 ) {
     var showInsertDialog by remember { mutableStateOf(false) }
@@ -556,7 +567,7 @@ private fun RecordEditorDialog(
     title: String,
     columns: List<DatabaseObjectField>,
     initialValues: List<CellValue>?,
-    onSave: (Map<String, SqlParameterValue>) -> Unit,
+    onSave: (Map<String, DataValue>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val textValues = remember(columns, initialValues) {
@@ -630,10 +641,10 @@ private fun RecordEditorDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val payload = linkedMapOf<String, SqlParameterValue>()
+                val payload = linkedMapOf<String, DataValue>()
                 for (col in columns) {
                     if (nullFlags.value[col.name] == true) {
-                        payload[col.name] = SqlParameterValue.Null
+                        payload[col.name] = DataValue.Null
                     } else {
                         val raw = textValues.value[col.name].orEmpty()
                         payload[col.name] = parseValueForColumn(raw, col.type)
@@ -652,18 +663,18 @@ private fun RecordEditorDialog(
     )
 }
 
-private fun parseValueForColumn(raw: String, columnType: String): SqlParameterValue {
+private fun parseValueForColumn(raw: String, columnType: String): DataValue {
     val upper = columnType.uppercase()
     return when {
-        upper.contains("INT") -> raw.toLongOrNull()?.let { SqlParameterValue.Integer(it) }
-            ?: SqlParameterValue.Text(raw)
+        upper.contains("INT") -> raw.toLongOrNull()?.let { DataValue.Integer(it) }
+            ?: DataValue.Text(raw)
         upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") ->
-            raw.toDoubleOrNull()?.let { SqlParameterValue.Real(it) } ?: SqlParameterValue.Text(raw)
+            raw.toDoubleOrNull()?.let { DataValue.Real(it) } ?: DataValue.Text(raw)
         upper.contains("TEXT") || upper.contains("CHAR") || upper.contains("CLOB") ->
-            SqlParameterValue.Text(raw)
-        else -> raw.toLongOrNull()?.let { SqlParameterValue.Integer(it) }
-            ?: raw.toDoubleOrNull()?.let { SqlParameterValue.Real(it) }
-            ?: SqlParameterValue.Text(raw)
+            DataValue.Text(raw)
+        else -> raw.toLongOrNull()?.let { DataValue.Integer(it) }
+            ?: raw.toDoubleOrNull()?.let { DataValue.Real(it) }
+            ?: DataValue.Text(raw)
     }
 }
 

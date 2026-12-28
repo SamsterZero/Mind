@@ -102,6 +102,7 @@ fun SqlWorkspace(
     val pendingParameters by databaseViewModel.pendingParameters.collectAsState()
     val schemaObjects by databaseViewModel.schemaObjects.collectAsState()
     val isLoadingSchema by databaseViewModel.isLoadingSchema.collectAsState()
+    val schemaError by databaseViewModel.schemaError.collectAsState()
     val selectedObjectDetails by databaseViewModel.selectedObjectDetails.collectAsState()
     val browsingPage by databaseViewModel.browsingPage.collectAsState()
     val isLoadingData by databaseViewModel.isLoadingData.collectAsState()
@@ -402,6 +403,7 @@ fun SqlWorkspace(
                 connectionName = activeConnection?.displayName ?: "No DB",
                 objects = schemaObjects,
                 isLoadingSchema = isLoadingSchema,
+                schemaError = schemaError,
                 selectedDetails = selectedObjectDetails,
                 browsingPage = browsingPage,
                 isLoadingData = isLoadingData,
