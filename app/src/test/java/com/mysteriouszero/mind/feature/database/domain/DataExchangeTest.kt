@@ -14,13 +14,17 @@ class DataExchangeTest {
             listOf(CellValue.Integer(2), CellValue.Null, CellValue.Text("plain")),
         )
 
-        val csv = DataExchange.exportToCsv(columns, rows)
+        val csv = DataExchange.exportToCsv(columns, rows, nullToken = "\\N")
         val fields = listOf(
             DatabaseObjectField("id", "INTEGER"),
             DatabaseObjectField("name", "TEXT"),
             DatabaseObjectField("bio", "TEXT"),
         )
-        val parsed = DataExchange.parseCsv(csv, targetFields = fields)
+        val parsed = DataExchange.parseCsv(
+            csvText = csv,
+            targetFields = fields,
+            options = CsvImportOptions(emptyStringAsNull = false, nullToken = "\\N"),
+        )
 
         assertEquals(columns, parsed.columns)
         assertEquals(2, parsed.rows.size)
@@ -50,6 +54,50 @@ class DataExchangeTest {
         assertEquals(DataValue.Text("ok"), parsed.rows[0].values["note"])
         assertEquals(DataValue.Null, parsed.rows[1].values["score"])
         assertEquals(DataValue.Text("escaped \"quote\""), parsed.rows[1].values["note"])
+    }
+
+    @Test
+    fun `csv import preserves empty strings and literal NULL text by default`() {
+        val csv = "id,label,note\n1,NULL,\"\"\n2,ok,hello"
+        val fields = listOf(
+            DatabaseObjectField("id", "INTEGER"),
+            DatabaseObjectField("label", "TEXT"),
+            DatabaseObjectField("note", "TEXT"),
+        )
+        val parsed = DataExchange.parseCsv(csv, targetFields = fields)
+        assertEquals(2, parsed.rows.size)
+        assertEquals(DataValue.Text("NULL"), parsed.rows[0].values["label"])
+        assertEquals(DataValue.Text(""), parsed.rows[0].values["note"])
+
+        val withExplicitNulls = DataExchange.parseCsv(
+            csvText = "id,label,note\n1,\\N,\"\"",
+            targetFields = fields,
+            options = CsvImportOptions(emptyStringAsNull = true, nullToken = "\\N"),
+        )
+        assertEquals(DataValue.Null, withExplicitNulls.rows[0].values["label"])
+        assertEquals(DataValue.Null, withExplicitNulls.rows[0].values["note"])
+    }
+
+    @Test
+    fun `blob export and import round-trip losslessly via base64`() {
+        val payload = byteArrayOf(0x00, 0x01, 0x7F, -0x01, 0x42)
+        val columns = listOf("id", "data")
+        val rows = listOf(
+            listOf(CellValue.Integer(1), CellValue.Blob(payload.size, payload)),
+            listOf(CellValue.Integer(2), CellValue.Blob(3, bytes = null)),
+        )
+
+        val csv = DataExchange.exportToCsv(columns, rows)
+        val parsedCsv = DataExchange.parseCsv(csv)
+        val csvBlob = parsedCsv.rows[0].values["data"] as DataValue.Blob
+        assertTrue(payload.contentEquals(csvBlob.value))
+        assertEquals(DataValue.Text("<BLOB 3 B>"), parsedCsv.rows[1].values["data"])
+
+        val json = DataExchange.exportToJson(columns, rows)
+        val parsedJson = DataExchange.parseJsonRecords(json)
+        val jsonBlob = parsedJson.rows[0].values["data"] as DataValue.Blob
+        assertTrue(payload.contentEquals(jsonBlob.value))
+        assertEquals(DataValue.Text("<BLOB 3 B>"), parsedJson.rows[1].values["data"])
     }
 
     @Test

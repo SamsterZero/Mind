@@ -8,12 +8,16 @@ object BracketMatcher {
     private val openToClose = mapOf('(' to ')', '[' to ']', '{' to '}')
     private val closeToOpen = mapOf(')' to '(', ']' to '[', '}' to '{')
 
-    fun findMatch(text: CharSequence, cursorOffset: Int): BracketMatch? {
+    fun findMatch(
+        text: CharSequence,
+        cursorOffset: Int,
+        supportsBracketIdentifiers: Boolean = false,
+    ): BracketMatch? {
         if (text.isEmpty()) return null
         val clamped = cursorOffset.coerceIn(0, text.length)
         val candidateOffset = pickBracketOffset(text, clamped) ?: return null
 
-        val codeOffsets = collectCodeBracketOffsets(text)
+        val codeOffsets = collectCodeBracketOffsets(text, supportsBracketIdentifiers)
         if (candidateOffset !in codeOffsets) return null
 
         val ch = text[candidateOffset]
@@ -82,7 +86,10 @@ object BracketMatcher {
         return BracketMatch(openOffset = closeOffset, closeOffset = closeOffset, isMatched = false)
     }
 
-    private fun collectCodeBracketOffsets(text: CharSequence): Set<Int> {
+    private fun collectCodeBracketOffsets(
+        text: CharSequence,
+        supportsBracketIdentifiers: Boolean,
+    ): Set<Int> {
         val offsets = HashSet<Int>()
         var i = 0
         val len = text.length
@@ -95,6 +102,21 @@ object BracketMatcher {
                     while (i < len) {
                         if (text[i] == quote) {
                             if (i + 1 < len && text[i + 1] == quote) {
+                                i += 2
+                            } else {
+                                i++
+                                break
+                            }
+                        } else {
+                            i++
+                        }
+                    }
+                }
+                supportsBracketIdentifiers && ch == '[' -> {
+                    i++
+                    while (i < len) {
+                        if (text[i] == ']') {
+                            if (i + 1 < len && text[i + 1] == ']') {
                                 i += 2
                             } else {
                                 i++

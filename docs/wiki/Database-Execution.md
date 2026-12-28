@@ -20,3 +20,6 @@ Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecu
 
 - **Query Library (`QueryLibraryRepository` & `QueryLibrarySheet`)**: File-backed atomic JSON persistence (`JsonCodec`) for query execution history (with consecutive-duplicate deduplication and 200-entry cap) and named saved queries, searchable and filterable by connection.
 - **CSV / JSON Data Exchange (`DataExchange`)**: Pure-Kotlin RFC 4180 CSV and JSON export/import with field-type coercion, wired to `QueryResultsPanel` (result export) and `DatabaseExplorerSheet` (table/view export and mutable table import via Android Storage Access Framework).
+  - **Null Policy (`CsvImportOptions`)**: Defaults to preserving empty cells (`""`) and literal `"NULL"` as text; empty-as-NULL and explicit NULL tokens (e.g. `\N`) are opt-in via the import options dialog.
+  - **Transactional Import (`ImportAtomicityPolicy`)**: Defaults to `ATOMIC` (wrapping all inserts in a single SQLite transaction and rolling back on error), with an explicit `PARTIAL_BEST_EFFORT` option.
+  - **BLOB Encoding**: `CellValue.Blob` values carrying raw bytes are exported losslessly with a `base64:` prefix and decoded back to `DataValue.Blob` on import (falling back to `<BLOB N B>` only when a driver omits raw bytes).

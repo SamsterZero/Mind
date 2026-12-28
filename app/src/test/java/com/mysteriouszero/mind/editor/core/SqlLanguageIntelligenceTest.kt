@@ -92,6 +92,28 @@ class SqlLanguageIntelligenceTest {
     }
 
     @Test
+    fun `format and diagnose preserve bracket-quoted identifiers`() {
+        val raw = "select [select], [from table], [a (b] from [order] where [where] = 1;"
+        val formatted = intel.format(raw)
+        assertEquals(
+            "SELECT [select], [from table], [a (b]\nFROM [order]\nWHERE [where] = 1;",
+            formatted,
+        )
+        assertTrue(intel.diagnose(raw).isEmpty())
+
+        val unclosed = intel.diagnose("SELECT [unclosed FROM users")
+        assertEquals(1, unclosed.size)
+        assertTrue(unclosed.first().message.contains("bracket-quoted identifier"))
+
+        val withParenInside = "SELECT COUNT([select (1)]) FROM [order]"
+        assertTrue(intel.diagnose(withParenInside).isEmpty())
+        val match = intel.matchBracket(withParenInside, withParenInside.indexOf('('))
+        assertNotNull(match)
+        assertTrue(match!!.isMatched)
+        assertEquals(withParenInside.lastIndexOf(')'), match.closeOffset)
+    }
+
+    @Test
     fun `format uppercases keywords and breaks major clauses while preserving comments and strings`() {
         val raw = "select id, 'hello world' from users where active = 1 order by id desc; -- keep me"
         val formatted = intel.format(raw)

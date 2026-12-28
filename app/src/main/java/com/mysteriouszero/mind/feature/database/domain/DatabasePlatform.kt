@@ -119,6 +119,20 @@ data class ObjectDataPage(
     val isEditable: Boolean,
 )
 
+enum class ImportAtomicityPolicy {
+    /** Wrap all row inserts in a single transaction; roll back everything if any row fails. */
+    ATOMIC,
+    /** Insert row-by-row and keep successful rows even if other rows fail. */
+    PARTIAL_BEST_EFFORT,
+}
+
+data class DataImportResult(
+    val insertedCount: Int,
+    val failedCount: Int,
+    val rolledBack: Boolean = false,
+    val errors: List<String> = emptyList(),
+)
+
 /**
  * Optional capability interface for drivers that support browsing and/or mutating
  * records, documents, or key-value entries directly from the workspace.
@@ -134,6 +148,33 @@ interface DatabaseDataProvider {
         obj: DatabaseObject,
         values: Map<String, DataValue>,
     ): Result<Unit>
+
+    suspend fun insertRecords(
+        obj: DatabaseObject,
+        rows: List<Map<String, DataValue>>,
+        atomicity: ImportAtomicityPolicy = ImportAtomicityPolicy.ATOMIC,
+    ): DataImportResult {
+        var inserted = 0
+        var failed = 0
+        val errors = ArrayList<String>()
+        for ((index, row) in rows.withIndex()) {
+            val res = insertRecord(obj, row)
+            if (res.isSuccess) {
+                inserted++
+            } else {
+                failed++
+                if (errors.size < 5) {
+                    errors.add("Row ${index + 1}: ${res.exceptionOrNull()?.message ?: "Insert failed"}")
+                }
+            }
+        }
+        return DataImportResult(
+            insertedCount = inserted,
+            failedCount = failed,
+            rolledBack = false,
+            errors = errors,
+        )
+    }
 
     suspend fun updateRecord(
         obj: DatabaseObject,

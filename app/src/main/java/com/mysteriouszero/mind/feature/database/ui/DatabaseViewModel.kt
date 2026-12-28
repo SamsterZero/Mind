@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
+import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataValue
@@ -14,6 +15,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
@@ -90,8 +92,13 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun clearHistory() = session.clearHistory()
     suspend fun exportObjectData(obj: DatabaseObject, format: DataExchangeFormat): Result<String> =
         session.exportObjectData(obj, format)
-    fun importObjectData(obj: DatabaseObject, format: DataExchangeFormat, content: String) =
-        session.importObjectData(obj, format, content)
+    fun importObjectData(
+        obj: DatabaseObject,
+        format: DataExchangeFormat,
+        content: String,
+        atomicity: ImportAtomicityPolicy = ImportAtomicityPolicy.ATOMIC,
+        csvOptions: CsvImportOptions = CsvImportOptions(),
+    ) = session.importObjectData(obj, format, content, atomicity, csvOptions)
     fun clearImportResult() = session.clearImportResult()
 
     override fun onCleared() {

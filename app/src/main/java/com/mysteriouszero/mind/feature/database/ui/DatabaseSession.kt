@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.ui
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
+import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchange
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
@@ -15,6 +16,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseExecutor
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
@@ -541,6 +543,8 @@ class DatabaseSession(
         obj: DatabaseObject,
         format: DataExchangeFormat,
         content: String,
+        atomicity: ImportAtomicityPolicy = ImportAtomicityPolicy.ATOMIC,
+        csvOptions: CsvImportOptions = CsvImportOptions(),
     ) {
         if (!capabilities.supportsDataMutation) {
             _dataOperationError.value = "${engine.displayName} does not support data mutation"
@@ -555,7 +559,7 @@ class DatabaseSession(
             try {
                 val targetFields = metadataProvider?.describeObject(obj)?.fields.orEmpty()
                 val parsed = when (format) {
-                    DataExchangeFormat.CSV -> DataExchange.parseCsv(content, targetFields)
+                    DataExchangeFormat.CSV -> DataExchange.parseCsv(content, targetFields, csvOptions)
                     DataExchangeFormat.JSON -> DataExchange.parseJsonRecords(content, targetFields)
                 }
                 if (parsed.rows.isEmpty()) {
@@ -566,25 +570,12 @@ class DatabaseSession(
                     )
                     return@launch
                 }
-                var inserted = 0
-                var failed = 0
-                val errors = ArrayList<String>()
-                parsed.rows.forEachIndexed { index, row ->
-                    val res = provider.insertRecord(obj, row.values)
-                    if (res.isSuccess) {
-                        inserted++
-                    } else {
-                        failed++
-                        if (errors.size < 5) {
-                            errors.add("Row ${index + 1}: ${res.exceptionOrNull()?.message ?: "Insert failed"}")
-                        }
-                    }
-                }
-                _lastImportResult.value = DataImportResult(
-                    insertedCount = inserted,
-                    failedCount = failed,
-                    errors = errors,
+                val result = provider.insertRecords(
+                    obj = obj,
+                    rows = parsed.rows.map { it.values },
+                    atomicity = atomicity,
                 )
+                _lastImportResult.value = result
                 val currentPage = _browsingPage.value?.page ?: 0
                 if (_browsingPage.value?.obj == obj) {
                     _browsingPage.value = provider.browseObject(obj, page = currentPage)

@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteProgram
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
@@ -21,6 +22,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
@@ -311,7 +313,10 @@ class SqliteExecutor(
         Cursor.FIELD_TYPE_INTEGER -> CellValue.Integer(cursor.getLong(columnIndex))
         Cursor.FIELD_TYPE_FLOAT -> CellValue.Real(cursor.getDouble(columnIndex))
         Cursor.FIELD_TYPE_STRING -> CellValue.Text(cursor.getString(columnIndex) ?: "")
-        Cursor.FIELD_TYPE_BLOB -> CellValue.Blob(cursor.getBlob(columnIndex)?.size ?: 0)
+        Cursor.FIELD_TYPE_BLOB -> {
+            val bytes = cursor.getBlob(columnIndex)
+            CellValue.Blob(sizeBytes = bytes?.size ?: 0, bytes = bytes)
+        }
         else -> CellValue.Null
     }
 
@@ -498,26 +503,119 @@ class SqliteExecutor(
             }
             try {
                 val quotedTable = quoteIdentifier(obj.name)
-                val presentEntries = values.entries.filter { it.value !is DataValue.Missing }
-                if (presentEntries.isEmpty()) {
-                    db.execSQL("INSERT INTO $quotedTable DEFAULT VALUES")
-                } else {
-                    val cols = presentEntries.joinToString(", ") { quoteIdentifier(it.key) }
-                    val placeholders = presentEntries.joinToString(", ") { "?" }
-                    val bindArgs = presentEntries.map { SqliteRowIdentity.toSqlParameterValue(it.value) }
-                    val stmt = db.compileStatement("INSERT INTO $quotedTable ($cols) VALUES ($placeholders)")
-                    try {
-                        bindProgramArgs(stmt, bindArgs)
-                        stmt.executeInsert()
-                    } finally {
-                        stmt.close()
-                    }
-                }
+                insertSingleRowLocked(db, quotedTable, values)
                 Result.success(Unit)
             } catch (e: IllegalArgumentException) {
                 Result.failure(e)
             } catch (e: SQLiteException) {
                 Result.failure(e)
+            }
+        }
+    }
+
+    override suspend fun insertRecords(
+        obj: DatabaseObject,
+        rows: List<Map<String, DataValue>>,
+        atomicity: ImportAtomicityPolicy,
+    ): DataImportResult = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock DataImportResult(
+                insertedCount = 0,
+                failedCount = rows.size,
+                rolledBack = false,
+                errors = listOf("No database connection is open."),
+            )
+            if (obj.kind != DatabaseObjectKind.TABLE) {
+                return@withLock DataImportResult(
+                    insertedCount = 0,
+                    failedCount = rows.size,
+                    rolledBack = false,
+                    errors = listOf("Only tables support row insertion."),
+                )
+            }
+            val quotedTable = quoteIdentifier(obj.name)
+            when (atomicity) {
+                ImportAtomicityPolicy.ATOMIC -> {
+                    db.beginTransaction()
+                    try {
+                        rows.forEachIndexed { index, row ->
+                            try {
+                                insertSingleRowLocked(db, quotedTable, row)
+                            } catch (e: IllegalArgumentException) {
+                                return@withLock DataImportResult(
+                                    insertedCount = 0,
+                                    failedCount = rows.size,
+                                    rolledBack = true,
+                                    errors = listOf("Row ${index + 1}: ${e.message ?: "Insert failed"}"),
+                                )
+                            } catch (e: SQLiteException) {
+                                return@withLock DataImportResult(
+                                    insertedCount = 0,
+                                    failedCount = rows.size,
+                                    rolledBack = true,
+                                    errors = listOf("Row ${index + 1}: ${e.message ?: "Insert failed"}"),
+                                )
+                            }
+                        }
+                        db.setTransactionSuccessful()
+                        DataImportResult(
+                            insertedCount = rows.size,
+                            failedCount = 0,
+                            rolledBack = false,
+                        )
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+                ImportAtomicityPolicy.PARTIAL_BEST_EFFORT -> {
+                    var inserted = 0
+                    var failed = 0
+                    val errors = ArrayList<String>()
+                    rows.forEachIndexed { index, row ->
+                        try {
+                            insertSingleRowLocked(db, quotedTable, row)
+                            inserted++
+                        } catch (e: IllegalArgumentException) {
+                            failed++
+                            if (errors.size < 5) {
+                                errors.add("Row ${index + 1}: ${e.message ?: "Insert failed"}")
+                            }
+                        } catch (e: SQLiteException) {
+                            failed++
+                            if (errors.size < 5) {
+                                errors.add("Row ${index + 1}: ${e.message ?: "Insert failed"}")
+                            }
+                        }
+                    }
+                    DataImportResult(
+                        insertedCount = inserted,
+                        failedCount = failed,
+                        rolledBack = false,
+                        errors = errors,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun insertSingleRowLocked(
+        db: SQLiteDatabase,
+        quotedTable: String,
+        values: Map<String, DataValue>,
+    ) {
+        val presentEntries = values.entries.filter { it.value !is DataValue.Missing }
+        if (presentEntries.isEmpty()) {
+            db.execSQL("INSERT INTO $quotedTable DEFAULT VALUES")
+        } else {
+            val cols = presentEntries.joinToString(", ") { quoteIdentifier(it.key) }
+            val placeholders = presentEntries.joinToString(", ") { "?" }
+            val bindArgs = presentEntries.map { SqliteRowIdentity.toSqlParameterValue(it.value) }
+            val stmt = db.compileStatement("INSERT INTO $quotedTable ($cols) VALUES ($placeholders)")
+            try {
+                bindProgramArgs(stmt, bindArgs)
+                stmt.executeInsert()
+            } finally {
+                stmt.close()
             }
         }
     }

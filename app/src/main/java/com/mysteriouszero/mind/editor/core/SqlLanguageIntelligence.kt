@@ -4,6 +4,7 @@ data class SqlDialectProfile(
     val id: String,
     val keywords: Set<String>,
     val functions: Set<String>,
+    val supportsBracketIdentifiers: Boolean = true,
 ) {
     companion object {
         val SQLITE = SqlDialectProfile(
@@ -46,6 +47,15 @@ class SqlLanguageIntelligence(
 ) : LanguageIntelligenceProvider {
 
     override val languageId: String = dialect.id
+
+    override fun matchBracket(
+        text: CharSequence,
+        cursorOffset: Int,
+    ): BracketMatch? = BracketMatcher.findMatch(
+        text = text,
+        cursorOffset = cursorOffset,
+        supportsBracketIdentifiers = dialect.supportsBracketIdentifiers,
+    )
 
     override fun extractCompletionContext(
         text: CharSequence,
@@ -231,6 +241,34 @@ class SqlLanguageIntelligence(
                                 startOffset = quoteStart,
                                 endOffset = len,
                                 message = "Unclosed string or identifier literal ($quote)",
+                                severity = DiagnosticSeverity.ERROR,
+                            ),
+                        )
+                    }
+                }
+                dialect.supportsBracketIdentifiers && ch == '[' -> {
+                    val bracketStart = i
+                    i++
+                    var closed = false
+                    while (i < len) {
+                        if (text[i] == ']') {
+                            if (i + 1 < len && text[i + 1] == ']') {
+                                i += 2
+                            } else {
+                                closed = true
+                                i++
+                                break
+                            }
+                        } else {
+                            i++
+                        }
+                    }
+                    if (!closed) {
+                        diagnostics.add(
+                            EditorDiagnostic(
+                                startOffset = bracketStart,
+                                endOffset = len,
+                                message = "Unclosed bracket-quoted identifier ([...])",
                                 severity = DiagnosticSeverity.ERROR,
                             ),
                         )
@@ -517,6 +555,23 @@ class SqlLanguageIntelligence(
                     while (i < len) {
                         if (input[i] == quote) {
                             if (i + 1 < len && input[i + 1] == quote) {
+                                i += 2
+                            } else {
+                                i++
+                                break
+                            }
+                        } else {
+                            i++
+                        }
+                    }
+                    tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i)))
+                }
+                dialect.supportsBracketIdentifiers && ch == '[' -> {
+                    val start = i
+                    i++
+                    while (i < len) {
+                        if (input[i] == ']') {
+                            if (i + 1 < len && input[i + 1] == ']') {
                                 i += 2
                             } else {
                                 i++

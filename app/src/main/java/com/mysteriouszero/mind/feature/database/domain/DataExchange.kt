@@ -1,5 +1,7 @@
 package com.mysteriouszero.mind.feature.database.domain
 
+import java.util.Base64
+
 enum class DataExchangeFormat(
     val extension: String,
     val mimeType: String,
@@ -18,16 +20,26 @@ data class ParsedDataSet(
     val rows: List<ParsedDataRow>,
 )
 
-data class DataImportResult(
-    val insertedCount: Int,
-    val failedCount: Int,
-    val errors: List<String> = emptyList(),
+/**
+ * Explicit CSV import null-handling options.
+ * By default both [emptyStringAsNull] and [nullToken] are disabled so empty strings (`""`)
+ * and literal `"NULL"` text values are preserved as text rather than silently converted to SQL NULL.
+ */
+data class CsvImportOptions(
+    val emptyStringAsNull: Boolean = false,
+    val nullToken: String? = null,
 )
 
 /**
  * Pure-Kotlin CSV and JSON export/import helpers for query results and database objects.
+ *
+ * BLOB values carrying raw bytes (`CellValue.Blob.bytes != null`) are encoded losslessly
+ * with a `base64:` prefix and decoded back to `DataValue.Blob` on import. If a driver only
+ * provides `sizeBytes` without bytes, export falls back to `<BLOB N B>`.
  */
 object DataExchange {
+
+    private const val BASE64_PREFIX = "base64:"
 
     fun exportToCsv(
         columns: List<String>,
@@ -44,7 +56,7 @@ object DataExchange {
                     is CellValue.Integer -> cell.value.toString()
                     is CellValue.Real -> cell.value.toString()
                     is CellValue.Text -> cell.value
-                    is CellValue.Blob -> "<BLOB ${cell.sizeBytes} B>"
+                    is CellValue.Blob -> encodeBlobCell(cell)
                 }
             }
             appendCsvRow(sb, cells)
@@ -65,7 +77,7 @@ object DataExchange {
                     is CellValue.Integer -> cell.value
                     is CellValue.Real -> cell.value
                     is CellValue.Text -> cell.value
-                    is CellValue.Blob -> "<BLOB ${cell.sizeBytes} B>"
+                    is CellValue.Blob -> encodeBlobCell(cell)
                 }
             }
             map
@@ -76,7 +88,7 @@ object DataExchange {
     fun parseCsv(
         csvText: String,
         targetFields: List<DatabaseObjectField> = emptyList(),
-        treatEmptyAsNull: Boolean = true,
+        options: CsvImportOptions = CsvImportOptions(),
     ): ParsedDataSet {
         val normalized = csvText.removePrefix("\uFEFF")
         if (normalized.isBlank()) {
@@ -96,7 +108,7 @@ object DataExchange {
                     if (col.isEmpty()) return@forEachIndexed
                     val raw = row.getOrNull(idx)
                     val field = fieldsByName[col.lowercase()]
-                    map[col] = convertCsvCell(raw, field, treatEmptyAsNull)
+                    map[col] = convertCsvCell(raw, field, options)
                 }
                 ParsedDataRow(map)
             }
@@ -139,11 +151,12 @@ object DataExchange {
     private fun convertCsvCell(
         raw: String?,
         field: DatabaseObjectField?,
-        treatEmptyAsNull: Boolean,
+        options: CsvImportOptions,
     ): DataValue {
         if (raw == null) return DataValue.Null
-        if (treatEmptyAsNull && raw.isEmpty()) return DataValue.Null
-        if (raw.equals("NULL", ignoreCase = true) && treatEmptyAsNull) return DataValue.Null
+        if (options.nullToken != null && raw == options.nullToken) return DataValue.Null
+        if (options.emptyStringAsNull && raw.isEmpty()) return DataValue.Null
+        decodeBase64Blob(raw)?.let { return it }
 
         val declaredType = field?.type?.uppercase().orEmpty()
         return when {
@@ -188,6 +201,7 @@ object DataExchange {
             is Float -> DataValue.Real(value.toDouble())
             is Number -> DataValue.Real(value.toDouble())
             is String -> {
+                decodeBase64Blob(value)?.let { return it }
                 val declaredType = field?.type?.uppercase().orEmpty()
                 if (declaredType.contains("INT")) {
                     value.toLongOrNull()?.let { DataValue.Integer(it) } ?: DataValue.Text(value)
@@ -199,6 +213,19 @@ object DataExchange {
             is Map<*, *> -> DataValue.Text(JsonCodec.stringify(value, pretty = false))
             else -> DataValue.Text(value.toString())
         }
+    }
+
+    private fun encodeBlobCell(cell: CellValue.Blob): String {
+        val bytes = cell.bytes ?: return "<BLOB ${cell.sizeBytes} B>"
+        return BASE64_PREFIX + Base64.getEncoder().encodeToString(bytes)
+    }
+
+    private fun decodeBase64Blob(raw: String): DataValue.Blob? {
+        if (!raw.startsWith(BASE64_PREFIX)) return null
+        val encoded = raw.substring(BASE64_PREFIX.length)
+        return runCatching {
+            DataValue.Blob(Base64.getDecoder().decode(encoded))
+        }.getOrNull()
     }
 
     private fun appendCsvRow(sb: StringBuilder, values: List<String>) {

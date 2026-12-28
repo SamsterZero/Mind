@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
@@ -70,6 +71,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
 
@@ -99,10 +101,11 @@ fun DatabaseExplorerSheet(
     lastImportResult: DataImportResult? = null,
     onDismissImportResult: () -> Unit = {},
     onExportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
-    onImportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
+    onImportObject: ((DatabaseObject, DataExchangeFormat, ImportAtomicityPolicy, CsvImportOptions) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var pendingImportDialog by remember { mutableStateOf<Pair<DatabaseObject, DataExchangeFormat>?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -142,19 +145,38 @@ fun DatabaseExplorerSheet(
                     onGenerateQuery = onGenerateQuery,
                     isImportingData = isImportingData,
                     onExportObject = onExportObject,
-                    onImportObject = onImportObject,
+                    onImportObject = onImportObject?.let {
+                        { obj, fmt -> pendingImportDialog = obj to fmt }
+                    },
                 )
             }
         }
     }
 
+    pendingImportDialog?.let { (targetObj, format) ->
+        ImportOptionsDialog(
+            objectName = targetObj.name,
+            format = format,
+            onConfirm = { atomicity, csvOptions ->
+                pendingImportDialog = null
+                onImportObject?.invoke(targetObj, format, atomicity, csvOptions)
+            },
+            onDismiss = { pendingImportDialog = null },
+        )
+    }
+
     lastImportResult?.let { result ->
         AlertDialog(
             onDismissRequest = onDismissImportResult,
-            title = { Text("Import complete") },
+            title = { Text(if (result.rolledBack) "Import rolled back" else "Import complete") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Inserted ${result.insertedCount} row(s), failed ${result.failedCount} row(s).")
+                    val summary = if (result.rolledBack) {
+                        "Transaction rolled back: 0 row(s) inserted; ${result.failedCount} row(s) discarded."
+                    } else {
+                        "Inserted ${result.insertedCount} row(s), failed ${result.failedCount} row(s)."
+                    }
+                    Text(summary)
                     if (result.errors.isNotEmpty()) {
                         Text(
                             text = result.errors.joinToString("\n"),
@@ -171,6 +193,88 @@ fun DatabaseExplorerSheet(
             },
         )
     }
+}
+
+@Composable
+private fun ImportOptionsDialog(
+    objectName: String,
+    format: DataExchangeFormat,
+    onConfirm: (ImportAtomicityPolicy, CsvImportOptions) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var atomic by remember { mutableStateOf(true) }
+    var emptyAsNull by remember { mutableStateOf(false) }
+    var useNullToken by remember { mutableStateOf(false) }
+    var nullToken by remember { mutableStateOf("\\N") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import ${format.label} into $objectName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { atomic = !atomic },
+                ) {
+                    Checkbox(checked = atomic, onCheckedChange = { atomic = it })
+                    Text(
+                        text = "Atomic transaction (roll back all on error)",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (format == DataExchangeFormat.CSV) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { emptyAsNull = !emptyAsNull },
+                    ) {
+                        Checkbox(checked = emptyAsNull, onCheckedChange = { emptyAsNull = it })
+                        Text(
+                            text = "Treat empty cells as SQL NULL",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { useNullToken = !useNullToken },
+                    ) {
+                        Checkbox(checked = useNullToken, onCheckedChange = { useNullToken = it })
+                        Text(
+                            text = "Convert explicit NULL token",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (useNullToken) {
+                        OutlinedTextField(
+                            value = nullToken,
+                            onValueChange = { nullToken = it },
+                            label = { Text("NULL token") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val policy = if (atomic) ImportAtomicityPolicy.ATOMIC else ImportAtomicityPolicy.PARTIAL_BEST_EFFORT
+                    val csvOpts = CsvImportOptions(
+                        emptyStringAsNull = emptyAsNull,
+                        nullToken = if (useNullToken && nullToken.isNotEmpty()) nullToken else null,
+                    )
+                    onConfirm(policy, csvOpts)
+                },
+            ) {
+                Text("Choose file")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

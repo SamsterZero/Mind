@@ -31,7 +31,22 @@ sealed interface CellValue {
     data class Integer(val value: Long) : CellValue
     data class Real(val value: Double) : CellValue
     data class Text(val value: String) : CellValue
-    data class Blob(val sizeBytes: Int) : CellValue
+    data class Blob(
+        val sizeBytes: Int,
+        val bytes: ByteArray? = null,
+    ) : CellValue {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Blob) return false
+            if (sizeBytes != other.sizeBytes) return false
+            if (bytes != null && other.bytes != null) {
+                return bytes.contentEquals(other.bytes)
+            }
+            return true
+        }
+
+        override fun hashCode(): Int = sizeBytes
+    }
 
     fun displayText(): String = when (this) {
         Null -> "NULL"

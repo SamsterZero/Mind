@@ -76,10 +76,12 @@ import com.mysteriouszero.mind.editor.core.CompletionKind
 import com.mysteriouszero.mind.editor.core.EditorCommand
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.TextPosition
+import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchange
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.ui.DatabaseExplorerSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
 import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
@@ -141,7 +143,7 @@ fun SqlWorkspace(
     var showQueryLibrary by remember { mutableStateOf(false) }
     var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
     var pendingExportPayload by remember { mutableStateOf<String?>(null) }
-    var pendingImportTarget by remember { mutableStateOf<Pair<DatabaseObject, DataExchangeFormat>?>(null) }
+    var pendingImportRequest by remember { mutableStateOf<PendingImportRequest?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -204,9 +206,9 @@ fun SqlWorkspace(
     val openImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        val target = pendingImportTarget
-        pendingImportTarget = null
-        if (uri != null && target != null) {
+        val req = pendingImportRequest
+        pendingImportRequest = null
+        if (uri != null && req != null) {
             coroutineScope.launch {
                 val readRes = withContext(Dispatchers.IO) {
                     runCatching {
@@ -216,7 +218,13 @@ fun SqlWorkspace(
                     }
                 }
                 readRes.onSuccess { text ->
-                    databaseViewModel.importObjectData(target.first, target.second, text)
+                    databaseViewModel.importObjectData(
+                        obj = req.obj,
+                        format = req.format,
+                        content = text,
+                        atomicity = req.atomicity,
+                        csvOptions = req.csvOptions,
+                    )
                 }.onFailure { err ->
                     snackbarHostState.showSnackbar("Import failed: ${err.message}")
                 }
@@ -576,8 +584,8 @@ fun SqlWorkspace(
                         }
                     }
                 },
-                onImportObject = { obj, format ->
-                    pendingImportTarget = obj to format
+                onImportObject = { obj, format, atomicity, csvOptions ->
+                    pendingImportRequest = PendingImportRequest(obj, format, atomicity, csvOptions)
                     openImportLauncher.launch(arrayOf("*/*"))
                 },
                 onDismiss = {
@@ -857,6 +865,13 @@ private fun EditorTabBar(
         }
     }
 }
+
+private data class PendingImportRequest(
+    val obj: DatabaseObject,
+    val format: DataExchangeFormat,
+    val atomicity: ImportAtomicityPolicy,
+    val csvOptions: CsvImportOptions,
+)
 
 @Composable
 private fun AutocompleteSuggestionStrip(
