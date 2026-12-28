@@ -60,4 +60,26 @@ class Phase1EditorFeaturesTest {
         assertTrue(controller.execute(EditorCommand.SELECT_LINE))
         assertEquals(TextSelection(0, 12), controller.selection)
     }
+
+    @Test
+    fun `find and replace handles empty inputs, overlapping matches, and unicode length changes`() {
+        assertEquals(emptyList<SearchMatch>(), FindReplaceEngine.findAll("", "a"))
+        assertEquals(emptyList<SearchMatch>(), FindReplaceEngine.findAll("SELECT 1;", ""))
+
+        val overlapping = FindReplaceEngine.findAll("aaa", "aa")
+        assertEquals(listOf(SearchMatch(0, 2)), overlapping)
+
+        val unicodeSql = "SELECT '😀', 'café';"
+        val (replaced, count) = FindReplaceEngine.replaceAll(unicodeSql, "café", "espresso_bar")
+        assertEquals(1, count)
+        assertEquals("SELECT '😀', 'espresso_bar';", replaced)
+    }
+
+    @Test
+    fun `shouldAutoClose avoids pairing quotes inside words and brackets before identifiers`() {
+        assertFalse(SmartEditHelper.shouldAutoClose("it'", 2, '\''))
+        assertTrue(SmartEditHelper.shouldAutoClose("WHERE x = '", 10, '\''))
+        assertFalse(SmartEditHelper.shouldAutoClose("(abc", 0, '('))
+        assertTrue(SmartEditHelper.shouldAutoClose("COUNT(", 5, '('))
+    }
 }

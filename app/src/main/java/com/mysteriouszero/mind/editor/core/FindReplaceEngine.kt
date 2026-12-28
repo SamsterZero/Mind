@@ -6,7 +6,8 @@ data class SearchMatch(
 )
 
 /**
- * Pure-Kotlin search and replace engine for [TextDocument] / editor buffers.
+ * Pure-Kotlin search and replace engine operating directly on [CharSequence]
+ * without full-document string copies.
  */
 object FindReplaceEngine {
 
@@ -16,11 +17,10 @@ object FindReplaceEngine {
         matchCase: Boolean = false,
     ): List<SearchMatch> {
         if (query.isEmpty() || text.isEmpty() || query.length > text.length) return emptyList()
-        val source = text.toString()
         val matches = ArrayList<SearchMatch>()
         var index = 0
-        while (index <= source.length - query.length) {
-            val found = source.indexOf(query, startIndex = index, ignoreCase = !matchCase)
+        while (index <= text.length - query.length) {
+            val found = text.indexOf(query, startIndex = index, ignoreCase = !matchCase)
             if (found < 0) break
             matches.add(SearchMatch(found, found + query.length))
             index = found + query.length
@@ -45,13 +45,13 @@ object FindReplaceEngine {
     }
 
     fun replaceAll(
-        text: String,
+        text: CharSequence,
         query: String,
         replacement: String,
         matchCase: Boolean = false,
     ): Pair<String, Int> {
         val matches = findAll(text, query, matchCase)
-        if (matches.isEmpty()) return text to 0
+        if (matches.isEmpty()) return text.toString() to 0
         val result = buildString(text.length + matches.size * (replacement.length - query.length).coerceAtLeast(0)) {
             var last = 0
             for (match in matches) {

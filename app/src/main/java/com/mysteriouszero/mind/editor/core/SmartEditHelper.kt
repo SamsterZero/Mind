@@ -34,6 +34,33 @@ object SmartEditHelper {
     fun isAutoPair(open: Char, close: Char): Boolean =
         matchingCloseFor(open) == close
 
+    /**
+     * Returns true when [open] at [insertedOffset] in [bufferText] should auto-insert its
+     * matching closing delimiter. Avoids pairing quotes inside words (e.g. `it's`) or
+     * brackets immediately before identifier characters.
+     */
+    fun shouldAutoClose(
+        bufferText: CharSequence,
+        insertedOffset: Int,
+        open: Char,
+    ): Boolean {
+        if (matchingCloseFor(open) == null) return false
+        val afterOffset = insertedOffset + 1
+        val nextChar = if (afterOffset < bufferText.length) bufferText[afterOffset] else null
+        val prevChar = if (insertedOffset > 0) bufferText[insertedOffset - 1] else null
+
+        val nextAllowsClose = nextChar == null || nextChar.isWhitespace() ||
+            nextChar == ')' || nextChar == ']' || nextChar == ',' || nextChar == ';'
+
+        if (!nextAllowsClose) return false
+
+        // For quotes/backticks, avoid auto-closing right after an identifier/word character
+        if (open == '\'' || open == '"' || open == '`') {
+            if (prevChar != null && prevChar.isWordChar()) return false
+        }
+        return true
+    }
+
     fun selectWordRange(text: CharSequence, offset: Int): TextSelection {
         if (text.isEmpty()) return TextSelection.Zero
         val pos = offset.coerceIn(0, text.length - 1)
