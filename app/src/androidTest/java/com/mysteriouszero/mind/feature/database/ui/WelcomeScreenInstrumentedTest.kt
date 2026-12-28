@@ -59,14 +59,14 @@ class WelcomeScreenInstrumentedTest {
         composeRule.onNodeWithText("Welcome to Mind").assertIsDisplayed()
         composeRule.onNodeWithText("sales_2026.db").assertIsDisplayed()
 
-        // Create New Database -> file name dialog -> normalized .db extension
-        composeRule.onNodeWithText("Create New Database").performClick()
+        // Connect -> file name dialog -> normalized .db extension
+        composeRule.onNodeWithText("Connect").performClick()
         composeRule.onNodeWithText("database.db").performTextReplacement("analytics")
         composeRule.onNodeWithText("Choose location").performClick()
         assertEquals("analytics.db", createdFileName)
 
-        // Open Database File
-        composeRule.onNodeWithText("Open Database File").performClick()
+        // Open
+        composeRule.onNodeWithText("Open").performClick()
         assertTrue(openedFile)
 
         // In-Memory Scratchpad
