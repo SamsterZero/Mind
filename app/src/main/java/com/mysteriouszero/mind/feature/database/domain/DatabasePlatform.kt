@@ -81,21 +81,6 @@ data class DatabaseObjectDetails(
     val definitionSql: String? = null,
 )
 
-data class DatabaseObjectField(
-    val name: String,
-    val type: String,
-    val nullable: Boolean = true,
-    val isPrimaryKey: Boolean = false,
-    val defaultValue: String? = null,
-)
-
-data class DatabaseObjectDetails(
-    val obj: DatabaseObject,
-    val fields: List<DatabaseObjectField>,
-    val rowCountEstimate: Long? = null,
-    val definitionSql: String? = null,
-)
-
 interface DatabaseMetadataProvider {
     suspend fun listObjects(): List<DatabaseObject>
     suspend fun describeObject(obj: DatabaseObject): DatabaseObjectDetails? = null

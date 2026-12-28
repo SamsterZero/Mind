@@ -3,17 +3,22 @@ package com.mysteriouszero.mind.feature.database.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -66,26 +71,32 @@ fun WelcomeScreen(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface,
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF14172B),
-                tonalElevation = 4.dp,
-                modifier = Modifier.size(88.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                    contentDescription = "Mind icon",
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF14172B),
+                    tonalElevation = 4.dp,
+                    modifier = Modifier.size(88.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                        contentDescription = "Mind icon",
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -168,7 +179,7 @@ fun WelcomeScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             if (recentConnections.isNotEmpty()) {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Recent Connections",
                         style = MaterialTheme.typography.titleSmall,
@@ -176,7 +187,11 @@ fun WelcomeScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider()
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp),
+                    ) {
                         items(recentConnections, key = { it.id }) { recent ->
                             Row(
                                 modifier = Modifier
@@ -220,12 +235,12 @@ fun WelcomeScreen(
                         }
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
             TextButton(onClick = onContinueWithoutDb) {
                 Text("Continue to SQL Editor")
+            }
             }
         }
     }
