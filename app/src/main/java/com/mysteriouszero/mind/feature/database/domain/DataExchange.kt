@@ -34,12 +34,16 @@ data class CsvImportOptions(
  * Pure-Kotlin CSV and JSON export/import helpers for query results and database objects.
  *
  * BLOB values carrying raw bytes (`CellValue.Blob.bytes != null`) are encoded losslessly
- * with a `base64:` prefix and decoded back to `DataValue.Blob` on import. If a driver only
- * provides `sizeBytes` without bytes, export falls back to `<BLOB N B>`.
+ * without colliding with ordinary text:
+ * - **JSON:** typed object `{"$mindType":"blob","base64":"..."}` (or `{"$mindType":"blob","sizeBytes":N}` when bytes are unavailable).
+ * - **CSV:** `\B:<base64>` for BLOBs; any text starting with `\B:` or `\T:` is escaped as `\T:<text>`.
  */
 object DataExchange {
 
-    private const val BASE64_PREFIX = "base64:"
+    private const val CSV_BLOB_PREFIX = "\\B:"
+    private const val CSV_TEXT_ESCAPE_PREFIX = "\\T:"
+    private const val JSON_TYPE_KEY = "\$mindType"
+    private const val JSON_TYPE_BLOB = "blob"
 
     fun exportToCsv(
         columns: List<String>,
@@ -55,8 +59,8 @@ object DataExchange {
                     null, CellValue.Null -> nullToken
                     is CellValue.Integer -> cell.value.toString()
                     is CellValue.Real -> cell.value.toString()
-                    is CellValue.Text -> cell.value
-                    is CellValue.Blob -> encodeBlobCell(cell)
+                    is CellValue.Text -> encodeCsvText(cell.value)
+                    is CellValue.Blob -> encodeCsvBlob(cell)
                 }
             }
             appendCsvRow(sb, cells)
@@ -77,7 +81,7 @@ object DataExchange {
                     is CellValue.Integer -> cell.value
                     is CellValue.Real -> cell.value
                     is CellValue.Text -> cell.value
-                    is CellValue.Blob -> encodeBlobCell(cell)
+                    is CellValue.Blob -> encodeJsonBlob(cell)
                 }
             }
             map
@@ -156,7 +160,15 @@ object DataExchange {
         if (raw == null) return DataValue.Null
         if (options.nullToken != null && raw == options.nullToken) return DataValue.Null
         if (options.emptyStringAsNull && raw.isEmpty()) return DataValue.Null
-        decodeBase64Blob(raw)?.let { return it }
+        if (raw.startsWith(CSV_TEXT_ESCAPE_PREFIX)) {
+            return DataValue.Text(raw.substring(CSV_TEXT_ESCAPE_PREFIX.length))
+        }
+        if (raw.startsWith(CSV_BLOB_PREFIX)) {
+            val encoded = raw.substring(CSV_BLOB_PREFIX.length)
+            val bytes = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+                ?: throw IllegalArgumentException("Invalid base64 BLOB payload in CSV cell")
+            return DataValue.Blob(bytes)
+        }
 
         val declaredType = field?.type?.uppercase().orEmpty()
         return when {
@@ -201,7 +213,6 @@ object DataExchange {
             is Float -> DataValue.Real(value.toDouble())
             is Number -> DataValue.Real(value.toDouble())
             is String -> {
-                decodeBase64Blob(value)?.let { return it }
                 val declaredType = field?.type?.uppercase().orEmpty()
                 if (declaredType.contains("INT")) {
                     value.toLongOrNull()?.let { DataValue.Integer(it) } ?: DataValue.Text(value)
@@ -210,22 +221,51 @@ object DataExchange {
                 }
             }
             is List<*> -> DataValue.Text(JsonCodec.stringify(value, pretty = false))
-            is Map<*, *> -> DataValue.Text(JsonCodec.stringify(value, pretty = false))
+            is Map<*, *> -> {
+                if (value[JSON_TYPE_KEY] == JSON_TYPE_BLOB) {
+                    val b64 = value["base64"] as? String
+                    if (b64 != null) {
+                        val bytes = runCatching { Base64.getDecoder().decode(b64) }.getOrNull()
+                            ?: throw IllegalArgumentException("Invalid base64 payload in BLOB object")
+                        DataValue.Blob(bytes)
+                    } else {
+                        val size = (value["sizeBytes"] as? Number)?.toLong() ?: 0L
+                        DataValue.Text("<BLOB $size B>")
+                    }
+                } else {
+                    DataValue.Text(JsonCodec.stringify(value, pretty = false))
+                }
+            }
             else -> DataValue.Text(value.toString())
         }
     }
 
-    private fun encodeBlobCell(cell: CellValue.Blob): String {
-        val bytes = cell.bytes ?: return "<BLOB ${cell.sizeBytes} B>"
-        return BASE64_PREFIX + Base64.getEncoder().encodeToString(bytes)
+    private fun encodeCsvText(text: String): String {
+        return if (text.startsWith(CSV_BLOB_PREFIX) || text.startsWith(CSV_TEXT_ESCAPE_PREFIX)) {
+            CSV_TEXT_ESCAPE_PREFIX + text
+        } else {
+            text
+        }
     }
 
-    private fun decodeBase64Blob(raw: String): DataValue.Blob? {
-        if (!raw.startsWith(BASE64_PREFIX)) return null
-        val encoded = raw.substring(BASE64_PREFIX.length)
-        return runCatching {
-            DataValue.Blob(Base64.getDecoder().decode(encoded))
-        }.getOrNull()
+    private fun encodeCsvBlob(cell: CellValue.Blob): String {
+        val bytes = cell.bytes ?: return "<BLOB ${cell.sizeBytes} B>"
+        return CSV_BLOB_PREFIX + Base64.getEncoder().encodeToString(bytes)
+    }
+
+    private fun encodeJsonBlob(cell: CellValue.Blob): Map<String, Any?> {
+        val bytes = cell.bytes
+        return if (bytes != null) {
+            linkedMapOf(
+                JSON_TYPE_KEY to JSON_TYPE_BLOB,
+                "base64" to Base64.getEncoder().encodeToString(bytes),
+            )
+        } else {
+            linkedMapOf(
+                JSON_TYPE_KEY to JSON_TYPE_BLOB,
+                "sizeBytes" to cell.sizeBytes,
+            )
+        }
     }
 
     private fun appendCsvRow(sb: StringBuilder, values: List<String>) {

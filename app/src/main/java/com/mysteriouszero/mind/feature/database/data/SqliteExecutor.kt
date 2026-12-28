@@ -743,6 +743,7 @@ object SqliteDriver : DatabaseDriver {
         supportsSchemaInspection = true,
         supportsDataBrowsing = true,
         supportsDataMutation = true,
+        supportsAtomicBatchImport = true,
     )
 
     override fun createExecutor(): SqlExecutor = SqliteExecutor()

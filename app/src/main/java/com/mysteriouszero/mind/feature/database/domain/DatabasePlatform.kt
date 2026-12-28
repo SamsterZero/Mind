@@ -27,6 +27,7 @@ data class DatabaseCapabilities(
     val supportsSchemaInspection: Boolean,
     val supportsDataBrowsing: Boolean = false,
     val supportsDataMutation: Boolean = false,
+    val supportsAtomicBatchImport: Boolean = false,
 )
 
 sealed interface ConnectionConfig {
@@ -149,32 +150,15 @@ interface DatabaseDataProvider {
         values: Map<String, DataValue>,
     ): Result<Unit>
 
+    /**
+     * Inserts [rows] into [obj] honoring [atomicity]. Implementations must not silently
+     * fall back to partial inserts when [ImportAtomicityPolicy.ATOMIC] is requested.
+     */
     suspend fun insertRecords(
         obj: DatabaseObject,
         rows: List<Map<String, DataValue>>,
-        atomicity: ImportAtomicityPolicy = ImportAtomicityPolicy.ATOMIC,
-    ): DataImportResult {
-        var inserted = 0
-        var failed = 0
-        val errors = ArrayList<String>()
-        for ((index, row) in rows.withIndex()) {
-            val res = insertRecord(obj, row)
-            if (res.isSuccess) {
-                inserted++
-            } else {
-                failed++
-                if (errors.size < 5) {
-                    errors.add("Row ${index + 1}: ${res.exceptionOrNull()?.message ?: "Insert failed"}")
-                }
-            }
-        }
-        return DataImportResult(
-            insertedCount = inserted,
-            failedCount = failed,
-            rolledBack = false,
-            errors = errors,
-        )
-    }
+        atomicity: ImportAtomicityPolicy,
+    ): DataImportResult
 
     suspend fun updateRecord(
         obj: DatabaseObject,

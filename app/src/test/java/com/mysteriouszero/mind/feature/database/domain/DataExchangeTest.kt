@@ -79,7 +79,7 @@ class DataExchangeTest {
     }
 
     @Test
-    fun `blob export and import round-trip losslessly via base64`() {
+    fun `blob export and import round-trip losslessly via unambiguous encoding`() {
         val payload = byteArrayOf(0x00, 0x01, 0x7F, -0x01, 0x42)
         val columns = listOf("id", "data")
         val rows = listOf(
@@ -97,7 +97,36 @@ class DataExchangeTest {
         val parsedJson = DataExchange.parseJsonRecords(json)
         val jsonBlob = parsedJson.rows[0].values["data"] as DataValue.Blob
         assertTrue(payload.contentEquals(jsonBlob.value))
-        assertEquals(DataValue.Text("<BLOB 3 B>"), parsedJson.rows[1].values["data"])
+        assertTrue(parsedJson.rows[1].values["data"] is DataValue.Text)
+    }
+
+    @Test
+    fun `ordinary text starting with base64 or blob sentinel prefixes is never coerced to blob`() {
+        val columns = listOf("id", "note")
+        val trickyStrings = listOf(
+            "base64:YWJj",
+            "\\B:YWJj",
+            "\\T:hello",
+        )
+        val rows = trickyStrings.mapIndexed { idx, s ->
+            listOf(CellValue.Integer(idx.toLong()), CellValue.Text(s))
+        }
+        val fields = listOf(
+            DatabaseObjectField("id", "INTEGER"),
+            DatabaseObjectField("note", "TEXT"),
+        )
+
+        val csv = DataExchange.exportToCsv(columns, rows)
+        val parsedCsv = DataExchange.parseCsv(csv, targetFields = fields)
+        trickyStrings.forEachIndexed { idx, expected ->
+            assertEquals(DataValue.Text(expected), parsedCsv.rows[idx].values["note"])
+        }
+
+        val json = DataExchange.exportToJson(columns, rows)
+        val parsedJson = DataExchange.parseJsonRecords(json, targetFields = fields)
+        trickyStrings.forEachIndexed { idx, expected ->
+            assertEquals(DataValue.Text(expected), parsedJson.rows[idx].values["note"])
+        }
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.ui
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
+import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
@@ -16,6 +17,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
@@ -369,6 +371,15 @@ class DatabaseSessionTest {
                     return Result.success(Unit)
                 }
 
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ): DataImportResult {
+                    rows.forEach { insertRecord(obj, it) }
+                    return DataImportResult(insertedCount = rows.size, failedCount = 0)
+                }
+
                 override suspend fun updateRecord(
                     obj: DatabaseObject,
                     key: RecordKey,
@@ -474,6 +485,12 @@ class DatabaseSessionTest {
                 override suspend fun insertRecord(obj: DatabaseObject, values: Map<String, DataValue>) =
                     Result.failure<Unit>(UnsupportedOperationException())
 
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ) = DataImportResult(0, rows.size, errors = listOf("Unsupported"))
+
                 override suspend fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, DataValue>) =
                     Result.failure<Unit>(UnsupportedOperationException())
 
@@ -527,6 +544,12 @@ class DatabaseSessionTest {
 
                 override suspend fun insertRecord(obj: DatabaseObject, values: Map<String, DataValue>) =
                     Result.success(Unit)
+
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ) = DataImportResult(rows.size, 0)
 
                 override suspend fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, DataValue>) =
                     Result.success(Unit)

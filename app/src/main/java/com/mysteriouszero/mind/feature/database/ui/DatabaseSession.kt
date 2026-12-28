@@ -550,6 +550,10 @@ class DatabaseSession(
             _dataOperationError.value = "${engine.displayName} does not support data mutation"
             return
         }
+        if (atomicity == ImportAtomicityPolicy.ATOMIC && !capabilities.supportsAtomicBatchImport) {
+            _dataOperationError.value = "Atomic batch import is not supported by ${engine.displayName}."
+            return
+        }
         val provider = executor as? DatabaseDataProvider ?: return
         val metadataProvider = executor as? DatabaseMetadataProvider
         _isImportingData.value = true

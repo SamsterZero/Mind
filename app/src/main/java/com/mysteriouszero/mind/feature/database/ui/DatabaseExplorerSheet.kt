@@ -157,6 +157,7 @@ fun DatabaseExplorerSheet(
         ImportOptionsDialog(
             objectName = targetObj.name,
             format = format,
+            supportsAtomic = capabilities.supportsAtomicBatchImport,
             onConfirm = { atomicity, csvOptions ->
                 pendingImportDialog = null
                 onImportObject?.invoke(targetObj, format, atomicity, csvOptions)
@@ -199,10 +200,11 @@ fun DatabaseExplorerSheet(
 private fun ImportOptionsDialog(
     objectName: String,
     format: DataExchangeFormat,
+    supportsAtomic: Boolean,
     onConfirm: (ImportAtomicityPolicy, CsvImportOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var atomic by remember { mutableStateOf(true) }
+    var atomic by remember { mutableStateOf(supportsAtomic) }
     var emptyAsNull by remember { mutableStateOf(false) }
     var useNullToken by remember { mutableStateOf(false) }
     var nullToken by remember { mutableStateOf("\\N") }
@@ -214,11 +216,19 @@ private fun ImportOptionsDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { atomic = !atomic },
+                    modifier = Modifier.clickable(enabled = supportsAtomic) { atomic = !atomic },
                 ) {
-                    Checkbox(checked = atomic, onCheckedChange = { atomic = it })
+                    Checkbox(
+                        checked = atomic,
+                        onCheckedChange = { atomic = it },
+                        enabled = supportsAtomic,
+                    )
                     Text(
-                        text = "Atomic transaction (roll back all on error)",
+                        text = if (supportsAtomic) {
+                            "Atomic transaction (roll back all on error)"
+                        } else {
+                            "Atomic transaction (unsupported by driver)"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
