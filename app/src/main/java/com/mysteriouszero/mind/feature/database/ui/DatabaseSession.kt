@@ -70,6 +70,7 @@ class DatabaseSession(
         val clean = rawName.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
         if (clean.isEmpty()) return
         val fileName = if (clean.endsWith(".db") || clean.endsWith(".sqlite")) clean else "$clean.db"
+        cancelExecution()
         scope.launch {
             sqlExecutor.openOrCreateDatabase(File(databasesDir, fileName))
             refreshDatabaseList()
@@ -77,6 +78,7 @@ class DatabaseSession(
     }
 
     fun openInMemory() {
+        cancelExecution()
         scope.launch {
             sqlExecutor.openInMemory(":memory:")
             refreshDatabaseList()

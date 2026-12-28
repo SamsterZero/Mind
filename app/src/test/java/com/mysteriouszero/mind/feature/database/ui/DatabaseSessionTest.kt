@@ -246,4 +246,56 @@ class DatabaseSessionTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `switching databases cancels active query before opening new connection`() {
+        val tempDir = Files.createTempDirectory("mind_db_switch").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gate = CompletableDeferred<Unit>()
+            var hookCancelled = false
+            var openedDbName: String? = null
+            val executor = object : SqlExecutor {
+                override val engine: DatabaseEngine = SqliteDriver.engine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo {
+                    assertTrue("active query must be cancelled before switching DB", hookCancelled)
+                    openedDbName = file.name
+                    val info = DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath)
+                    _active.value = info
+                    return info
+                }
+
+                override suspend fun openInMemory(name: String) =
+                    DatabaseConnectionInfo(":memory:", name, ":memory:", true)
+
+                override suspend fun executeScript(
+                    sql: String,
+                    parameters: Map<String, SqlParameterValue>,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ): QueryExecutionSummary {
+                    onCancelHook?.invoke { hookCancelled = true }
+                    gate.await()
+                    return QueryExecutionSummary(emptyList(), 0L)
+                }
+
+                override suspend fun close() = Unit
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = false)
+            session.runSql("SELECT 1;", 0, 0)
+            session.openDatabase("other.db")
+
+            assertTrue(hookCancelled)
+            assertEquals("other.db", openedDbName)
+            assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }

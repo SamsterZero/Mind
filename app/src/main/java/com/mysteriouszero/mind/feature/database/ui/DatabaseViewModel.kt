@@ -10,7 +10,7 @@ import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
-import kotlinx.coroutines.Dispatchers
+import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 
@@ -46,8 +46,21 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun refreshDatabaseList() = session.refreshDatabaseList()
 
     override fun onCleared() {
-        runBlocking(Dispatchers.IO) {
-            session.close()
+        // Cancel any active SQLite query immediately on the main thread, then close
+        // the underlying connection off-thread in a self-terminating single-thread executor
+        // so onCleared() never blocks the main thread or leaks a scope.
+        session.cancelExecution()
+        val closePool = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "mind-db-cleanup").apply { isDaemon = true }
+        }
+        closePool.execute {
+            try {
+                runBlocking {
+                    session.close()
+                }
+            } finally {
+                closePool.shutdown()
+            }
         }
         super.onCleared()
     }
