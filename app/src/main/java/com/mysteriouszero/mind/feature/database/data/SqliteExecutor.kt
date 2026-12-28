@@ -8,16 +8,22 @@ import android.database.sqlite.SQLiteProgram
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCategory
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDriver
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.feature.database.domain.RecordKey
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
@@ -41,7 +47,7 @@ import kotlinx.coroutines.withContext
  */
 class SqliteExecutor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : SqlExecutor, DatabaseMetadataProvider {
+) : SqlExecutor, DatabaseMetadataProvider, DatabaseDataProvider {
 
     override val engine: DatabaseEngine = SqliteDriver.engine
     override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
@@ -313,13 +319,14 @@ class SqliteExecutor(
             val db = database ?: return@withLock emptyList()
             val objects = ArrayList<DatabaseObject>()
             db.rawQuery(
-                "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
                 null,
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(0) ?: continue
                     val kind = when (cursor.getString(1)?.lowercase()) {
                         "view" -> DatabaseObjectKind.VIEW
+                        "index" -> DatabaseObjectKind.INDEX
                         else -> DatabaseObjectKind.TABLE
                     }
                     objects.add(DatabaseObject(name = name, kind = kind))
@@ -328,6 +335,250 @@ class SqliteExecutor(
             objects
         }
     }
+
+    override suspend fun describeObject(obj: DatabaseObject): DatabaseObjectDetails? = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock null
+            val quoted = quoteIdentifier(obj.name)
+            val fields = ArrayList<DatabaseObjectField>()
+
+            if (obj.kind == DatabaseObjectKind.INDEX) {
+                db.rawQuery("PRAGMA index_info($quoted)", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val colName = cursor.getString(2) ?: continue
+                        fields.add(DatabaseObjectField(name = colName, type = "INDEX_COL"))
+                    }
+                }
+            } else {
+                fields.addAll(readTableFields(db, obj.name))
+            }
+
+            var definitionSql: String? = null
+            db.rawQuery(
+                "SELECT sql FROM sqlite_master WHERE name = ?",
+                arrayOf(obj.name),
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    definitionSql = cursor.getString(0)
+                }
+            }
+
+            val rowCount = if (obj.kind == DatabaseObjectKind.TABLE || obj.kind == DatabaseObjectKind.VIEW) {
+                try {
+                    db.rawQuery("SELECT COUNT(*) FROM $quoted", null).use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getLong(0) else null
+                    }
+                } catch (_: SQLiteException) {
+                    null
+                }
+            } else {
+                null
+            }
+
+            DatabaseObjectDetails(
+                obj = obj,
+                fields = fields,
+                rowCountEstimate = rowCount,
+                definitionSql = definitionSql,
+            )
+        }
+    }
+
+    override suspend fun browseObject(
+        obj: DatabaseObject,
+        page: Int,
+        pageSize: Int,
+    ): ObjectDataPage = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock ObjectDataPage(
+                obj = obj,
+                columns = emptyList(),
+                rows = emptyList(),
+                page = page,
+                pageSize = pageSize,
+                hasMore = false,
+                isEditable = false,
+            )
+
+            val safePage = page.coerceAtLeast(0)
+            val safeSize = pageSize.coerceIn(1, 200)
+            val offset = safePage * safeSize
+            val quoted = quoteIdentifier(obj.name)
+            val tableFields = readTableFields(db, obj.name)
+
+            val canTryRowId = obj.kind == DatabaseObjectKind.TABLE
+            var usingRowId = false
+            val cursor = if (canTryRowId) {
+                try {
+                    val c = db.rawQuery(
+                        "SELECT rowid AS _mind_rowid_, * FROM $quoted LIMIT ? OFFSET ?",
+                        arrayOf((safeSize + 1).toString(), offset.toString()),
+                    )
+                    usingRowId = true
+                    c
+                } catch (_: SQLiteException) {
+                    db.rawQuery(
+                        "SELECT * FROM $quoted LIMIT ? OFFSET ?",
+                        arrayOf((safeSize + 1).toString(), offset.toString()),
+                    )
+                }
+            } else {
+                db.rawQuery(
+                    "SELECT * FROM $quoted LIMIT ? OFFSET ?",
+                    arrayOf((safeSize + 1).toString(), offset.toString()),
+                )
+            }
+
+            cursor.use {
+                val startCol = if (usingRowId) 1 else 0
+                val colNames = it.columnNames.drop(startCol)
+                val fieldsByName = tableFields.associateBy { f -> f.name }
+                val resolvedFields = colNames.map { name ->
+                    fieldsByName[name] ?: DatabaseObjectField(name = name, type = "")
+                }
+
+                val rows = ArrayList<DataRecord>()
+                var hasMore = false
+                while (it.moveToNext()) {
+                    if (rows.size >= safeSize) {
+                        hasMore = true
+                        break
+                    }
+                    val key = if (usingRowId && it.getType(0) == Cursor.FIELD_TYPE_INTEGER) {
+                        RecordKey.RowId(it.getLong(0))
+                    } else {
+                        null
+                    }
+                    val values = ArrayList<CellValue>(colNames.size)
+                    for (colIdx in startCol until it.columnCount) {
+                        values.add(readCell(it, colIdx))
+                    }
+                    rows.add(DataRecord(key = key, values = values))
+                }
+
+                ObjectDataPage(
+                    obj = obj,
+                    columns = resolvedFields,
+                    rows = rows,
+                    page = safePage,
+                    pageSize = safeSize,
+                    hasMore = hasMore,
+                    isEditable = usingRowId && obj.kind == DatabaseObjectKind.TABLE,
+                )
+            }
+        }
+    }
+
+    override suspend fun insertRecord(
+        obj: DatabaseObject,
+        values: Map<String, SqlParameterValue>,
+    ): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            if (obj.kind != DatabaseObjectKind.TABLE) {
+                return@withLock Result.failure(IllegalArgumentException("Only tables support row insertion."))
+            }
+            try {
+                val quotedTable = quoteIdentifier(obj.name)
+                if (values.isEmpty()) {
+                    db.execSQL("INSERT INTO $quotedTable DEFAULT VALUES")
+                } else {
+                    val entries = values.entries.toList()
+                    val cols = entries.joinToString(", ") { quoteIdentifier(it.key) }
+                    val placeholders = entries.joinToString(", ") { "?" }
+                    val stmt = db.compileStatement("INSERT INTO $quotedTable ($cols) VALUES ($placeholders)")
+                    try {
+                        bindProgramArgs(stmt, entries.map { it.value })
+                        stmt.executeInsert()
+                    } finally {
+                        stmt.close()
+                    }
+                }
+                Result.success(Unit)
+            } catch (e: SQLiteException) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    override suspend fun updateRecord(
+        obj: DatabaseObject,
+        key: RecordKey,
+        updates: Map<String, SqlParameterValue>,
+    ): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            if (updates.isEmpty()) return@withLock Result.success(Unit)
+            val rowId = (key as? RecordKey.RowId)?.value
+                ?: return@withLock Result.failure(IllegalArgumentException("RowId key is required for SQLite updates."))
+            try {
+                val quotedTable = quoteIdentifier(obj.name)
+                val entries = updates.entries.toList()
+                val setClause = entries.joinToString(", ") { "${quoteIdentifier(it.key)} = ?" }
+                val stmt = db.compileStatement("UPDATE $quotedTable SET $setClause WHERE rowid = ?")
+                try {
+                    bindProgramArgs(stmt, entries.map { it.value } + SqlParameterValue.Integer(rowId))
+                    stmt.executeUpdateDelete()
+                } finally {
+                    stmt.close()
+                }
+                Result.success(Unit)
+            } catch (e: SQLiteException) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    override suspend fun deleteRecord(
+        obj: DatabaseObject,
+        key: RecordKey,
+    ): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            val rowId = (key as? RecordKey.RowId)?.value
+                ?: return@withLock Result.failure(IllegalArgumentException("RowId key is required for SQLite deletion."))
+            try {
+                val quotedTable = quoteIdentifier(obj.name)
+                val stmt = db.compileStatement("DELETE FROM $quotedTable WHERE rowid = ?")
+                try {
+                    stmt.bindLong(1, rowId)
+                    stmt.executeUpdateDelete()
+                } finally {
+                    stmt.close()
+                }
+                Result.success(Unit)
+            } catch (e: SQLiteException) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    private fun readTableFields(db: SQLiteDatabase, tableName: String): List<DatabaseObjectField> {
+        val fields = ArrayList<DatabaseObjectField>()
+        val quoted = quoteIdentifier(tableName)
+        db.rawQuery("PRAGMA table_info($quoted)", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1) ?: continue
+                val type = cursor.getString(2).orEmpty()
+                val notNull = cursor.getInt(3) != 0
+                val defaultValue = if (cursor.isNull(4)) null else cursor.getString(4)
+                val isPk = cursor.getInt(5) > 0
+                fields.add(
+                    DatabaseObjectField(
+                        name = name,
+                        type = type,
+                        nullable = !notNull,
+                        isPrimaryKey = isPk,
+                        defaultValue = defaultValue,
+                    ),
+                )
+            }
+        }
+        return fields
+    }
+
+    private fun quoteIdentifier(name: String): String =
+        "\"${name.replace("\"", "\"\"")}\""
 
     override suspend fun close() = withContext(ioDispatcher) {
         dbMutex.withLock {
@@ -352,6 +603,8 @@ object SqliteDriver : DatabaseDriver {
         supportsParameters = true,
         supportsCancellation = true,
         supportsSchemaInspection = true,
+        supportsDataBrowsing = true,
+        supportsDataMutation = true,
     )
 
     override fun createExecutor(): SqlExecutor = SqliteExecutor()

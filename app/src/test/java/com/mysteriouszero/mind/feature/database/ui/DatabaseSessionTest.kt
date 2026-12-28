@@ -2,11 +2,20 @@ package com.mysteriouszero.mind.feature.database.ui
 
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.feature.database.domain.RecordKey
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
@@ -293,6 +302,118 @@ class DatabaseSessionTest {
             assertTrue(hookCancelled)
             assertEquals("other.db", openedDbName)
             assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `schema explorer and data browser CRUD operate through capability providers`() {
+        val tempDir = Files.createTempDirectory("mind_db_explorer").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val usersObj = DatabaseObject("users", DatabaseObjectKind.TABLE)
+            val cols = listOf(
+                DatabaseObjectField("id", "INTEGER", nullable = false, isPrimaryKey = true),
+                DatabaseObjectField("name", "TEXT", nullable = true),
+            )
+            val rows = mutableListOf(
+                DataRecord(RecordKey.RowId(1L), listOf(CellValue.Integer(1L), CellValue.Text("Alice"))),
+            )
+
+            val executor = object : SqlExecutor, DatabaseMetadataProvider, DatabaseDataProvider {
+                override val engine: DatabaseEngine = SqliteDriver.engine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun openOrCreateDatabase(file: File) =
+                    DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath).also { _active.value = it }
+
+                override suspend fun openInMemory(name: String) =
+                    DatabaseConnectionInfo(":memory:", name, ":memory:", true).also { _active.value = it }
+
+                override suspend fun executeScript(
+                    sql: String,
+                    parameters: Map<String, SqlParameterValue>,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ) = QueryExecutionSummary(emptyList(), 0L)
+
+                override suspend fun close() {
+                    _active.value = null
+                }
+
+                override suspend fun listObjects() = listOf(usersObj)
+
+                override suspend fun describeObject(obj: DatabaseObject) =
+                    DatabaseObjectDetails(obj, cols, rowCountEstimate = rows.size.toLong())
+
+                override suspend fun browseObject(obj: DatabaseObject, page: Int, pageSize: Int) =
+                    ObjectDataPage(obj, cols, rows.toList(), page, pageSize, hasMore = false, isEditable = true)
+
+                override suspend fun insertRecord(obj: DatabaseObject, values: Map<String, SqlParameterValue>): Result<Unit> {
+                    val id = (values["id"] as? SqlParameterValue.Integer)?.value ?: 2L
+                    val name = (values["name"] as? SqlParameterValue.Text)?.value
+                    rows.add(
+                        DataRecord(
+                            RecordKey.RowId(id),
+                            listOf(CellValue.Integer(id), name?.let { CellValue.Text(it) } ?: CellValue.Null),
+                        ),
+                    )
+                    return Result.success(Unit)
+                }
+
+                override suspend fun updateRecord(
+                    obj: DatabaseObject,
+                    key: RecordKey,
+                    updates: Map<String, SqlParameterValue>,
+                ): Result<Unit> {
+                    val rowId = (key as RecordKey.RowId).value
+                    val idx = rows.indexOfFirst { (it.key as? RecordKey.RowId)?.value == rowId }
+                    if (idx >= 0) {
+                        val name = (updates["name"] as? SqlParameterValue.Text)?.value
+                        rows[idx] = DataRecord(
+                            key,
+                            listOf(CellValue.Integer(rowId), name?.let { CellValue.Text(it) } ?: CellValue.Null),
+                        )
+                    }
+                    return Result.success(Unit)
+                }
+
+                override suspend fun deleteRecord(obj: DatabaseObject, key: RecordKey): Result<Unit> {
+                    val rowId = (key as RecordKey.RowId).value
+                    rows.removeAll { (it.key as? RecordKey.RowId)?.value == rowId }
+                    return Result.success(Unit)
+                }
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = true)
+            assertEquals(listOf(usersObj), session.schemaObjects.value)
+
+            session.inspectObject(usersObj)
+            assertEquals(1L, session.selectedObjectDetails.value?.rowCountEstimate)
+
+            session.openDataBrowser(usersObj)
+            assertEquals(1, session.browsingPage.value?.rows?.size)
+
+            session.insertRecord(
+                usersObj,
+                mapOf("id" to SqlParameterValue.Integer(2L), "name" to SqlParameterValue.Null),
+            )
+            assertEquals(2, session.browsingPage.value?.rows?.size)
+            assertEquals(CellValue.Null, session.browsingPage.value?.rows?.get(1)?.values?.get(1))
+
+            session.updateRecord(
+                usersObj,
+                RecordKey.RowId(2L),
+                mapOf("name" to SqlParameterValue.Text("Bob")),
+            )
+            assertEquals("Bob", session.browsingPage.value?.rows?.get(1)?.values?.get(1)?.displayText())
+
+            session.deleteRecord(usersObj, RecordKey.RowId(2L))
+            assertEquals(1, session.browsingPage.value?.rows?.size)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

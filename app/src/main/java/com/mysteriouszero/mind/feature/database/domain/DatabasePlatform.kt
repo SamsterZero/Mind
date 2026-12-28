@@ -25,6 +25,8 @@ data class DatabaseCapabilities(
     val supportsParameters: Boolean,
     val supportsCancellation: Boolean,
     val supportsSchemaInspection: Boolean,
+    val supportsDataBrowsing: Boolean = false,
+    val supportsDataMutation: Boolean = false,
 )
 
 sealed interface ConnectionConfig {
@@ -56,8 +58,73 @@ data class DatabaseObject(
     val schema: String? = null,
 )
 
+data class DatabaseObjectField(
+    val name: String,
+    val type: String,
+    val nullable: Boolean = true,
+    val isPrimaryKey: Boolean = false,
+    val defaultValue: String? = null,
+)
+
+data class DatabaseObjectDetails(
+    val obj: DatabaseObject,
+    val fields: List<DatabaseObjectField>,
+    val rowCountEstimate: Long? = null,
+    val definitionSql: String? = null,
+)
+
 interface DatabaseMetadataProvider {
     suspend fun listObjects(): List<DatabaseObject>
+    suspend fun describeObject(obj: DatabaseObject): DatabaseObjectDetails? = null
+}
+
+sealed interface RecordKey {
+    data class RowId(val value: Long) : RecordKey
+    data class PrimaryKey(val columns: Map<String, CellValue>) : RecordKey
+    data class DocumentId(val id: String) : RecordKey
+}
+
+data class DataRecord(
+    val key: RecordKey?,
+    val values: List<CellValue>,
+)
+
+data class ObjectDataPage(
+    val obj: DatabaseObject,
+    val columns: List<DatabaseObjectField>,
+    val rows: List<DataRecord>,
+    val page: Int,
+    val pageSize: Int,
+    val hasMore: Boolean,
+    val isEditable: Boolean,
+)
+
+/**
+ * Optional capability interface for drivers that support browsing and/or mutating
+ * records, documents, or key-value entries directly from the workspace.
+ */
+interface DatabaseDataProvider {
+    suspend fun browseObject(
+        obj: DatabaseObject,
+        page: Int = 0,
+        pageSize: Int = 50,
+    ): ObjectDataPage
+
+    suspend fun insertRecord(
+        obj: DatabaseObject,
+        values: Map<String, SqlParameterValue>,
+    ): Result<Unit>
+
+    suspend fun updateRecord(
+        obj: DatabaseObject,
+        key: RecordKey,
+        updates: Map<String, SqlParameterValue>,
+    ): Result<Unit>
+
+    suspend fun deleteRecord(
+        obj: DatabaseObject,
+        key: RecordKey,
+    ): Result<Unit>
 }
 
 /**

@@ -30,8 +30,8 @@ Long-term database targets (not commitments to implement every engine immediatel
 
 ## Overview
 
-- **Current Milestone:** Phase 2 — Database Platform & SQLite Reference Driver (SQLite reference execution implemented; platform capability generalization and on-device verification in progress)
-- **Immediate Next Milestone:** Phase 3 — Database Workspace
+- **Current Milestone:** Phase 3 — Database Workspace (Multi-tab editor, connection management, capability-driven object explorer, and data browsing/CRUD implemented)
+- **Immediate Next Milestone:** Phase 4 — Productivity & SQL Intelligence (plus pending on-device verification from Phases 1–2)
 - **Known Technical Debt:**
   - `TextDocument.fromString` performs an $O(N)$ newline scan on `Dispatchers.Default` per edit; for multi-megabyte scripts, incremental line-offset splicing or a rope/piece-table will be needed.
   - `app/build.gradle.kts` targets Android 10+ (`minSdk = 29`, `targetSdk = 37`); on-device testing on API 29 hardware/emulator remains pending.
@@ -100,10 +100,10 @@ Build a mobile-first workspace around capability-driven drivers, without assumin
 
 | Item | Status | Priority | Dependencies | Acceptance Criteria | Milestone |
 |---|---|---|---|---|---|
-| Multi-tab workspace & unsaved-change protection | Planned | P1 | Phase 1 & Phase 2 | Create, rename, close tabs; unsaved indicators; session recovery across restarts | Phase 3 |
-| Compact mobile-first navigation & connection management UX | Planned | P1 | Phase 2 connection config | Connection selector and collapsible secondary panels on phones; editor retains majority of screen space | Phase 3 |
-| Capability-driven schema/object explorer | Planned | P1 | Phase 2 metadata contracts | Browse database objects (tables/views/indexes for SQL; collections/keys/buckets for NoSQL) without permanent phone sidebar | Phase 3 |
-| Data browsing & engine-appropriate CRUD operations | Planned | P2 | Object explorer | Inspect and edit records/documents/keys where supported, with distinct `NULL`/missing handling and destructive-action confirmation | Phase 3 |
+| Multi-tab workspace & unsaved-change protection | Done | P1 | Phase 1 & Phase 2 | Create, rename, close tabs; unsaved indicators; session recovery across restarts | Phase 3 |
+| Compact mobile-first navigation & connection management UX | Done | P1 | Phase 2 connection config | Connection selector and collapsible secondary panels on phones; editor retains majority of screen space | Phase 3 |
+| Capability-driven schema/object explorer | Done | P1 | Phase 2 metadata contracts | Browse database objects (tables/views/indexes for SQL; collections/keys/buckets for NoSQL) without permanent phone sidebar | Phase 3 |
+| Data browsing & engine-appropriate CRUD operations | Done | P2 | Object explorer | Inspect and edit records/documents/keys where supported, with distinct `NULL`/missing handling and destructive-action confirmation | Phase 3 |
 
 ---
 

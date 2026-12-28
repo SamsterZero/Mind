@@ -12,7 +12,9 @@ import com.mysteriouszero.mind.editor.core.SearchMatch
 import com.mysteriouszero.mind.editor.core.TextDocument
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
-import com.mysteriouszero.mind.feature.editor.data.DraftDocument
+import com.mysteriouszero.mind.feature.editor.data.PersistedTab
+import com.mysteriouszero.mind.feature.editor.data.WorkspaceTabsState
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,10 +28,17 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+
+data class EditorTab(
+    val id: String,
+    val title: String,
+    val isDirty: Boolean = false,
+)
 
 /**
  * Authoritative editor state holder shared by [EditorViewModel] and unit tests.
@@ -46,8 +55,27 @@ class EditorSession(
     private val userHighlighter = IncrementalHighlighter()
     private val benchmarkHighlighter = IncrementalHighlighter()
     private val highlightRevision = AtomicLong(0L)
+    private val nextTabCounter = AtomicInteger(1)
 
-    val textFieldState: TextFieldState = TextFieldState(initialText = INITIAL_SQL)
+    private val tabStates = LinkedHashMap<String, TextFieldState>()
+    private val savedSnapshots = HashMap<String, String>()
+
+    private val initialTabState = TextFieldState(initialText = INITIAL_SQL)
+
+    private val _tabs = MutableStateFlow(listOf(EditorTab(id = "tab_1", title = "query_1.sql", isDirty = false)))
+    val tabs: StateFlow<List<EditorTab>> = _tabs.asStateFlow()
+
+    private val _activeTabId = MutableStateFlow("tab_1")
+    val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
+
+    private val _activeTextFieldState = MutableStateFlow(initialTabState)
+    val activeTextFieldState: StateFlow<TextFieldState> = _activeTextFieldState.asStateFlow()
+
+    private val _pendingCloseTabId = MutableStateFlow<String?>(null)
+    val pendingCloseTabId: StateFlow<String?> = _pendingCloseTabId.asStateFlow()
+
+    val textFieldState: TextFieldState
+        get() = _activeTextFieldState.value
 
     private val _isRestoring = MutableStateFlow(true)
     val isRestoring: StateFlow<Boolean> = _isRestoring.asStateFlow()
@@ -92,11 +120,14 @@ class EditorSession(
         get() = _benchmarkTextFieldState.value ?: textFieldState
 
     init {
+        tabStates["tab_1"] = initialTabState
+        savedSnapshots["tab_1"] = INITIAL_SQL
         restoreDraftAndPreferences()
         observeTextForHighlighting()
         observeTextAndSelectionForAutoSave()
         observeSelectionForCursor()
         observeSearchMatches()
+        observeActiveTabDirtyState()
     }
 
     private fun restoreDraftAndPreferences() {
@@ -105,15 +136,39 @@ class EditorSession(
                 val loadedPrefs = draftRepository.loadPreferences()
                 _preferences.value = loadedPrefs
 
-                val saved = draftRepository.loadDraft()
-                if (saved != null) {
-                    textFieldState.edit {
-                        replace(0, length, saved.text)
-                        selection = TextRange(
-                            saved.selectionStart.coerceIn(0, length),
-                            saved.selectionEnd.coerceIn(0, length),
+                val savedWorkspace = draftRepository.loadWorkspaceTabs()
+                if (savedWorkspace != null && savedWorkspace.tabs.isNotEmpty()) {
+                    tabStates.clear()
+                    savedSnapshots.clear()
+                    val restoredTabs = ArrayList<EditorTab>(savedWorkspace.tabs.size)
+                    for (persisted in savedWorkspace.tabs) {
+                        val state = TextFieldState(
+                            initialText = persisted.text,
+                            initialSelection = TextRange(
+                                persisted.selectionStart.coerceIn(0, persisted.text.length),
+                                persisted.selectionEnd.coerceIn(0, persisted.text.length),
+                            ),
                         )
+                        tabStates[persisted.id] = state
+                        if (!persisted.isDirty) {
+                            savedSnapshots[persisted.id] = persisted.text
+                        }
+                        restoredTabs.add(
+                            EditorTab(
+                                id = persisted.id,
+                                title = persisted.title,
+                                isDirty = persisted.isDirty,
+                            ),
+                        )
+                        val numericSuffix = persisted.id.removePrefix("tab_").toIntOrNull()
+                        if (numericSuffix != null && numericSuffix >= nextTabCounter.get()) {
+                            nextTabCounter.set(numericSuffix + 1)
+                        }
                     }
+                    _tabs.value = restoredTabs
+                    val activeId = savedWorkspace.activeTabId
+                    _activeTabId.value = activeId
+                    _activeTextFieldState.value = tabStates[activeId] ?: tabStates.values.first()
                 }
             } finally {
                 isRestored = true
@@ -122,13 +177,38 @@ class EditorSession(
         }
     }
 
+    private fun observeActiveTabDirtyState() {
+        scope.launch {
+            combine(_activeTabId, _activeTextFieldState) { tabId, state -> tabId to state }
+                .flatMapLatest { (tabId, state) ->
+                    snapshotFlow { tabId to state.text }
+                }
+                .distinctUntilChanged()
+                .collect { (tabId, textSeq) ->
+                    if (!isRestored) return@collect
+                    val baseline = savedSnapshots[tabId]
+                    val dirty = baseline == null || baseline.length != textSeq.length || baseline != textSeq.toString()
+                    val currentTabs = _tabs.value
+                    val idx = currentTabs.indexOfFirst { it.id == tabId }
+                    if (idx >= 0 && currentTabs[idx].isDirty != dirty) {
+                        _tabs.value = currentTabs.toMutableList().also {
+                            it[idx] = it[idx].copy(isDirty = dirty)
+                        }
+                    }
+                }
+        }
+    }
+
     private fun observeTextForHighlighting() {
         scope.launch {
-            snapshotFlow {
-                val bench = _benchmarkTextFieldState.value
-                val active = bench ?: textFieldState
-                Triple(bench != null, active.text, highlightRevision.incrementAndGet())
+            combine(_activeTextFieldState, _benchmarkTextFieldState) { activeTab, bench ->
+                (bench != null) to (bench ?: activeTab)
             }
+                .flatMapLatest { (isBenchmark, active) ->
+                    snapshotFlow {
+                        Triple(isBenchmark, active.text, highlightRevision.incrementAndGet())
+                    }
+                }
                 .distinctUntilChanged { old, new ->
                     old.first == new.first && old.second == new.second
                 }
@@ -150,31 +230,32 @@ class EditorSession(
 
     private fun observeTextAndSelectionForAutoSave() {
         scope.launch {
-            snapshotFlow {
-                textFieldState.text to textFieldState.selection
-            }
+            combine(_activeTabId, _activeTextFieldState) { tabId, state -> tabId to state }
+                .flatMapLatest { (tabId, active) ->
+                    snapshotFlow {
+                        Triple(tabId, active.text, active.selection)
+                    }
+                }
                 .distinctUntilChanged()
                 .debounce(500L)
-                .collectLatest { (textSeq, sel) ->
+                .collectLatest {
                     if (!isRestored) return@collectLatest
-                    val text = withContext(ioDispatcher) { textSeq.toString() }
-                    draftRepository.saveDraft(
-                        DraftDocument(
-                            text = text,
-                            selectionStart = sel.start,
-                            selectionEnd = sel.end,
-                        ),
-                    )
+                    val workspaceState = buildWorkspaceTabsState()
+                    draftRepository.saveWorkspaceTabs(workspaceState)
                 }
         }
     }
 
     private fun observeSelectionForCursor() {
         scope.launch {
-            snapshotFlow {
-                val active = _benchmarkTextFieldState.value ?: textFieldState
-                EditorBufferOps.offsetToPosition(active.text, active.selection.end)
+            combine(_activeTextFieldState, _benchmarkTextFieldState) { activeTab, bench ->
+                bench ?: activeTab
             }
+                .flatMapLatest { active ->
+                    snapshotFlow {
+                        EditorBufferOps.offsetToPosition(active.text, active.selection.end)
+                    }
+                }
                 .distinctUntilChanged()
                 .collect { pos ->
                     _cursorPosition.value = pos
@@ -184,8 +265,14 @@ class EditorSession(
 
     private fun observeSearchMatches() {
         scope.launch {
+            val activeTextFlow = combine(_activeTextFieldState, _benchmarkTextFieldState) { activeTab, bench ->
+                bench ?: activeTab
+            }.flatMapLatest { active ->
+                snapshotFlow { active.text }
+            }.distinctUntilChanged()
+
             combine(
-                snapshotFlow { activeState.text }.distinctUntilChanged(),
+                activeTextFlow,
                 _findQuery,
                 _matchCase,
                 _isFindVisible,
@@ -388,34 +475,156 @@ class EditorSession(
         }
     }
 
+    fun createTab(title: String? = null, initialText: String = ""): String {
+        val num = nextTabCounter.incrementAndGet()
+        val id = "tab_$num"
+        val resolvedTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "query_$num.sql"
+        val state = TextFieldState(
+            initialText = initialText,
+            initialSelection = TextRange(initialText.length),
+        )
+        tabStates[id] = state
+        savedSnapshots[id] = initialText
+        _tabs.value = _tabs.value + EditorTab(id = id, title = resolvedTitle, isDirty = false)
+        _activeTabId.value = id
+        _activeTextFieldState.value = state
+        flushDraft()
+        return id
+    }
+
+    fun selectTab(tabId: String) {
+        val state = tabStates[tabId] ?: return
+        _activeTabId.value = tabId
+        _activeTextFieldState.value = state
+        flushDraft()
+    }
+
+    fun renameTab(tabId: String, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty()) return
+        _tabs.value = _tabs.value.map { tab ->
+            if (tab.id == tabId) tab.copy(title = clean) else tab
+        }
+        flushDraft()
+    }
+
+    fun saveTab(tabId: String = _activeTabId.value) {
+        val state = tabStates[tabId] ?: return
+        savedSnapshots[tabId] = state.text.toString()
+        _tabs.value = _tabs.value.map { tab ->
+            if (tab.id == tabId) tab.copy(isDirty = false) else tab
+        }
+        flushDraft()
+    }
+
+    fun requestCloseTab(tabId: String) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        if (tab.isDirty || computeTabDirty(tabId)) {
+            _pendingCloseTabId.value = tabId
+        } else {
+            closeTabImmediately(tabId)
+        }
+    }
+
+    fun confirmCloseTab() {
+        val tabId = _pendingCloseTabId.value ?: return
+        _pendingCloseTabId.value = null
+        closeTabImmediately(tabId)
+    }
+
+    fun saveAndClosePendingTab() {
+        val tabId = _pendingCloseTabId.value ?: return
+        _pendingCloseTabId.value = null
+        saveTab(tabId)
+        closeTabImmediately(tabId)
+    }
+
+    fun dismissCloseTabPrompt() {
+        _pendingCloseTabId.value = null
+    }
+
+    private fun closeTabImmediately(tabId: String) {
+        val currentTabs = _tabs.value
+        if (currentTabs.size <= 1) {
+            val freshId = "tab_${nextTabCounter.incrementAndGet()}"
+            val freshState = TextFieldState(initialText = "")
+            tabStates.clear()
+            savedSnapshots.clear()
+            tabStates[freshId] = freshState
+            savedSnapshots[freshId] = ""
+            _tabs.value = listOf(EditorTab(id = freshId, title = "query_1.sql", isDirty = false))
+            _activeTabId.value = freshId
+            _activeTextFieldState.value = freshState
+            flushDraft()
+            return
+        }
+
+        val removeIdx = currentTabs.indexOfFirst { it.id == tabId }
+        if (removeIdx < 0) return
+        val remaining = currentTabs.filterNot { it.id == tabId }
+        tabStates.remove(tabId)
+        savedSnapshots.remove(tabId)
+        _tabs.value = remaining
+
+        if (_activeTabId.value == tabId) {
+            val nextIdx = (removeIdx - 1).coerceIn(0, remaining.lastIndex)
+            val nextTab = remaining[nextIdx]
+            _activeTabId.value = nextTab.id
+            _activeTextFieldState.value = tabStates[nextTab.id] ?: tabStates.values.first()
+        }
+        flushDraft()
+    }
+
+    fun insertTextAtCursor(snippet: String) {
+        if (_isRestoring.value) return
+        activeState.edit {
+            val start = selection.min.coerceIn(0, length)
+            val end = selection.max.coerceIn(0, length)
+            replace(start, end, snippet)
+            selection = TextRange(start + snippet.length)
+        }
+    }
+
+    private fun computeTabDirty(tabId: String): Boolean {
+        val state = tabStates[tabId] ?: return false
+        val baseline = savedSnapshots[tabId] ?: return true
+        val textSeq = state.text
+        return baseline.length != textSeq.length || baseline != textSeq.toString()
+    }
+
+    private fun buildWorkspaceTabsState(): WorkspaceTabsState {
+        val persisted = _tabs.value.map { tab ->
+            val state = tabStates[tab.id]
+            val text = state?.text?.toString().orEmpty()
+            val sel = state?.selection ?: TextRange(0)
+            PersistedTab(
+                id = tab.id,
+                title = tab.title,
+                text = text,
+                selectionStart = sel.start.coerceIn(0, text.length),
+                selectionEnd = sel.end.coerceIn(0, text.length),
+                isDirty = computeTabDirty(tab.id),
+            )
+        }
+        return WorkspaceTabsState(
+            tabs = persisted,
+            activeTabId = _activeTabId.value,
+        )
+    }
+
     fun flushDraft() {
         if (!isRestored) return
-        val textSeq = textFieldState.text
-        val sel = textFieldState.selection
+        val workspaceState = buildWorkspaceTabsState()
         scope.launch(NonCancellable) {
-            val text = withContext(ioDispatcher) { textSeq.toString() }
-            draftRepository.saveDraft(
-                DraftDocument(
-                    text = text,
-                    selectionStart = sel.start,
-                    selectionEnd = sel.end,
-                ),
-            )
+            draftRepository.saveWorkspaceTabs(workspaceState)
         }
     }
 
     fun flushDraftBlocking() {
         if (!isRestored) return
-        val text = textFieldState.text.toString()
-        val sel = textFieldState.selection
+        val workspaceState = buildWorkspaceTabsState()
         runBlocking(ioDispatcher) {
-            draftRepository.saveDraft(
-                DraftDocument(
-                    text = text,
-                    selectionStart = sel.start,
-                    selectionEnd = sel.end,
-                ),
-            )
+            draftRepository.saveWorkspaceTabs(workspaceState)
         }
     }
 

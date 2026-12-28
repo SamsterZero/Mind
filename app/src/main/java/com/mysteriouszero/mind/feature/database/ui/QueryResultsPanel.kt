@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -42,7 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
@@ -258,23 +262,44 @@ private fun ResultsTable(
 
 @Composable
 fun DatabaseSelectorDialog(
+    engine: DatabaseEngine? = null,
+    capabilities: DatabaseCapabilities? = null,
     activeConnection: DatabaseConnectionInfo?,
     availableDatabases: List<String>,
     onSelectDatabase: (String) -> Unit,
     onSelectInMemory: () -> Unit,
+    onDeleteDatabase: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var newDbName by remember { mutableStateOf("") }
+    var pendingDeleteDb by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("SQLite Database") },
+        title = { Text(engine?.let { "${it.displayName} Connection" } ?: "Database Connection") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Active: ${activeConnection?.displayName ?: "None"}",
                     style = MaterialTheme.typography.labelMedium,
                 )
+                if (capabilities != null) {
+                    val capsSummary = buildList {
+                        if (capabilities.supportsTransactions) add("Transactions")
+                        if (capabilities.supportsParameters) add("Params")
+                        if (capabilities.supportsSchemaInspection) add("Schema")
+                        if (capabilities.supportsDataBrowsing) add("Browse")
+                        if (capabilities.supportsDataMutation) add("CRUD")
+                    }.joinToString(" • ")
+                    if (capsSummary.isNotEmpty()) {
+                        Text(
+                            text = capsSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                HorizontalDivider()
                 TextButton(onClick = {
                     onSelectInMemory()
                     onDismiss()
@@ -282,11 +307,38 @@ fun DatabaseSelectorDialog(
                     Text("Use :memory: database")
                 }
                 for (dbName in availableDatabases) {
-                    TextButton(onClick = {
-                        onSelectDatabase(dbName)
-                        onDismiss()
-                    }) {
-                        Text(dbName)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                onSelectDatabase(dbName)
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = dbName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (onDeleteDatabase != null) {
+                            IconButton(
+                                onClick = { pendingDeleteDb = dbName },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete $dbName",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -317,6 +369,27 @@ fun DatabaseSelectorDialog(
             }
         },
     )
+
+    pendingDeleteDb?.let { dbToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteDb = null },
+            title = { Text("Delete database?") },
+            text = { Text("Delete '$dbToDelete' permanently? This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteDb = null
+                    onDeleteDatabase?.invoke(dbToDelete)
+                }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteDb = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable

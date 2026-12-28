@@ -1,0 +1,677 @@
+package com.mysteriouszero.mind.feature.database.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataRecord
+import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
+import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
+import com.mysteriouszero.mind.feature.database.domain.RecordKey
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DatabaseExplorerSheet(
+    engine: DatabaseEngine,
+    capabilities: DatabaseCapabilities,
+    connectionName: String,
+    objects: List<DatabaseObject>,
+    isLoadingSchema: Boolean,
+    selectedDetails: DatabaseObjectDetails?,
+    browsingPage: ObjectDataPage?,
+    isLoadingData: Boolean,
+    dataError: String?,
+    onRefreshSchema: () -> Unit,
+    onInspectObject: (DatabaseObject) -> Unit,
+    onBrowseObject: (DatabaseObject, Int) -> Unit,
+    onCloseDataBrowser: () -> Unit,
+    onInsertName: (String) -> Unit,
+    onGenerateQuery: (DatabaseObject) -> Unit,
+    onInsertRecord: (DatabaseObject, Map<String, SqlParameterValue>) -> Unit,
+    onUpdateRecord: (DatabaseObject, RecordKey, Map<String, SqlParameterValue>) -> Unit,
+    onDeleteRecord: (DatabaseObject, RecordKey) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 260.dp, max = 560.dp)
+                .padding(bottom = 16.dp),
+        ) {
+            if (browsingPage != null) {
+                DataBrowserContent(
+                    page = browsingPage,
+                    isLoading = isLoadingData,
+                    canMutate = capabilities.supportsDataMutation && browsingPage.isEditable,
+                    dataError = dataError,
+                    onBack = onCloseDataBrowser,
+                    onPageChange = { newPage -> onBrowseObject(browsingPage.obj, newPage) },
+                    onInsertRecord = { values -> onInsertRecord(browsingPage.obj, values) },
+                    onUpdateRecord = { key, values -> onUpdateRecord(browsingPage.obj, key, values) },
+                    onDeleteRecord = { key -> onDeleteRecord(browsingPage.obj, key) },
+                )
+            } else {
+                ObjectExplorerContent(
+                    engine = engine,
+                    capabilities = capabilities,
+                    connectionName = connectionName,
+                    objects = objects,
+                    isLoading = isLoadingSchema,
+                    selectedDetails = selectedDetails,
+                    onRefresh = onRefreshSchema,
+                    onInspectObject = onInspectObject,
+                    onBrowseObject = { obj -> onBrowseObject(obj, 0) },
+                    onInsertName = onInsertName,
+                    onGenerateQuery = onGenerateQuery,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ObjectExplorerContent(
+    engine: DatabaseEngine,
+    capabilities: DatabaseCapabilities,
+    connectionName: String,
+    objects: List<DatabaseObject>,
+    isLoading: Boolean,
+    selectedDetails: DatabaseObjectDetails?,
+    onRefresh: () -> Unit,
+    onInspectObject: (DatabaseObject) -> Unit,
+    onBrowseObject: (DatabaseObject) -> Unit,
+    onInsertName: (String) -> Unit,
+    onGenerateQuery: (DatabaseObject) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Object Explorer",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = "${engine.displayName} • $connectionName",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onRefresh) {
+            Icon(Icons.Default.Refresh, contentDescription = "Refresh schema")
+        }
+    }
+
+    if (isLoading) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+    HorizontalDivider()
+
+    if (objects.isEmpty() && !isLoading) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "No objects found in this database.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+
+    val grouped = remember(objects) {
+        objects.groupBy { it.kind }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        for ((kind, itemsForKind) in grouped) {
+            item(key = "header_${kind.name}") {
+                Text(
+                    text = kindGroupLabel(kind),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            items(itemsForKind, key = { "${it.kind.name}_${it.schema}_${it.name}" }) { obj ->
+                val isSelected = selectedDetails?.obj == obj
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onInspectObject(obj) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TableChart,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = obj.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            selectedDetails.rowCountEstimate?.let { count ->
+                                Text(
+                                    text = "$count rows",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    if (isSelected) {
+                        ObjectDetailsPanel(
+                            details = selectedDetails,
+                            capabilities = capabilities,
+                            supportsSql = engine.defaultQueryLanguage.startsWith("sql"),
+                            onBrowse = { onBrowseObject(obj) },
+                            onInsertName = { onInsertName(obj.name) },
+                            onGenerateQuery = { onGenerateQuery(obj) },
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ObjectDetailsPanel(
+    details: DatabaseObjectDetails,
+    capabilities: DatabaseCapabilities,
+    supportsSql: Boolean,
+    onBrowse: () -> Unit,
+    onInsertName: () -> Unit,
+    onGenerateQuery: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (field in details.fields) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = buildString {
+                            append(field.name)
+                            if (field.isPrimaryKey) append(" [PK]")
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        text = buildString {
+                            append(field.type.ifBlank { "ANY" })
+                            if (!field.nullable) append(" NOT NULL")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val browsable = capabilities.supportsDataBrowsing &&
+                    details.obj.kind != DatabaseObjectKind.INDEX
+                if (browsable) {
+                    OutlinedButton(onClick = onBrowse) {
+                        Text("Browse")
+                    }
+                }
+                OutlinedButton(onClick = onInsertName) {
+                    Text("Insert")
+                }
+                if (supportsSql && details.obj.kind != DatabaseObjectKind.INDEX) {
+                    OutlinedButton(onClick = onGenerateQuery) {
+                        Text("SELECT")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DataBrowserContent(
+    page: ObjectDataPage,
+    isLoading: Boolean,
+    canMutate: Boolean,
+    dataError: String?,
+    onBack: () -> Unit,
+    onPageChange: (Int) -> Unit,
+    onInsertRecord: (Map<String, SqlParameterValue>) -> Unit,
+    onUpdateRecord: (RecordKey, Map<String, SqlParameterValue>) -> Unit,
+    onDeleteRecord: (RecordKey) -> Unit,
+) {
+    var showInsertDialog by remember { mutableStateOf(false) }
+    var editingRecord by remember { mutableStateOf<DataRecord?>(null) }
+    var pendingDeleteKey by remember { mutableStateOf<RecordKey?>(null) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to explorer")
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = page.obj.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Page ${page.page + 1} • ${page.rows.size} row(s)" +
+                    if (!page.isEditable) " • Read-only" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(
+            onClick = { onPageChange(page.page - 1) },
+            enabled = page.page > 0 && !isLoading,
+        ) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous page")
+        }
+        IconButton(
+            onClick = { onPageChange(page.page + 1) },
+            enabled = page.hasMore && !isLoading,
+        ) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next page")
+        }
+        if (canMutate) {
+            IconButton(onClick = { showInsertDialog = true }) {
+                Icon(Icons.Default.Add, contentDescription = "Insert record")
+            }
+        }
+    }
+
+    if (isLoading) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+    if (dataError != null) {
+        Text(
+            text = dataError,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+    }
+    HorizontalDivider()
+
+    val hScroll = rememberScrollState()
+    val cellWidth = 128.dp
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(hScroll),
+    ) {
+        Row(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(vertical = 6.dp, horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (canMutate) {
+                Spacer(modifier = Modifier.width(72.dp))
+            }
+            for (col in page.columns) {
+                Text(
+                    text = col.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .width(cellWidth)
+                        .padding(horizontal = 4.dp),
+                )
+            }
+        }
+        HorizontalDivider()
+
+        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+            itemsIndexed(page.rows) { index, record ->
+                Row(
+                    modifier = Modifier
+                        .background(
+                            if (index % 2 == 0) {
+                                MaterialTheme.colorScheme.surface
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
+                        )
+                        .padding(vertical = 4.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (canMutate) {
+                        Row(modifier = Modifier.width(72.dp)) {
+                            IconButton(
+                                onClick = { editingRecord = record },
+                                enabled = record.key != null,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit record",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { pendingDeleteKey = record.key },
+                                enabled = record.key != null,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete record",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                    for (cell in record.values) {
+                        val isNull = cell is CellValue.Null
+                        Text(
+                            text = cell.displayText(),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontStyle = if (isNull) FontStyle.Italic else FontStyle.Normal,
+                            color = if (isNull) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .width(cellWidth)
+                                .padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp)
+            }
+        }
+    }
+
+    if (showInsertDialog) {
+        RecordEditorDialog(
+            title = "Insert into ${page.obj.name}",
+            columns = page.columns,
+            initialValues = null,
+            onSave = { values ->
+                showInsertDialog = false
+                onInsertRecord(values)
+            },
+            onDismiss = { showInsertDialog = false },
+        )
+    }
+
+    editingRecord?.let { rec ->
+        val key = rec.key
+        if (key != null) {
+            RecordEditorDialog(
+                title = "Edit ${page.obj.name}",
+                columns = page.columns,
+                initialValues = rec.values,
+                onSave = { values ->
+                    editingRecord = null
+                    onUpdateRecord(key, values)
+                },
+                onDismiss = { editingRecord = null },
+            )
+        }
+    }
+
+    pendingDeleteKey?.let { key ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteKey = null },
+            title = { Text("Delete record?") },
+            text = { Text("This action cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteKey = null
+                    onDeleteRecord(key)
+                }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteKey = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun RecordEditorDialog(
+    title: String,
+    columns: List<DatabaseObjectField>,
+    initialValues: List<CellValue>?,
+    onSave: (Map<String, SqlParameterValue>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val textValues = remember(columns, initialValues) {
+        mutableStateOf(
+            columns.mapIndexed { idx, col ->
+                val cell = initialValues?.getOrNull(idx)
+                val initialText = when (cell) {
+                    null, CellValue.Null, is CellValue.Blob -> ""
+                    else -> cell.displayText()
+                }
+                col.name to initialText
+            }.toMap(),
+        )
+    }
+    val nullFlags = remember(columns, initialValues) {
+        mutableStateOf(
+            columns.mapIndexed { idx, col ->
+                val cell = initialValues?.getOrNull(idx)
+                val isNull = when {
+                    initialValues != null -> cell is CellValue.Null
+                    else -> col.nullable && col.defaultValue == null
+                }
+                col.name to isNull
+            }.toMap(),
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            LazyColumn(
+                modifier = Modifier.heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(columns) { col ->
+                    val isNull = nullFlags.value[col.name] == true
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = if (isNull) "NULL" else textValues.value[col.name].orEmpty(),
+                            onValueChange = { updated ->
+                                textValues.value = textValues.value + (col.name to updated)
+                            },
+                            label = {
+                                Text(
+                                    buildString {
+                                        append(col.name)
+                                        if (col.type.isNotBlank()) append(" (${col.type})")
+                                    },
+                                )
+                            },
+                            enabled = !isNull,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = isNull,
+                                onCheckedChange = { checked ->
+                                    nullFlags.value = nullFlags.value + (col.name to checked)
+                                },
+                            )
+                            Text("NULL", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val payload = linkedMapOf<String, SqlParameterValue>()
+                for (col in columns) {
+                    if (nullFlags.value[col.name] == true) {
+                        payload[col.name] = SqlParameterValue.Null
+                    } else {
+                        val raw = textValues.value[col.name].orEmpty()
+                        payload[col.name] = parseValueForColumn(raw, col.type)
+                    }
+                }
+                onSave(payload)
+            }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+private fun parseValueForColumn(raw: String, columnType: String): SqlParameterValue {
+    val upper = columnType.uppercase()
+    return when {
+        upper.contains("INT") -> raw.toLongOrNull()?.let { SqlParameterValue.Integer(it) }
+            ?: SqlParameterValue.Text(raw)
+        upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") ->
+            raw.toDoubleOrNull()?.let { SqlParameterValue.Real(it) } ?: SqlParameterValue.Text(raw)
+        upper.contains("TEXT") || upper.contains("CHAR") || upper.contains("CLOB") ->
+            SqlParameterValue.Text(raw)
+        else -> raw.toLongOrNull()?.let { SqlParameterValue.Integer(it) }
+            ?: raw.toDoubleOrNull()?.let { SqlParameterValue.Real(it) }
+            ?: SqlParameterValue.Text(raw)
+    }
+}
+
+private fun kindGroupLabel(kind: DatabaseObjectKind): String = when (kind) {
+    DatabaseObjectKind.TABLE -> "Tables"
+    DatabaseObjectKind.VIEW -> "Views"
+    DatabaseObjectKind.INDEX -> "Indexes"
+    DatabaseObjectKind.COLLECTION -> "Collections"
+    DatabaseObjectKind.KEYSPACE -> "Keyspaces"
+    DatabaseObjectKind.OTHER -> "Objects"
+}
