@@ -135,7 +135,6 @@ fun SqlWorkspace(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Mind")
                             if (benchmarkState != null) {
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
