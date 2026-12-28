@@ -1,12 +1,20 @@
 package com.mysteriouszero.mind.feature.editor.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -42,12 +50,14 @@ import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.TextPosition
 import kotlinx.coroutines.flow.StateFlow
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SqlWorkspace(
     onRunQuery: () -> Unit = {},
     editorViewModel: EditorViewModel = viewModel(),
+    isImeVisible: Boolean = WindowInsets.isImeVisible,
 ) {
+    val isRestoring by editorViewModel.isRestoring.collectAsState()
     val benchmarkState by editorViewModel.benchmarkTextFieldState.collectAsState()
     val editorState = benchmarkState ?: editorViewModel.textFieldState
     val highlightSnapshotState = editorViewModel.highlightSnapshot.collectAsState()
@@ -123,40 +133,61 @@ fun SqlWorkspace(
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 2.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    TextButton(
-                        onClick = { editorState.undoState.undo() },
-                        enabled = editorState.undoState.canUndo,
+            AnimatedVisibility(
+                visible = isImeVisible,
+                enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
+            ) {
+                Surface(tonalElevation = 2.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("Undo")
-                    }
-                    TextButton(
-                        onClick = { editorState.undoState.redo() },
-                        enabled = editorState.undoState.canRedo,
-                    ) {
-                        Text("Redo")
-                    }
-                    TextButton(onClick = { editorViewModel.indentSelection() }) {
-                        Text("Tab")
-                    }
-                    TextButton(onClick = { editorViewModel.outdentSelection() }) {
-                        Text("Shift-Tab")
-                    }
-                    TextButton(onClick = { editorViewModel.toggleLineComment() }) {
-                        Text("Comment")
-                    }
-                    TextButton(onClick = { editorViewModel.selectCurrentLine() }) {
-                        Text("Line")
-                    }
-                    TextButton(onClick = { editorViewModel.toggleBenchmark5kLines() }) {
-                        Text(if (benchmarkState != null) "Exit 5k" else "5k Lines")
+                        TextButton(
+                            onClick = { editorState.undoState.undo() },
+                            enabled = !isRestoring && editorState.undoState.canUndo,
+                        ) {
+                            Text("Undo")
+                        }
+                        TextButton(
+                            onClick = { editorState.undoState.redo() },
+                            enabled = !isRestoring && editorState.undoState.canRedo,
+                        ) {
+                            Text("Redo")
+                        }
+                        TextButton(
+                            onClick = { editorViewModel.indentSelection() },
+                            enabled = !isRestoring,
+                        ) {
+                            Text("Tab")
+                        }
+                        TextButton(
+                            onClick = { editorViewModel.outdentSelection() },
+                            enabled = !isRestoring,
+                        ) {
+                            Text("Shift-Tab")
+                        }
+                        TextButton(
+                            onClick = { editorViewModel.toggleLineComment() },
+                            enabled = !isRestoring,
+                        ) {
+                            Text("Comment")
+                        }
+                        TextButton(
+                            onClick = { editorViewModel.selectCurrentLine() },
+                            enabled = !isRestoring,
+                        ) {
+                            Text("Line")
+                        }
+                        TextButton(
+                            onClick = { editorViewModel.toggleBenchmark5kLines() },
+                            enabled = !isRestoring,
+                        ) {
+                            Text(if (benchmarkState != null) "Exit 5k" else "5k Lines")
+                        }
                     }
                 }
             }
@@ -190,6 +221,7 @@ fun SqlWorkspace(
             SqlEditor(
                 state = editorState,
                 highlightSnapshot = highlightSnapshotState,
+                enabled = !isRestoring,
                 preferences = preferences,
                 searchMatches = searchMatchesState,
                 activeMatchIndex = activeMatchIndexState,
