@@ -18,14 +18,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -167,7 +167,7 @@ private fun ObjectExplorerContent(
             )
         }
         IconButton(onClick = onRefresh) {
-            Icon(Icons.Default.Refresh, contentDescription = "Refresh schema")
+            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh schema")
         }
     }
 
@@ -229,7 +229,7 @@ private fun ObjectExplorerContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Default.TableChart,
+                            imageVector = Icons.Rounded.TableChart,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -363,7 +363,7 @@ private fun DataBrowserContent(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to explorer")
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to explorer")
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -384,17 +384,17 @@ private fun DataBrowserContent(
             onClick = { onPageChange(page.page - 1) },
             enabled = page.page > 0 && !isLoading,
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous page")
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous page")
         }
         IconButton(
             onClick = { onPageChange(page.page + 1) },
             enabled = page.hasMore && !isLoading,
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next page")
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next page")
         }
         if (canMutate) {
             IconButton(onClick = { showInsertDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Insert record")
+                Icon(Icons.Rounded.Add, contentDescription = "Insert record")
             }
         }
     }
@@ -467,7 +467,7 @@ private fun DataBrowserContent(
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Edit,
+                                    imageVector = Icons.Rounded.Edit,
                                     contentDescription = "Edit record",
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -478,7 +478,7 @@ private fun DataBrowserContent(
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Delete,
+                                    imageVector = Icons.Rounded.Delete,
                                     contentDescription = "Delete record",
                                     modifier = Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.error,

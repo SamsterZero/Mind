@@ -20,15 +20,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -188,7 +188,7 @@ fun SqlWorkspace(
                     if (activeTab?.isDirty == true && benchmarkState == null) {
                         IconButton(onClick = { editorViewModel.saveTab(activeTab.id) }) {
                             Icon(
-                                imageVector = Icons.Default.Save,
+                                imageVector = Icons.Rounded.Save,
                                 contentDescription = "Save tab",
                             )
                         }
@@ -199,7 +199,7 @@ fun SqlWorkspace(
                             showExplorer = true
                         }) {
                             Icon(
-                                imageVector = Icons.Default.Storage,
+                                imageVector = Icons.Rounded.Storage,
                                 contentDescription = "Object explorer",
                             )
                         }
@@ -208,7 +208,7 @@ fun SqlWorkspace(
                         if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
                     }) {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = Icons.Rounded.Search,
                             contentDescription = "Find and replace",
                         )
                     }
@@ -224,7 +224,7 @@ fun SqlWorkspace(
                         }
                     }) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Run query",
                             tint = MaterialTheme.colorScheme.primary,
                         )
@@ -524,16 +524,16 @@ private fun FindReplaceBar(
                     Text(if (matchCase) "Aa*" else "Aa")
                 }
                 IconButton(onClick = onFindPrevious, enabled = matchCount > 0) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous match")
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match")
                 }
                 IconButton(onClick = onFindNext, enabled = matchCount > 0) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next match")
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
                 }
                 TextButton(onClick = onToggleReplace) {
                     Text(if (isReplaceVisible) "Hide" else "Replace")
                 }
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "Close find")
+                    Icon(Icons.Rounded.Close, contentDescription = "Close find")
                 }
             }
 
@@ -622,7 +622,7 @@ private fun EditorTabBar(
                                             modifier = Modifier.size(20.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.MoreVert,
+                                                imageVector = Icons.Rounded.MoreVert,
                                                 contentDescription = "Tab options",
                                                 modifier = Modifier.size(14.dp),
                                             )
@@ -660,7 +660,7 @@ private fun EditorTabBar(
                                     modifier = Modifier.size(20.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Close,
+                                        imageVector = Icons.Rounded.Close,
                                         contentDescription = "Close ${tab.title}",
                                         modifier = Modifier.size(14.dp),
                                     )
@@ -676,7 +676,7 @@ private fun EditorTabBar(
             modifier = Modifier.padding(horizontal = 4.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.Add,
+                imageVector = Icons.Rounded.Add,
                 contentDescription = "New tab",
             )
         }
