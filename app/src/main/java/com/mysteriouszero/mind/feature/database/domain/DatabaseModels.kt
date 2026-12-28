@@ -10,6 +10,22 @@ data class DatabaseConnectionInfo(
     val isInMemory: Boolean = false,
 )
 
+sealed interface SqlParameterValue {
+    data object Null : SqlParameterValue
+    data class Integer(val value: Long) : SqlParameterValue
+    data class Real(val value: Double) : SqlParameterValue
+    data class Text(val value: String) : SqlParameterValue
+    data class Blob(val value: ByteArray) : SqlParameterValue {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Blob) return false
+            return value.contentEquals(other.value)
+        }
+
+        override fun hashCode(): Int = value.contentHashCode()
+    }
+}
+
 sealed interface CellValue {
     data object Null : CellValue
     data class Integer(val value: Long) : CellValue
@@ -71,7 +87,7 @@ interface SqlExecutor {
 
     suspend fun executeScript(
         sql: String,
-        parameters: Map<String, String> = emptyMap(),
+        parameters: Map<String, SqlParameterValue> = emptyMap(),
         maxRows: Int = 1000,
         onCancelHook: ((() -> Unit) -> Unit)? = null,
     ): QueryExecutionSummary

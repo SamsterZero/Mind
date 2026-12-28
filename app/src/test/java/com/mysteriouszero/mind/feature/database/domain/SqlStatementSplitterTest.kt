@@ -1,7 +1,7 @@
 package com.mysteriouszero.mind.feature.database.domain
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class SqlStatementSplitterTest {
@@ -24,6 +24,13 @@ class SqlStatementSplitterTest {
     }
 
     @Test
+    fun `firstKeywordUpper skips leading line and block comments`() {
+        assertEquals("SELECT", SqlStatementSplitter.firstKeywordUpper("-- Get all users\nSELECT * FROM users;"))
+        assertEquals("WITH", SqlStatementSplitter.firstKeywordUpper("/* a\n   b */  \n  with cte as (select 1)"))
+        assertEquals("", SqlStatementSplitter.firstKeywordUpper("-- only comment"))
+    }
+
+    @Test
     fun `statementAtOffset returns statement containing cursor`() {
         val script = "SELECT 1; SELECT 2;"
         val statements = SqlStatementSplitter.split(script)
@@ -32,18 +39,31 @@ class SqlStatementSplitterTest {
     }
 
     @Test
-    fun `bindParameters replaces named and positional placeholders outside strings and comments`() {
+    fun `bindParameters replaces named and positional placeholders with typed values`() {
         val sql = "SELECT ':ignored', ?1, :user_id, @role FROM users WHERE x = ? -- :also_ignored"
         val bound = SqlStatementSplitter.bindParameters(
             sql = sql,
-            parameters = mapOf("1" to "first", "2" to "second", "user_id" to "42", "@role" to "admin"),
+            parameters = mapOf(
+                "1" to SqlParameterValue.Text("first"),
+                "2" to SqlParameterValue.Null,
+                "user_id" to SqlParameterValue.Integer(42L),
+                "@role" to SqlParameterValue.Text("admin"),
+            ),
         )
         assertEquals("SELECT ':ignored', ?, ?, ? FROM users WHERE x = ? -- :also_ignored", bound.sql)
-        assertArrayEquals(arrayOf("first", "42", "admin", "second"), bound.bindArgs)
+        assertEquals(
+            listOf(
+                SqlParameterValue.Text("first"),
+                SqlParameterValue.Integer(42L),
+                SqlParameterValue.Text("admin"),
+                SqlParameterValue.Null,
+            ),
+            bound.bindArgs,
+        )
     }
 
     @Test
-    fun `split and bindParameters handle escaped quoted identifiers, brackets, and block comments`() {
+    fun `bindParameters handles escaped quoted identifiers, brackets, block comments, and missing params`() {
         val script = """
             SELECT "col""semi;colon", `tick``;semi`, [brack;et] FROM t;
             SELECT /* :ignored ?1 */ [col:1?], "esc"":id", ?2, ?1, ?2 FROM t;
@@ -55,9 +75,23 @@ class SqlStatementSplitterTest {
 
         val bound = SqlStatementSplitter.bindParameters(
             sql = statements[1].sql,
-            parameters = mapOf("1" to "one", "2" to "two"),
+            parameters = mapOf(
+                "1" to SqlParameterValue.Integer(1L),
+                "2" to SqlParameterValue.Real(2.5),
+            ),
         )
         assertEquals("SELECT /* :ignored ?1 */ [col:1?], \"esc\"\":id\", ?, ?, ? FROM t", bound.sql)
-        assertArrayEquals(arrayOf("two", "one", "two"), bound.bindArgs)
+        assertEquals(
+            listOf(
+                SqlParameterValue.Real(2.5),
+                SqlParameterValue.Integer(1L),
+                SqlParameterValue.Real(2.5),
+            ),
+            bound.bindArgs,
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            SqlStatementSplitter.bindParameters("SELECT :missing;", emptyMap())
+        }
     }
 }

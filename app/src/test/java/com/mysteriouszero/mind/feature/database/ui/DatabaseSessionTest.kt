@@ -5,6 +5,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
@@ -43,7 +44,7 @@ class DatabaseSessionTest {
 
         override suspend fun executeScript(
             sql: String,
-            parameters: Map<String, String>,
+            parameters: Map<String, SqlParameterValue>,
             maxRows: Int,
             onCancelHook: ((() -> Unit) -> Unit)?,
         ): QueryExecutionSummary {
@@ -133,7 +134,7 @@ class DatabaseSessionTest {
 
                 override suspend fun executeScript(
                     sql: String,
-                    parameters: Map<String, String>,
+                    parameters: Map<String, SqlParameterValue>,
                     maxRows: Int,
                     onCancelHook: ((() -> Unit) -> Unit)?,
                 ): QueryExecutionSummary {
@@ -161,6 +162,55 @@ class DatabaseSessionTest {
 
             val primary = session.executionSummary.value?.primaryResult as QueryResult.Update
             assertEquals("fresh", primary.message)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `close cancels active execution hook before closing executor`() {
+        val tempDir = Files.createTempDirectory("mind_db_close_cancel").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gate = CompletableDeferred<Unit>()
+            var hookCancelled = false
+            var executorClosed = false
+            val executor = object : SqlExecutor {
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun openOrCreateDatabase(file: File) =
+                    DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath)
+
+                override suspend fun openInMemory(name: String) =
+                    DatabaseConnectionInfo(":memory:", name, ":memory:", true)
+
+                override suspend fun executeScript(
+                    sql: String,
+                    parameters: Map<String, SqlParameterValue>,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ): QueryExecutionSummary {
+                    onCancelHook?.invoke { hookCancelled = true }
+                    gate.await()
+                    return QueryExecutionSummary(emptyList(), 0L)
+                }
+
+                override suspend fun close() {
+                    assertTrue("cancelHook must be invoked before close()", hookCancelled)
+                    executorClosed = true
+                }
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = false)
+            session.runSql("SELECT 1;", 0, 0)
+            kotlinx.coroutines.runBlocking {
+                session.close()
+            }
+            assertTrue(hookCancelled)
+            assertTrue(executorClosed)
+            assertFalse(session.isExecuting.value)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

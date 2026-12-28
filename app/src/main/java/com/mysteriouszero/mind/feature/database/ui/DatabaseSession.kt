@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.ui
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -77,7 +78,7 @@ class DatabaseSession(
         fullText: CharSequence,
         selectionStart: Int,
         selectionEnd: Int,
-        parameters: Map<String, String> = emptyMap(),
+        parameters: Map<String, SqlParameterValue> = emptyMap(),
     ) {
         val minOff = minOf(selectionStart, selectionEnd).coerceIn(0, fullText.length)
         val maxOff = maxOf(selectionStart, selectionEnd).coerceIn(0, fullText.length)
@@ -135,7 +136,7 @@ class DatabaseSession(
     }
 
     suspend fun close() {
-        activeJob?.cancel()
+        cancelExecution()
         sqlExecutor.close()
     }
 }

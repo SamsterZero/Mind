@@ -8,16 +8,8 @@ data class SqlStatement(
 
 data class BoundSql(
     val sql: String,
-    val bindArgs: Array<String>,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is BoundSql) return false
-        return sql == other.sql && bindArgs.contentEquals(other.bindArgs)
-    }
-
-    override fun hashCode(): Int = 31 * sql.hashCode() + bindArgs.contentHashCode()
-}
+    val bindArgs: List<SqlParameterValue>,
+)
 
 /**
  * Splits SQL scripts into individual statements while ignoring semicolons inside
@@ -89,14 +81,48 @@ object SqlStatementSplitter {
         statements.firstOrNull { offset in it.startOffset..it.endOffset }
 
     /**
-     * Converts named (`:name`, `@name`, `$name`) and positional (`?`, `?1`, `?2`) bind parameters
-     * into `?` placeholders with an ordered argument array for SQLite execution, skipping
-     * strings, quoted identifiers, line comments, and block comments.
+     * Returns the first SQL keyword in [sql] in uppercase, skipping leading whitespace,
+     * `--` line comments, and `/* ... */` block comments.
      */
-    fun bindParameters(sql: String, parameters: Map<String, String>): BoundSql {
-        if (parameters.isEmpty()) return BoundSql(sql, emptyArray())
+    fun firstKeywordUpper(sql: CharSequence): String {
+        var i = 0
+        val len = sql.length
+        while (i < len) {
+            val c = sql[i]
+            when {
+                c.isWhitespace() -> i++
+                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                    i += 2
+                    while (i < len && sql[i] != '\n') i++
+                }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    i += 2
+                    while (i < len) {
+                        if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
+                            i += 2
+                            break
+                        }
+                        i++
+                    }
+                }
+                else -> break
+            }
+        }
+        val start = i
+        while (i < len && sql[i].isLetter()) i++
+        return sql.subSequence(start, i).toString().uppercase()
+    }
+
+    /**
+     * Converts named (`:name`, `@name`, `$name`) and positional (`?`, `?1`, `?2`) bind parameters
+     * into `?` placeholders with an ordered [SqlParameterValue] list, skipping strings, quoted
+     * identifiers, line comments, and block comments.
+     *
+     * Throws [IllegalArgumentException] if a referenced parameter is missing from [parameters].
+     */
+    fun bindParameters(sql: String, parameters: Map<String, SqlParameterValue>): BoundSql {
         val out = StringBuilder(sql.length)
-        val args = ArrayList<String>()
+        val args = ArrayList<SqlParameterValue>()
         var positionalIndex = 1
         var i = 0
         val len = sql.length
@@ -147,8 +173,10 @@ object SqlStatementSplitter {
                         positionalIndex++
                     }
                     val key = idx.toString()
+                    val value = parameters[key] ?: parameters["?$key"]
+                        ?: throw IllegalArgumentException("Missing bind parameter: ?$key")
                     out.append('?')
-                    args.add(parameters[key] ?: parameters["?$key"] ?: "")
+                    args.add(value)
                 }
                 (c == ':' || c == '@' || c == '$') && i + 1 < len && (sql[i + 1].isLetter() || sql[i + 1] == '_') -> {
                     val prefix = c
@@ -156,8 +184,11 @@ object SqlStatementSplitter {
                     val nameStart = i
                     while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
                     val name = sql.substring(nameStart, i)
+                    val fullName = "$prefix$name"
+                    val value = parameters[fullName] ?: parameters[name]
+                        ?: throw IllegalArgumentException("Missing bind parameter: $fullName")
                     out.append('?')
-                    args.add(parameters["$prefix$name"] ?: parameters[name] ?: "")
+                    args.add(value)
                 }
                 else -> {
                     out.append(c)
@@ -165,7 +196,7 @@ object SqlStatementSplitter {
                 }
             }
         }
-        return BoundSql(out.toString(), args.toTypedArray())
+        return BoundSql(out.toString(), args)
     }
 
     private fun skipQuoted(source: CharSequence, startIndex: Int, quote: Char): Int {
@@ -186,7 +217,8 @@ object SqlStatementSplitter {
         return i
     }
 
-    private fun isCommentOnly(sql: String): Boolean {
+    private fun isCommentOnly(sql: String): Boolean = firstKeywordUpper(sql).isEmpty() && run {
+        // Also check for non-letter tokens like numbers/operators/punctuation after comments
         var i = 0
         val len = sql.length
         while (i < len) {
@@ -207,9 +239,9 @@ object SqlStatementSplitter {
                         i++
                     }
                 }
-                else -> return false
+                else -> return@run false
             }
         }
-        return true
+        true
     }
 }

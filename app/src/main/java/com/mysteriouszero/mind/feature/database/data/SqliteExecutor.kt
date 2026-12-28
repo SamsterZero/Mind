@@ -1,8 +1,10 @@
 package com.mysteriouszero.mind.feature.database.data
 
 import android.database.Cursor
+import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteProgram
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import com.mysteriouszero.mind.feature.database.domain.CellValue
@@ -10,6 +12,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -25,7 +28,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Android SQLite implementation of [SqlExecutor] running all I/O on [ioDispatcher],
- * supporting [CancellationSignal], explicit transaction wrapping, and typed [CellValue] extraction.
+ * supporting [CancellationSignal], explicit transaction wrapping/rollback, and typed
+ * [SqlParameterValue] / [CellValue] handling.
  */
 class SqliteExecutor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -72,7 +76,7 @@ class SqliteExecutor(
 
     override suspend fun executeScript(
         sql: String,
-        parameters: Map<String, String>,
+        parameters: Map<String, SqlParameterValue>,
         maxRows: Int,
         onCancelHook: ((() -> Unit) -> Unit)?,
     ): QueryExecutionSummary = withContext(ioDispatcher) {
@@ -113,6 +117,7 @@ class SqliteExecutor(
             }
 
             val results = ArrayList<QueryResult>(statements.size)
+            val wasInTransactionBefore = db.inTransaction()
             val manageTransaction = statements.size > 1 && !containsTransactionControl(statements.map { it.sql })
 
             if (manageTransaction) {
@@ -133,8 +138,8 @@ class SqliteExecutor(
                     }
 
                     val stmtStartNs = System.nanoTime()
-                    val bound = SqlStatementSplitter.bindParameters(stmt.sql, parameters)
                     try {
+                        val bound = SqlStatementSplitter.bindParameters(stmt.sql, parameters)
                         val result = executeSingleStatement(db, bound.sql, bound.bindArgs, maxRows, cancelSignal, stmtStartNs)
                         results.add(result)
                     } catch (e: OperationCanceledException) {
@@ -142,6 +147,17 @@ class SqliteExecutor(
                         results.add(
                             QueryResult.Error(
                                 message = "Query cancelled.",
+                                statementSql = stmt.sql,
+                                statementStartOffset = stmt.startOffset,
+                                durationMs = ms,
+                            ),
+                        )
+                        break
+                    } catch (e: IllegalArgumentException) {
+                        val ms = (System.nanoTime() - stmtStartNs) / 1_000_000L
+                        results.add(
+                            QueryResult.Error(
+                                message = e.message ?: "Invalid query parameters",
                                 statementSql = stmt.sql,
                                 statementStartOffset = stmt.startOffset,
                                 durationMs = ms,
@@ -167,7 +183,9 @@ class SqliteExecutor(
                     db.setTransactionSuccessful()
                 }
             } finally {
-                if (manageTransaction && db.inTransaction()) {
+                val abortedExplicitTx = !manageTransaction && !wasInTransactionBefore && db.inTransaction() &&
+                    (cancelSignal.isCanceled || !currentCoroutineContext().isActive || results.any { it is QueryResult.Error })
+                if ((manageTransaction && db.inTransaction()) || abortedExplicitTx) {
                     db.endTransaction()
                 }
             }
@@ -180,24 +198,40 @@ class SqliteExecutor(
     private fun executeSingleStatement(
         db: SQLiteDatabase,
         sql: String,
-        bindArgs: Array<String>,
+        bindArgs: List<SqlParameterValue>,
         maxRows: Int,
         cancelSignal: CancellationSignal,
         startNs: Long,
     ): QueryResult {
         if (returnsRows(sql)) {
-            db.rawQuery(sql, bindArgs, cancelSignal).use { cursor ->
-                val columns = cursor.columnNames.toList()
+            val cursor = if (bindArgs.isEmpty()) {
+                db.rawQuery(sql, null, cancelSignal)
+            } else {
+                db.rawQueryWithFactory(
+                    { _, masterQuery, editTable, query ->
+                        if (query != null) {
+                            bindProgramArgs(query, bindArgs)
+                        }
+                        SQLiteCursor(masterQuery, editTable, query)
+                    },
+                    sql,
+                    null,
+                    "",
+                    cancelSignal,
+                )
+            }
+            cursor.use {
+                val columns = it.columnNames.toList()
                 val rows = ArrayList<List<CellValue>>()
                 var truncated = false
-                while (cursor.moveToNext()) {
+                while (it.moveToNext()) {
                     if (rows.size >= maxRows) {
                         truncated = true
                         break
                     }
                     val row = ArrayList<CellValue>(columns.size)
                     for (col in columns.indices) {
-                        row.add(readCell(cursor, col))
+                        row.add(readCell(it, col))
                     }
                     rows.add(row)
                 }
@@ -212,25 +246,40 @@ class SqliteExecutor(
         } else {
             val stmt = db.compileStatement(sql)
             try {
-                for (idx in bindArgs.indices) {
-                    stmt.bindString(idx + 1, bindArgs[idx])
-                }
-                val firstWord = firstKeywordUpper(sql)
-                return if (firstWord == "INSERT") {
-                    stmt.executeInsert()
-                    val ms = (System.nanoTime() - startNs) / 1_000_000L
-                    QueryResult.Update(1L, "Inserted row", ms)
-                } else if (firstWord == "UPDATE" || firstWord == "DELETE") {
-                    val count = stmt.executeUpdateDelete().toLong()
-                    val ms = (System.nanoTime() - startNs) / 1_000_000L
-                    QueryResult.Update(count, "$count row(s) affected", ms)
-                } else {
-                    stmt.execute()
-                    val ms = (System.nanoTime() - startNs) / 1_000_000L
-                    QueryResult.Update(0L, "Statement executed", ms)
+                bindProgramArgs(stmt, bindArgs)
+                val firstWord = SqlStatementSplitter.firstKeywordUpper(sql)
+                return when (firstWord) {
+                    "INSERT" -> {
+                        val count = stmt.executeUpdateDelete().toLong()
+                        val ms = (System.nanoTime() - startNs) / 1_000_000L
+                        QueryResult.Update(count, "$count row(s) inserted", ms)
+                    }
+                    "UPDATE", "DELETE" -> {
+                        val count = stmt.executeUpdateDelete().toLong()
+                        val ms = (System.nanoTime() - startNs) / 1_000_000L
+                        QueryResult.Update(count, "$count row(s) affected", ms)
+                    }
+                    else -> {
+                        stmt.execute()
+                        val ms = (System.nanoTime() - startNs) / 1_000_000L
+                        QueryResult.Update(0L, "Statement executed", ms)
+                    }
                 }
             } finally {
                 stmt.close()
+            }
+        }
+    }
+
+    private fun bindProgramArgs(program: SQLiteProgram, bindArgs: List<SqlParameterValue>) {
+        for (idx in bindArgs.indices) {
+            val bindIndex = idx + 1
+            when (val arg = bindArgs[idx]) {
+                SqlParameterValue.Null -> program.bindNull(bindIndex)
+                is SqlParameterValue.Integer -> program.bindLong(bindIndex, arg.value)
+                is SqlParameterValue.Real -> program.bindDouble(bindIndex, arg.value)
+                is SqlParameterValue.Text -> program.bindString(bindIndex, arg.value)
+                is SqlParameterValue.Blob -> program.bindBlob(bindIndex, arg.value)
             }
         }
     }
@@ -245,24 +294,15 @@ class SqliteExecutor(
     }
 
     private fun returnsRows(sql: String): Boolean {
-        val kw = firstKeywordUpper(sql)
+        val kw = SqlStatementSplitter.firstKeywordUpper(sql)
         return kw == "SELECT" || kw == "PRAGMA" || kw == "EXPLAIN" || kw == "WITH"
     }
 
     private fun containsTransactionControl(statements: List<String>): Boolean =
         statements.any {
-            val kw = firstKeywordUpper(it)
+            val kw = SqlStatementSplitter.firstKeywordUpper(it)
             kw == "BEGIN" || kw == "COMMIT" || kw == "ROLLBACK" || kw == "SAVEPOINT"
         }
-
-    private fun firstKeywordUpper(sql: String): String {
-        var i = 0
-        val len = sql.length
-        while (i < len && sql[i].isWhitespace()) i++
-        val start = i
-        while (i < len && sql[i].isLetter()) i++
-        return sql.substring(start, i).uppercase()
-    }
 
     override suspend fun close() = withContext(ioDispatcher) {
         dbMutex.withLock {
