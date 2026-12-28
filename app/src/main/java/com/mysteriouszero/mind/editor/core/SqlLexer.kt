@@ -39,7 +39,9 @@ data class LexedLine(
  * Produces line-relative [SqlToken]s and the outgoing [LexerLineState] so an
  * incremental highlighter can stop re-lexing as soon as line state converges.
  */
-object SqlLexer {
+object SqlLexer : LineLexer {
+
+    override val languageId: String = "sql-sqlite"
 
     private val keywords: Set<String> = hashSetOf(
         "ABORT", "ACTION", "ADD", "AFTER", "ALL", "ALTER", "ALWAYS", "ANALYZE", "AND", "AS",
@@ -78,7 +80,7 @@ object SqlLexer {
         "NUMERIC", "NVARCHAR", "REAL", "SMALLINT", "TEXT", "TINYINT", "VARCHAR",
     )
 
-    fun lexLine(line: CharSequence, initialState: LexerLineState = LexerLineState.NORMAL): LexedLine {
+    override fun lexLine(line: CharSequence, initialState: LexerLineState): LexedLine {
         val len = line.length
         if (len == 0) {
             return LexedLine(initialState, initialState, emptyList())

@@ -5,6 +5,7 @@ Welcome to the **Mind** Android documentation. Mind is an editor-centric SQL dat
 ## Pages
 
 - **[Editor Architecture](Editor-Architecture.md)** — How the pure-Kotlin `editor.core` engine, `EditorViewModel`, `DocumentDraftRepository`, and Compose `SqlEditor` fit together.
+- **[Database Execution](Database-Execution.md)** — `SqlExecutor`, `SqliteExecutor`, `SqlStatementSplitter`, and `QueryResultsPanel`.
 - **[Keyboard Shortcuts](Keyboard-Shortcuts.md)** — Hardware keyboard shortcuts and editor toolbar actions.
 
 ## Architecture Decision Records

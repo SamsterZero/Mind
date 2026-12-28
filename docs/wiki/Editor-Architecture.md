@@ -24,8 +24,8 @@ Zero `android.*` or `androidx.compose.*` dependencies:
 ## 3. Compose UI (`com.mysteriouszero.mind.feature.editor.ui`)
 
 - **`EditorViewModel`**: Treats `TextFieldState` as the single authoritative source of truth for text and selection, runs `TextDocument` + `IncrementalHighlighter` on `Dispatchers.Default` with monotonic `HighlightSnapshot.revision` guards, manages Find & Replace state, and isolates the 5K-line benchmark buffer.
-- **`SqlEditor`**: Wraps `BasicTextField(state)` with smart `InputTransformation` (auto-indent, context-aware bracket/quote pairing) and viewport-scoped `OutputTransformation` (syntax colors + search highlights).
-- **`LineNumberGutter`**: Pre-measures digits `0..9` once and renders visible line numbers in `Canvas` with zero per-frame `TextMeasurer` allocations.
+- **`SqlEditor`**: Wraps `BasicTextField(state)` with **JetBrains Mono** (`JetBrainsMonoFontFamily` in `EditorFont.kt`), smart `InputTransformation` (auto-indent, context-aware bracket/quote pairing), and viewport-scoped `OutputTransformation` (syntax colors + search highlights).
+- **`LineNumberGutter`**: Pre-measures **JetBrains Mono** digits `0..9` once and renders visible line numbers in `Canvas` with zero per-frame `TextMeasurer` allocations.
 - **`SqlWorkspace`**: Hosts the top bar (`query.sql` indicator, cursor/lex stats, Find & Run actions), collapsible `FindReplaceBar`, and horizontally scrollable editing toolbar.
 
 ## Deferred / Known Limitations

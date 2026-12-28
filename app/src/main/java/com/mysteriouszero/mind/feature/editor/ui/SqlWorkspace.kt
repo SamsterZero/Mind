@@ -38,6 +38,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -48,13 +51,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mysteriouszero.mind.editor.core.EditorCommand
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.TextPosition
+import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
+import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
+import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
+import com.mysteriouszero.mind.feature.database.ui.QueryResultsPanel
 import kotlinx.coroutines.flow.StateFlow
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SqlWorkspace(
-    onRunQuery: () -> Unit = {},
+    onRunQuery: (() -> Unit)? = null,
     editorViewModel: EditorViewModel = viewModel(),
+    databaseViewModel: DatabaseViewModel = viewModel(),
     isImeVisible: Boolean = WindowInsets.isImeVisible,
 ) {
     val isRestoring by editorViewModel.isRestoring.collectAsState()
@@ -69,6 +77,13 @@ fun SqlWorkspace(
     val matchCase by editorViewModel.matchCase.collectAsState()
     val searchMatchesState = editorViewModel.searchMatches.collectAsState()
     val activeMatchIndexState = editorViewModel.activeMatchIndex.collectAsState()
+    val activeConnection by databaseViewModel.activeConnection.collectAsState()
+    val availableDatabases by databaseViewModel.availableDatabases.collectAsState()
+    val isExecuting by databaseViewModel.isExecuting.collectAsState()
+    val isResultsVisible by databaseViewModel.isResultsVisible.collectAsState()
+    val executionSummary by databaseViewModel.executionSummary.collectAsState()
+    val pendingParameters by databaseViewModel.pendingParameters.collectAsState()
+    var showDbSelector by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, editorViewModel) {
@@ -106,6 +121,20 @@ fun SqlWorkspace(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
+                            Surface(
+                                onClick = {
+                                    databaseViewModel.refreshDatabaseList()
+                                    showDbSelector = true
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                tonalElevation = 2.dp,
+                            ) {
+                                Text(
+                                    text = activeConnection?.displayName ?: "No DB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                         EditorStatusSubtitle(
                             cursorPositionFlow = editorViewModel.cursorPosition,
@@ -122,7 +151,17 @@ fun SqlWorkspace(
                             contentDescription = "Find and replace",
                         )
                     }
-                    IconButton(onClick = onRunQuery) {
+                    IconButton(onClick = {
+                        if (onRunQuery != null) {
+                            onRunQuery()
+                        } else {
+                            databaseViewModel.runSql(
+                                fullText = editorState.text,
+                                selectionStart = editorState.selection.start,
+                                selectionEnd = editorState.selection.end,
+                            )
+                        }
+                    }) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Run query",
@@ -259,6 +298,33 @@ fun SqlWorkspace(
                     }
                 },
                 modifier = Modifier.weight(1f),
+            )
+
+            if (isResultsVisible) {
+                QueryResultsPanel(
+                    isExecuting = isExecuting,
+                    summary = executionSummary,
+                    onCancel = databaseViewModel::cancelExecution,
+                    onDismiss = databaseViewModel::dismissResults,
+                )
+            }
+        }
+
+        if (showDbSelector) {
+            DatabaseSelectorDialog(
+                activeConnection = activeConnection,
+                availableDatabases = availableDatabases,
+                onSelectDatabase = databaseViewModel::openDatabase,
+                onSelectInMemory = databaseViewModel::openInMemory,
+                onDismiss = { showDbSelector = false },
+            )
+        }
+
+        pendingParameters?.let { pending ->
+            ParameterInputDialog(
+                parameterNames = pending.parameterNames,
+                onRun = databaseViewModel::submitParameters,
+                onDismiss = databaseViewModel::dismissParameterPrompt,
             )
         }
     }

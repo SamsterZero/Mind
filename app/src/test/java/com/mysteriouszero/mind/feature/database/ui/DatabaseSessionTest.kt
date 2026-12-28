@@ -1,0 +1,301 @@
+package com.mysteriouszero.mind.feature.database.ui
+
+import com.mysteriouszero.mind.feature.database.data.SqliteDriver
+import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
+import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
+import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DatabaseSessionTest {
+
+    private class FakeSqlExecutor : SqlExecutor {
+        override val engine: DatabaseEngine = SqliteDriver.engine
+        override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
+        private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+        override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+        var lastExecutedSql: String? = null
+        var cancelled: Boolean = false
+
+        override suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo {
+            val info = DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath, false)
+            _active.value = info
+            return info
+        }
+
+        override suspend fun openInMemory(name: String): DatabaseConnectionInfo {
+            val info = DatabaseConnectionInfo(":memory:$name", name, ":memory:", true)
+            _active.value = info
+            return info
+        }
+
+        override suspend fun executeScript(
+            sql: String,
+            parameters: Map<String, SqlParameterValue>,
+            maxRows: Int,
+            onCancelHook: ((() -> Unit) -> Unit)?,
+        ): QueryExecutionSummary {
+            lastExecutedSql = sql
+            onCancelHook?.invoke { cancelled = true }
+            return QueryExecutionSummary(
+                results = listOf(
+                    QueryResult.Rows(
+                        columns = listOf("id", "name"),
+                        rows = listOf(listOf(CellValue.Integer(1), CellValue.Text("Alice"))),
+                        truncated = false,
+                        durationMs = 2L,
+                    ),
+                ),
+                totalDurationMs = 2L,
+            )
+        }
+
+        override suspend fun close() {
+            _active.value = null
+        }
+    }
+
+    @Test
+    fun `runSql executes selected text when selection is non-empty and exposes results`() {
+        val tempDir = Files.createTempDirectory("mind_db_session").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val fake = FakeSqlExecutor()
+            val session = DatabaseSession(fake, tempDir, scope, autoConnectDefault = true)
+
+            assertEquals("mind_playground.db", session.activeConnection.value?.displayName)
+
+            val script = "SELECT 1; SELECT id, name FROM users;"
+            session.runSql(script, selectionStart = 10, selectionEnd = script.length)
+
+            assertEquals("SELECT id, name FROM users;", fake.lastExecutedSql)
+            assertTrue(session.isResultsVisible.value)
+            assertFalse(session.isExecuting.value)
+            val rows = session.executionSummary.value?.primaryResult as QueryResult.Rows
+            assertEquals(listOf("id", "name"), rows.columns)
+            assertEquals("Alice", rows.rows[0][1].displayText())
+
+            session.dismissResults()
+            assertFalse(session.isResultsVisible.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `openInMemory switches active connection and cancelExecution invokes hook`() {
+        val tempDir = Files.createTempDirectory("mind_db_mem").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val fake = FakeSqlExecutor()
+            val session = DatabaseSession(fake, tempDir, scope, autoConnectDefault = false)
+
+            session.openInMemory()
+            assertTrue(session.activeConnection.value?.isInMemory == true)
+
+            session.cancelExecution()
+            assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `stale execution result does not overwrite newer execution result`() {
+        val tempDir = Files.createTempDirectory("mind_db_stale").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val firstGate = CompletableDeferred<Unit>()
+            var callCount = 0
+            val executor = object : SqlExecutor {
+                override val engine: DatabaseEngine = SqliteDriver.engine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun openOrCreateDatabase(file: File) =
+                    DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath)
+
+                override suspend fun openInMemory(name: String) =
+                    DatabaseConnectionInfo(":memory:", name, ":memory:", true)
+
+                override suspend fun executeScript(
+                    sql: String,
+                    parameters: Map<String, SqlParameterValue>,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ): QueryExecutionSummary {
+                    val idx = ++callCount
+                    if (idx == 1) {
+                        firstGate.await()
+                        return QueryExecutionSummary(
+                            results = listOf(QueryResult.Update(0, "stale", 1L)),
+                            totalDurationMs = 1L,
+                        )
+                    }
+                    return QueryExecutionSummary(
+                        results = listOf(QueryResult.Update(1, "fresh", 2L)),
+                        totalDurationMs = 2L,
+                    )
+                }
+
+                override suspend fun close() = Unit
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = false)
+            session.runSql("SELECT 'first';", 0, 0)
+            session.runSql("SELECT 'second';", 0, 0)
+            firstGate.complete(Unit)
+
+            val primary = session.executionSummary.value?.primaryResult as QueryResult.Update
+            assertEquals("fresh", primary.message)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `close cancels active execution hook before closing executor`() {
+        val tempDir = Files.createTempDirectory("mind_db_close_cancel").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gate = CompletableDeferred<Unit>()
+            var hookCancelled = false
+            var executorClosed = false
+            val executor = object : SqlExecutor {
+                override val engine: DatabaseEngine = SqliteDriver.engine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun openOrCreateDatabase(file: File) =
+                    DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath)
+
+                override suspend fun openInMemory(name: String) =
+                    DatabaseConnectionInfo(":memory:", name, ":memory:", true)
+
+                override suspend fun executeScript(
+                    sql: String,
+                    parameters: Map<String, SqlParameterValue>,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ): QueryExecutionSummary {
+                    onCancelHook?.invoke { hookCancelled = true }
+                    gate.await()
+                    return QueryExecutionSummary(emptyList(), 0L)
+                }
+
+                override suspend fun close() {
+                    assertTrue("cancelHook must be invoked before close()", hookCancelled)
+                    executorClosed = true
+                }
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = false)
+            session.runSql("SELECT 1;", 0, 0)
+            kotlinx.coroutines.runBlocking {
+                session.close()
+            }
+            assertTrue(hookCancelled)
+            assertTrue(executorClosed)
+            assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `runSql prompts for parameters and executes upon submitParameters`() {
+        val tempDir = Files.createTempDirectory("mind_db_params").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val fake = FakeSqlExecutor()
+            val session = DatabaseSession(fake, tempDir, scope, autoConnectDefault = false)
+
+            session.runSql("SELECT * FROM users WHERE id = :id;", 0, 0)
+            val pending = session.pendingParameters.value
+            assertEquals(listOf(":id"), pending?.parameterNames)
+
+            session.submitParameters(mapOf(":id" to SqlParameterValue.Integer(7L)))
+            assertEquals(null, session.pendingParameters.value)
+            assertTrue(session.isResultsVisible.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `switching databases cancels active query before opening new connection`() {
+        val tempDir = Files.createTempDirectory("mind_db_switch").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val gate = CompletableDeferred<Unit>()
+            var hookCancelled = false
+            var openedDbName: String? = null
+            val executor = object : SqlExecutor {
+                override val engine: DatabaseEngine = SqliteDriver.engine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo {
+                    assertTrue("active query must be cancelled before switching DB", hookCancelled)
+                    openedDbName = file.name
+                    val info = DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath)
+                    _active.value = info
+                    return info
+                }
+
+                override suspend fun openInMemory(name: String) =
+                    DatabaseConnectionInfo(":memory:", name, ":memory:", true)
+
+                override suspend fun executeScript(
+                    sql: String,
+                    parameters: Map<String, SqlParameterValue>,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ): QueryExecutionSummary {
+                    onCancelHook?.invoke { hookCancelled = true }
+                    gate.await()
+                    return QueryExecutionSummary(emptyList(), 0L)
+                }
+
+                override suspend fun close() = Unit
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = false)
+            session.runSql("SELECT 1;", 0, 0)
+            session.openDatabase("other.db")
+
+            assertTrue(hookCancelled)
+            assertEquals("other.db", openedDbName)
+            assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+}
