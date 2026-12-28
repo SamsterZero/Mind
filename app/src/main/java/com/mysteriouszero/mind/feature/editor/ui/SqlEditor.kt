@@ -1,6 +1,8 @@
 package com.mysteriouszero.mind.feature.editor.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -9,107 +11,228 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.rememberTextMeasurer
+import com.mysteriouszero.mind.editor.core.DefaultKeyBindings
+import com.mysteriouszero.mind.editor.core.EditorCommand
+import com.mysteriouszero.mind.editor.core.GutterMetrics
+import com.mysteriouszero.mind.editor.core.HighlightSnapshot
+import com.mysteriouszero.mind.editor.core.KeyChord
 
 @Composable
 fun SqlEditor(
-    modifier: Modifier = Modifier
+    state: TextFieldState,
+    highlightSnapshot: State<HighlightSnapshot>,
+    modifier: Modifier = Modifier,
+    palette: SqlSyntaxPalette = if (isSystemInDarkTheme()) SqlSyntaxPalette.Dark else SqlSyntaxPalette.Light,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
 
-    val editorState = rememberTextFieldState(
-        initialText = """
-            SELECT
-                name,
-                email
-            FROM users
-            WHERE active = 1
-            ORDER BY name;
-        """.trimIndent()
-    )
+    val verticalScroll = rememberScrollState()
+    val horizontalScroll = rememberScrollState()
 
-    val scrollState = rememberScrollState()
-
-    val textLayoutResult = remember {
-        mutableStateOf<TextLayoutResult?>(null)
-    }
-
-    val editorText = editorState.text.toString()
-    val lineCount = editorText.count { it == '\n' } + 1
-
+    val snapshot = highlightSnapshot.value
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val digitCount = GutterMetrics.digitCount(snapshot.document.lineCount)
 
-    val gutterWidth = with(density) {
-        textMeasurer.measure(
-            text = AnnotatedString(lineCount.toString()),
-            style = TextStyle(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 14.sp
+    val gutterWidth = remember(digitCount, density) {
+        with(density) {
+            textMeasurer.measure(
+                text = AnnotatedString("9".repeat(digitCount)),
+                style = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                ),
+            ).size.width.toDp() + 8.dp
+        }
+    }
+
+    val defaultTextColor = colorScheme.onSurface
+
+    // Stable OutputTransformation instance: reads the latest HighlightSnapshot without
+    // recreating the lambda on every keystroke, scoping SpanStyles to the visible viewport.
+    val outputTransformation = remember(palette, defaultTextColor) {
+        OutputTransformation {
+            val currentSnapshot = highlightSnapshot.value
+            val doc = currentSnapshot.document
+            val layout = textLayoutResult
+            val (visStart, visEnd) = if (layout != null && viewportHeightPx > 0 && layout.lineCount > 0) {
+                val topY = verticalScroll.value.toFloat().coerceAtLeast(0f)
+                val bottomY = (topY + viewportHeightPx).coerceAtLeast(topY + 1f)
+                val firstLine = layout.getLineForVerticalPosition(topY).coerceIn(0, layout.lineCount - 1)
+                val lastLine = layout.getLineForVerticalPosition(bottomY).coerceIn(firstLine, layout.lineCount - 1)
+                layout.getLineStart(firstLine) to layout.getLineEnd(lastLine)
+            } else {
+                0 to minOf(length, 4096)
+            }
+
+            val tokens = currentSnapshot.tokensInRange(
+                startOffset = visStart.coerceIn(0, doc.length),
+                endOffset = visEnd.coerceIn(0, doc.length),
             )
-        ).size.width.toDp() + 4.dp
+            for (token in tokens) {
+                if (token.end <= length && token.start < token.end) {
+                    addStyle(
+                        SpanStyle(color = palette.colorFor(token.type, defaultTextColor)),
+                        token.start,
+                        token.end,
+                    )
+                }
+            }
+        }
     }
 
     Row(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.surface)
-            .padding(16.dp),
-        verticalAlignment = Alignment.Top
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         Box(
             modifier = Modifier
                 .width(gutterWidth)
                 .fillMaxHeight()
-                .clipToBounds()
+                .clipToBounds(),
         ) {
             LineNumberGutter(
-                text = editorText,
-                textLayout = textLayoutResult.value,
-                scrollOffset = scrollState.value,
+                document = snapshot.document,
+                textLayout = textLayoutResult,
+                scrollOffset = verticalScroll.value,
                 color = colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
-        BasicTextField(
-            state = editorState,
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(start = 12.dp),
-            textStyle = TextStyle(
-                color = colorScheme.onSurface,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 14.sp,
-                lineHeight = 22.sp
-            ),
-            cursorBrush = SolidColor(colorScheme.primary),
-            lineLimits = TextFieldLineLimits.MultiLine(
-                minHeightInLines = 1,
-                maxHeightInLines = Int.MAX_VALUE
-            ),
-            scrollState = scrollState,
-            onTextLayout = { getResult ->
-                textLayoutResult.value = getResult()
-            }
-        )
+                .padding(start = 12.dp)
+                .onSizeChanged { viewportHeightPx = it.height }
+                .horizontalScroll(horizontalScroll)
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val chord = keyEvent.toKeyChordOrNull() ?: return@onPreviewKeyEvent false
+                    when (DefaultKeyBindings.resolve(chord)) {
+                        EditorCommand.UNDO -> {
+                            state.undoState.undo()
+                            true
+                        }
+                        EditorCommand.REDO -> {
+                            state.undoState.redo()
+                            true
+                        }
+                        EditorCommand.INDENT -> {
+                            state.edit {
+                                replace(selection.min, selection.max, "    ")
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                },
+        ) {
+            BasicTextField(
+                state = state,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(verticalScroll),
+                textStyle = TextStyle(
+                    color = defaultTextColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
+                ),
+                cursorBrush = SolidColor(colorScheme.primary),
+                lineLimits = TextFieldLineLimits.MultiLine(
+                    minHeightInLines = 1,
+                    maxHeightInLines = Int.MAX_VALUE,
+                ),
+                outputTransformation = outputTransformation,
+                onTextLayout = { getResult ->
+                    textLayoutResult = getResult()
+                },
+                decorator = { innerTextField ->
+                    val layout = textLayoutResult
+                    val activeOffset = state.selection.end.coerceIn(0, state.text.length)
+                    Box(
+                        modifier = Modifier.drawBehind {
+                            if (layout != null && activeOffset <= layout.layoutInput.text.length) {
+                                val visualLine = layout.getLineForOffset(activeOffset)
+                                val top = layout.getLineTop(visualLine)
+                                val bottom = layout.getLineBottom(visualLine)
+                                drawRect(
+                                    color = palette.currentLineHighlight,
+                                    topLeft = Offset(0f, top),
+                                    size = Size(size.width, bottom - top),
+                                )
+                            }
+                        },
+                    ) {
+                        innerTextField()
+                    }
+                },
+            )
+        }
     }
+}
+
+private fun KeyEvent.toKeyChordOrNull(): KeyChord? {
+    val ctrlOrMeta = isCtrlPressed || isMetaPressed
+    val keyName = when (key) {
+        Key.Z -> "Z"
+        Key.Y -> "Y"
+        Key.A -> "A"
+        Key.D -> "D"
+        Key.Tab -> "TAB"
+        Key.Slash -> "SLASH"
+        else -> return null
+    }
+    return KeyChord(
+        key = keyName,
+        ctrlOrMeta = ctrlOrMeta,
+        shift = isShiftPressed,
+        alt = isAltPressed,
+    )
 }

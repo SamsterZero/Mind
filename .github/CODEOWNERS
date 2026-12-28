@@ -1,0 +1,17 @@
+# Code Owners for Mind
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owner for everything in the repository
+* @SamsterZero
+
+# Build & Gradle configuration
+/build.gradle.kts @SamsterZero
+/settings.gradle.kts @SamsterZero
+/gradle.properties @SamsterZero
+/gradle/ @SamsterZero
+
+# Application source & resources
+/app/ @SamsterZero
+
+# Repository governance & templates
+/.github/ @SamsterZero

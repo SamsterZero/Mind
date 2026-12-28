@@ -62,10 +62,6 @@ dependencies {
     // Navigation
     implementation(libs.androidx.navigation.compose)
 
-    // Aardink code editor
-    implementation(libs.aardink.editor)
-    implementation(libs.aardink.languages)
-
     // Unit testing
     testImplementation(libs.junit)
 
