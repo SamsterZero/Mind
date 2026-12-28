@@ -10,14 +10,52 @@ data class HighlightUpdateStats(
 )
 
 /**
+ * Immutable snapshot of lexed lines and document line offsets for safe,
+ * lock-free reading on the UI thread while lexing runs on a background dispatcher.
+ */
+class HighlightSnapshot(
+    val document: TextDocument,
+    val lines: List<LexedLine>,
+    val stats: HighlightUpdateStats,
+) {
+    fun tokensInRange(startOffset: Int, endOffset: Int): List<SqlToken> {
+        if (document.length == 0 || startOffset >= endOffset) return emptyList()
+        val firstLine = document.offsetToPosition(startOffset).line
+        val lastLine = document.offsetToPosition(endOffset.coerceAtMost(document.length)).line
+        val result = ArrayList<SqlToken>()
+        for (line in firstLine..lastLine) {
+            if (line !in lines.indices) continue
+            val lineStart = document.lineStartOffset(line)
+            for (token in lines[line].tokens) {
+                if (token.type == SqlTokenType.WHITESPACE) continue
+                val absStart = lineStart + token.start
+                val absEnd = lineStart + token.end
+                if (absEnd > startOffset && absStart < endOffset) {
+                    result.add(SqlToken(absStart, absEnd, token.type))
+                }
+            }
+        }
+        return result
+    }
+
+    companion object {
+        val Empty = HighlightSnapshot(
+            document = TextDocument.Empty,
+            lines = emptyList(),
+            stats = HighlightUpdateStats(0, 1),
+        )
+    }
+}
+
+/**
  * Maintains per-line cached [LexedLine] results for a [TextDocument].
- * On edits, re-lexes starting at [editedStartLine] and stops as soon as the
- * line's outgoing [LexerLineState] matches the previously cached state past
- * [editedEndLine].
+ * On edits, finds the changed line span in O(log L) using the previous [TextDocument]
+ * without re-scanning the old text, re-lexes from `startLine`, and stops as soon as
+ * the outgoing [LexerLineState] converges with the previous cache.
  */
 class IncrementalHighlighter {
     private val cachedLines = ArrayList<LexedLine>()
-    private var lastDocumentText: String? = null
+    private var lastDocument: TextDocument? = null
 
     val lineCount: Int get() = cachedLines.size
 
@@ -26,35 +64,42 @@ class IncrementalHighlighter {
         return cachedLines[line].tokens
     }
 
+    fun snapshot(document: TextDocument, stats: HighlightUpdateStats): HighlightSnapshot =
+        HighlightSnapshot(
+            document = document,
+            lines = cachedLines.toList(),
+            stats = stats,
+        )
+
     fun update(document: TextDocument): HighlightUpdateStats {
-        val prevText = lastDocumentText
-        if (prevText == document.text) {
+        val prevDoc = lastDocument
+        if (prevDoc != null && prevDoc.text == document.text) {
             return HighlightUpdateStats(linesRelexed = 0, totalLines = document.lineCount)
         }
 
-        if (prevText == null || cachedLines.isEmpty()) {
+        if (prevDoc == null || cachedLines.isEmpty()) {
             return rebuildAll(document)
         }
 
-        // Compute minimal changed line span between prevText and document.text
-        val oldDoc = TextDocument.fromString(prevText)
-        val minLen = minOf(prevText.length, document.text.length)
+        val prevText = prevDoc.text
+        val newText = document.text
+        val minLen = minOf(prevText.length, newText.length)
         var prefix = 0
-        while (prefix < minLen && prevText[prefix] == document.text[prefix]) {
+        while (prefix < minLen && prevText[prefix] == newText[prefix]) {
             prefix++
         }
 
         var oldSuffix = prevText.length
-        var newSuffix = document.text.length
+        var newSuffix = newText.length
         while (oldSuffix > prefix && newSuffix > prefix &&
-            prevText[oldSuffix - 1] == document.text[newSuffix - 1]
+            prevText[oldSuffix - 1] == newText[newSuffix - 1]
         ) {
             oldSuffix--
             newSuffix--
         }
 
         val startLine = document.offsetToPosition(prefix).line
-        val oldEndLine = oldDoc.offsetToPosition(oldSuffix).line
+        val oldEndLine = prevDoc.offsetToPosition(oldSuffix).line
         val newEndLine = document.offsetToPosition(newSuffix).line
 
         return updateRange(
@@ -74,7 +119,6 @@ class IncrementalHighlighter {
         val newLineCount = document.lineCount
         val lineDelta = newEndLine - oldEndLine
 
-        // Adjust cachedLines size to match newLineCount around the edited region
         if (lineDelta > 0) {
             val insertAt = (oldEndLine + 1).coerceIn(0, cachedLines.size)
             val placeholders = List(lineDelta) {
@@ -112,7 +156,6 @@ class IncrementalHighlighter {
 
             val pastEditedRegion = line >= newEndLine
             if (pastEditedRegion && lexed.endState == prevCached.endState && line + 1 < newLineCount) {
-                // Only stop if the next line's startState already matches lexed.endState
                 if (cachedLines[line + 1].startState == lexed.endState) {
                     break
                 }
@@ -121,7 +164,7 @@ class IncrementalHighlighter {
             line++
         }
 
-        lastDocumentText = document.text
+        lastDocument = document
         return HighlightUpdateStats(linesRelexed = linesRelexed, totalLines = newLineCount)
     }
 
@@ -161,7 +204,7 @@ class IncrementalHighlighter {
             cachedLines.add(lexed)
             state = lexed.endState
         }
-        lastDocumentText = document.text
+        lastDocument = document
         return HighlightUpdateStats(linesRelexed = document.lineCount, totalLines = document.lineCount)
     }
 }

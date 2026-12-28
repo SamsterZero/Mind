@@ -56,4 +56,28 @@ class IncrementalHighlighterTest {
         assertEquals(10_001, controller.lastHighlightStats.totalLines)
         assertTrue("Incremental edit took too long: $elapsedMs ms", elapsedMs < 100.0)
     }
+
+    @Test
+    fun `editing single line in 1_7MB 30000-line document re-lexes only 1 line via update`() {
+        val largeSql = buildString(1_800_000) {
+            for (i in 1..30_000) {
+                append("SELECT id, name FROM users WHERE id = ")
+                append(i)
+                append(" AND active = 1;\n")
+            }
+        }
+        val highlighter = IncrementalHighlighter()
+        val initialDoc = TextDocument.fromString(largeSql)
+        val initialStats = highlighter.update(initialDoc)
+        assertEquals(30_001, initialStats.linesRelexed)
+
+        val editedDoc = initialDoc.applyEdit(TextEdit(0, 6, "UPDATE"))
+        val startNs = System.nanoTime()
+        val editStats = highlighter.update(editedDoc)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+
+        assertEquals(1, editStats.linesRelexed)
+        assertEquals(30_001, editStats.totalLines)
+        assertTrue("1.7MB incremental update took too long: $elapsedMs ms", elapsedMs < 50.0)
+    }
 }

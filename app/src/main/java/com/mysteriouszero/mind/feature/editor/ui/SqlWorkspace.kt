@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,23 +19,41 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.mysteriouszero.mind.editor.core.HighlightUpdateStats
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.TextPosition
+import kotlinx.coroutines.flow.StateFlow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SqlWorkspace(
     onRunQuery: () -> Unit = {},
+    editorViewModel: EditorViewModel = viewModel(),
 ) {
-    val editorState = rememberTextFieldState(initialText = INITIAL_SQL)
-    var cursorPos by remember { mutableStateOf(TextPosition(0, 0)) }
-    var highlightStats by remember { mutableStateOf(HighlightUpdateStats(0, 1)) }
+    val editorState = editorViewModel.textFieldState
+    val highlightSnapshotState = editorViewModel.highlightSnapshot.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, editorViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                editorViewModel.flushDraft()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     Scaffold(
         modifier = Modifier
@@ -47,11 +64,9 @@ fun SqlWorkspace(
                 title = {
                     Column {
                         Text("Mind")
-                        Text(
-                            text = "Ln ${cursorPos.line + 1}, Col ${cursorPos.column + 1} • " +
-                                "${highlightStats.linesRelexed}/${highlightStats.totalLines} lines lexed",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        EditorStatusSubtitle(
+                            cursorPositionFlow = editorViewModel.cursorPosition,
+                            highlightSnapshotState = highlightSnapshotState,
                         )
                     }
                 },
@@ -96,11 +111,7 @@ fun SqlWorkspace(
                         Text("Tab")
                     }
                     TextButton(
-                        onClick = {
-                            editorState.edit {
-                                replace(0, length, generateLargeSampleSql(5000))
-                            }
-                        },
+                        onClick = { editorViewModel.loadSample5kLines() },
                     ) {
                         Text("5k Lines")
                     }
@@ -115,30 +126,24 @@ fun SqlWorkspace(
         ) {
             SqlEditor(
                 state = editorState,
+                highlightSnapshot = highlightSnapshotState,
                 modifier = Modifier.weight(1f),
-                onCursorPositionChanged = { cursorPos = it },
-                onHighlightStatsChanged = { highlightStats = it },
             )
         }
     }
 }
 
-private fun generateLargeSampleSql(lines: Int): String = buildString(lines * 56) {
-    appendLine("-- Generated $lines-line SQLite benchmark query")
-    for (i in 1..lines) {
-        append("SELECT id, name, ROUND(score * 1.5, 2) FROM users WHERE id = ")
-        append(i)
-        append(" AND status = 'active';\n")
-    }
+@Composable
+private fun EditorStatusSubtitle(
+    cursorPositionFlow: StateFlow<TextPosition>,
+    highlightSnapshotState: State<HighlightSnapshot>,
+) {
+    val cursorPos by cursorPositionFlow.collectAsState()
+    val stats = highlightSnapshotState.value.stats
+    Text(
+        text = "Ln ${cursorPos.line + 1}, Col ${cursorPos.column + 1} • " +
+            "${stats.linesRelexed}/${stats.totalLines} lines lexed",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
-
-private val INITIAL_SQL = """
--- Mind SQL Editor (Phase 0 Spike)
-SELECT
-    id,
-    name,
-    email
-FROM users
-WHERE active = 1
-ORDER BY name;
-""".trimIndent()

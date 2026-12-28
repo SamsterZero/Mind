@@ -17,13 +17,12 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -53,52 +52,27 @@ import androidx.compose.ui.unit.sp
 import com.mysteriouszero.mind.editor.core.DefaultKeyBindings
 import com.mysteriouszero.mind.editor.core.EditorCommand
 import com.mysteriouszero.mind.editor.core.GutterMetrics
-import com.mysteriouszero.mind.editor.core.HighlightUpdateStats
-import com.mysteriouszero.mind.editor.core.IncrementalHighlighter
+import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.KeyChord
-import com.mysteriouszero.mind.editor.core.TextDocument
-import com.mysteriouszero.mind.editor.core.TextPosition
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun SqlEditor(
     state: TextFieldState,
+    highlightSnapshot: State<HighlightSnapshot>,
     modifier: Modifier = Modifier,
     palette: SqlSyntaxPalette = if (isSystemInDarkTheme()) SqlSyntaxPalette.Dark else SqlSyntaxPalette.Light,
-    onCursorPositionChanged: (TextPosition) -> Unit = {},
-    onHighlightStatsChanged: (HighlightUpdateStats) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val highlighter = remember { IncrementalHighlighter() }
-    var document by remember { mutableStateOf(TextDocument.fromString(state.text.toString())) }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
 
     val verticalScroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
 
-    LaunchedEffect(state) {
-        snapshotFlow { state.text.toString() }
-            .distinctUntilChanged()
-            .collect { newText ->
-                val newDoc = TextDocument.fromString(newText)
-                val stats = highlighter.update(newDoc)
-                document = newDoc
-                onHighlightStatsChanged(stats)
-            }
-    }
-
-    LaunchedEffect(state, document) {
-        snapshotFlow { state.selection }
-            .distinctUntilChanged()
-            .collect { sel ->
-                onCursorPositionChanged(document.offsetToPosition(sel.end))
-            }
-    }
-
+    val snapshot = highlightSnapshot.value
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val digitCount = GutterMetrics.digitCount(document.lineCount)
+    val digitCount = GutterMetrics.digitCount(snapshot.document.lineCount)
 
     val gutterWidth = remember(digitCount, density) {
         with(density) {
@@ -113,8 +87,13 @@ fun SqlEditor(
     }
 
     val defaultTextColor = colorScheme.onSurface
-    val outputTransformation = remember(highlighter, document, palette, defaultTextColor) {
+
+    // Stable OutputTransformation instance: reads the latest HighlightSnapshot without
+    // recreating the lambda on every keystroke, scoping SpanStyles to the visible viewport.
+    val outputTransformation = remember(palette, defaultTextColor) {
         OutputTransformation {
+            val currentSnapshot = highlightSnapshot.value
+            val doc = currentSnapshot.document
             val layout = textLayoutResult
             val (visStart, visEnd) = if (layout != null && viewportHeightPx > 0 && layout.lineCount > 0) {
                 val topY = verticalScroll.value.toFloat().coerceAtLeast(0f)
@@ -126,10 +105,9 @@ fun SqlEditor(
                 0 to minOf(length, 4096)
             }
 
-            val tokens = highlighter.tokensInRange(
-                document = document,
-                startOffset = visStart.coerceIn(0, document.length),
-                endOffset = visEnd.coerceIn(0, document.length),
+            val tokens = currentSnapshot.tokensInRange(
+                startOffset = visStart.coerceIn(0, doc.length),
+                endOffset = visEnd.coerceIn(0, doc.length),
             )
             for (token in tokens) {
                 if (token.end <= length && token.start < token.end) {
@@ -157,7 +135,7 @@ fun SqlEditor(
                 .clipToBounds(),
         ) {
             LineNumberGutter(
-                document = document,
+                document = snapshot.document,
                 textLayout = textLayoutResult,
                 scrollOffset = verticalScroll.value,
                 color = colorScheme.onSurfaceVariant,
