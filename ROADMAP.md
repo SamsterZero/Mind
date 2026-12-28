@@ -30,8 +30,8 @@ Long-term database targets (not commitments to implement every engine immediatel
 
 ## Overview
 
-- **Current Milestone:** Phase 3 — Database Workspace (Multi-tab editor, connection management, capability-driven object explorer, and data browsing/CRUD implemented)
-- **Immediate Next Milestone:** Phase 4 — Productivity & SQL Intelligence (plus pending on-device verification from Phases 1–2)
+- **Current Milestone:** Phase 4 — Productivity & SQL Intelligence (Query history/saved queries, CSV/JSON import & export, and pluggable SQL language intelligence implemented)
+- **Immediate Next Milestone:** Phase 5 — Relational Database Expansion (plus pending on-device verification from Phases 1–2)
 - **Known Technical Debt:**
   - `TextDocument.fromString` performs an $O(N)$ newline scan on `Dispatchers.Default` per edit; for multi-megabyte scripts, incremental line-offset splicing or a rope/piece-table will be needed.
   - `app/build.gradle.kts` targets Android 10+ (`minSdk = 29`, `targetSdk = 37`); on-device testing on API 29 hardware/emulator remains pending.
@@ -111,9 +111,9 @@ Build a mobile-first workspace around capability-driven drivers, without assumin
 
 | Item | Status | Priority | Dependencies | Acceptance Criteria | Milestone |
 |---|---|---|---|---|---|
-| Query history & saved queries | Planned | P1 | Phase 2 & Phase 3 | Searchable query history and reusable saved query library per connection/engine | Phase 4 |
-| CSV/JSON import & export where supported | Planned | P1 | Phase 2 & Phase 3 | Export query results/objects to CSV/JSON and import data for engines that support it | Phase 4 |
-| Pluggable language intelligence (completion, diagnostics, formatting) | Planned | P1 | Phase 1 language extension points & Phase 2 metadata | Dialect-aware keyword/function/object autocomplete, bracket matching, diagnostics, and formatting | Phase 4 |
+| Query history & saved queries | Done | P1 | Phase 2 & Phase 3 | Searchable query history and reusable saved query library per connection/engine | Phase 4 |
+| CSV/JSON import & export where supported | Done | P1 | Phase 2 & Phase 3 | Export query results/objects to CSV/JSON and import data for engines that support it | Phase 4 |
+| Pluggable language intelligence (completion, diagnostics, formatting) | Done | P1 | Phase 1 language extension points & Phase 2 metadata | Dialect-aware keyword/function/object autocomplete, bracket matching, diagnostics, and formatting | Phase 4 |
 
 ---
 
