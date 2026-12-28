@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -40,8 +38,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -572,53 +572,72 @@ private fun EditorTabBar(
     onSaveTab: (EditorTab) -> Unit,
     onCloseTab: (EditorTab) -> Unit,
 ) {
-    Surface(tonalElevation = 1.dp) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    val selectedIndex = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (tabs.isNotEmpty()) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = selectedIndex,
+                edgePadding = 4.dp,
+                modifier = Modifier.weight(1f),
             ) {
-                items(tabs, key = { it.id }) { tab ->
+                tabs.forEach { tab ->
                     val isActive = tab.id == activeTabId
                     var menuExpanded by remember(tab.id) { mutableStateOf(false) }
 
-                    Box {
-                        Surface(
-                            onClick = { onSelectTab(tab.id) },
-                            shape = MaterialTheme.shapes.small,
-                            color = if (isActive) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                        ) {
+                    Tab(
+                        selected = isActive,
+                        onClick = { onSelectTab(tab.id) },
+                        text = {
                             Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
                                     text = if (tab.isDirty) "${tab.title} •" else tab.title,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isActive) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
+                                    maxLines = 1,
                                 )
                                 if (isActive) {
-                                    IconButton(
-                                        onClick = { menuExpanded = true },
-                                        modifier = Modifier.size(20.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.MoreVert,
-                                            contentDescription = "Tab options",
-                                            modifier = Modifier.size(14.dp),
-                                        )
+                                    Box {
+                                        IconButton(
+                                            onClick = { menuExpanded = true },
+                                            modifier = Modifier.size(20.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MoreVert,
+                                                contentDescription = "Tab options",
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Rename") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onRenameTab(tab)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Save") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onSaveTab(tab)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Close") },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onCloseTab(tab)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                                 IconButton(
@@ -632,51 +651,19 @@ private fun EditorTabBar(
                                     )
                                 }
                             }
-                        }
-
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Rename") },
-                                onClick = {
-                                    menuExpanded = false
-                                    onRenameTab(tab)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Save") },
-                                onClick = {
-                                    menuExpanded = false
-                                    onSaveTab(tab)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Close") },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCloseTab(tab)
-                                },
-                            )
-                        }
-                    }
-                }
-
-                item(key = "add_tab") {
-                    IconButton(
-                        onClick = onCreateTab,
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "New tab",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                        },
+                    )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp)
+        }
+        IconButton(
+            onClick = onCreateTab,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "New tab",
+            )
         }
     }
 }
