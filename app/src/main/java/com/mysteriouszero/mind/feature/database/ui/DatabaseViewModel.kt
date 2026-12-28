@@ -3,7 +3,10 @@ package com.mysteriouszero.mind.feature.database.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
+import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
@@ -13,7 +16,9 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
+import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
+import com.mysteriouszero.mind.feature.database.domain.SavedQuery
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
 import java.util.concurrent.Executors
@@ -30,6 +35,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         executor = activeExecutor,
         databasesDir = File(application.filesDir, "databases"),
         scope = viewModelScope,
+        queryLibraryRepository = QueryLibraryRepository(File(application.filesDir, "query_library")),
     )
 
     val activeConnection: StateFlow<DatabaseConnectionInfo?> get() = session.activeConnection
@@ -42,12 +48,17 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     val executionSummary: StateFlow<QueryExecutionSummary?> get() = session.executionSummary
     val pendingParameters: StateFlow<DatabaseSession.PendingParameterRequest?> get() = session.pendingParameters
     val schemaObjects: StateFlow<List<DatabaseObject>> get() = session.schemaObjects
+    val schemaColumnsByObject: StateFlow<Map<String, List<String>>> get() = session.schemaColumnsByObject
     val isLoadingSchema: StateFlow<Boolean> get() = session.isLoadingSchema
     val schemaError: StateFlow<String?> get() = session.schemaError
     val selectedObjectDetails: StateFlow<DatabaseObjectDetails?> get() = session.selectedObjectDetails
     val browsingPage: StateFlow<ObjectDataPage?> get() = session.browsingPage
     val isLoadingData: StateFlow<Boolean> get() = session.isLoadingData
     val dataOperationError: StateFlow<String?> get() = session.dataOperationError
+    val queryHistory: StateFlow<List<QueryHistoryEntry>> get() = session.queryHistory
+    val savedQueries: StateFlow<List<SavedQuery>> get() = session.savedQueries
+    val isImportingData: StateFlow<Boolean> get() = session.isImportingData
+    val lastImportResult: StateFlow<DataImportResult?> get() = session.lastImportResult
 
     fun runSql(fullText: CharSequence, selectionStart: Int, selectionEnd: Int) =
         session.runSql(fullText, selectionStart, selectionEnd)
@@ -72,6 +83,16 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun deleteRecord(obj: DatabaseObject, key: RecordKey) = session.deleteRecord(obj, key)
     fun clearDataError() = session.clearDataError()
     fun clearSchemaError() = session.clearSchemaError()
+    fun saveQuery(title: String, sql: String, scopeToConnection: Boolean) =
+        session.saveQuery(title, sql, scopeToConnection)
+    fun deleteSavedQuery(id: String) = session.deleteSavedQuery(id)
+    fun deleteHistoryEntry(id: String) = session.deleteHistoryEntry(id)
+    fun clearHistory() = session.clearHistory()
+    suspend fun exportObjectData(obj: DatabaseObject, format: DataExchangeFormat): Result<String> =
+        session.exportObjectData(obj, format)
+    fun importObjectData(obj: DatabaseObject, format: DataExchangeFormat, content: String) =
+        session.importObjectData(obj, format, content)
+    fun clearImportResult() = session.clearImportResult()
 
     override fun onCleared() {
         // Cancel any active SQLite query immediately on the main thread, then close

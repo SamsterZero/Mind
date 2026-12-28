@@ -1,0 +1,281 @@
+package com.mysteriouszero.mind.feature.database.domain
+
+enum class DataExchangeFormat(
+    val extension: String,
+    val mimeType: String,
+    val label: String,
+) {
+    CSV(extension = "csv", mimeType = "text/csv", label = "CSV"),
+    JSON(extension = "json", mimeType = "application/json", label = "JSON"),
+}
+
+data class ParsedDataRow(
+    val values: Map<String, DataValue>,
+)
+
+data class ParsedDataSet(
+    val columns: List<String>,
+    val rows: List<ParsedDataRow>,
+)
+
+data class DataImportResult(
+    val insertedCount: Int,
+    val failedCount: Int,
+    val errors: List<String> = emptyList(),
+)
+
+/**
+ * Pure-Kotlin CSV and JSON export/import helpers for query results and database objects.
+ */
+object DataExchange {
+
+    fun exportToCsv(
+        columns: List<String>,
+        rows: List<List<CellValue>>,
+        nullToken: String = "",
+    ): String {
+        val sb = StringBuilder()
+        appendCsvRow(sb, columns)
+        for (row in rows) {
+            sb.append('\n')
+            val cells = List(columns.size) { index ->
+                when (val cell = row.getOrNull(index)) {
+                    null, CellValue.Null -> nullToken
+                    is CellValue.Integer -> cell.value.toString()
+                    is CellValue.Real -> cell.value.toString()
+                    is CellValue.Text -> cell.value
+                    is CellValue.Blob -> "<BLOB ${cell.sizeBytes} B>"
+                }
+            }
+            appendCsvRow(sb, cells)
+        }
+        return sb.toString()
+    }
+
+    fun exportToJson(
+        columns: List<String>,
+        rows: List<List<CellValue>>,
+        pretty: Boolean = true,
+    ): String {
+        val objects = rows.map { row ->
+            val map = LinkedHashMap<String, Any?>(columns.size)
+            columns.forEachIndexed { index, colName ->
+                map[colName] = when (val cell = row.getOrNull(index)) {
+                    null, CellValue.Null -> null
+                    is CellValue.Integer -> cell.value
+                    is CellValue.Real -> cell.value
+                    is CellValue.Text -> cell.value
+                    is CellValue.Blob -> "<BLOB ${cell.sizeBytes} B>"
+                }
+            }
+            map
+        }
+        return JsonCodec.stringify(objects, pretty = pretty)
+    }
+
+    fun parseCsv(
+        csvText: String,
+        targetFields: List<DatabaseObjectField> = emptyList(),
+        treatEmptyAsNull: Boolean = true,
+    ): ParsedDataSet {
+        val normalized = csvText.removePrefix("\uFEFF")
+        if (normalized.isBlank()) {
+            return ParsedDataSet(columns = emptyList(), rows = emptyList())
+        }
+        val rawRows = parseCsvRecords(normalized)
+        if (rawRows.isEmpty()) {
+            return ParsedDataSet(columns = emptyList(), rows = emptyList())
+        }
+        val header = rawRows.first().map { it.trim() }
+        val fieldsByName = targetFields.associateBy { it.name.lowercase() }
+        val dataRows = rawRows.drop(1)
+            .filter { row -> row.any { it.isNotEmpty() } }
+            .map { row ->
+                val map = LinkedHashMap<String, DataValue>(header.size)
+                header.forEachIndexed { idx, col ->
+                    if (col.isEmpty()) return@forEachIndexed
+                    val raw = row.getOrNull(idx)
+                    val field = fieldsByName[col.lowercase()]
+                    map[col] = convertCsvCell(raw, field, treatEmptyAsNull)
+                }
+                ParsedDataRow(map)
+            }
+        return ParsedDataSet(columns = header.filter { it.isNotEmpty() }, rows = dataRows)
+    }
+
+    fun parseJsonRecords(
+        jsonText: String,
+        targetFields: List<DatabaseObjectField> = emptyList(),
+    ): ParsedDataSet {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty()) {
+            return ParsedDataSet(columns = emptyList(), rows = emptyList())
+        }
+        val parsed = JsonCodec.parse(trimmed)
+        val rawList: List<*> = when (parsed) {
+            is List<*> -> parsed
+            is Map<*, *> -> listOf(parsed)
+            else -> throw IllegalArgumentException("JSON import expects an array of objects or a single object")
+        }
+        val columns = LinkedHashSet<String>()
+        val fieldsByName = targetFields.associateBy { it.name.lowercase() }
+        val rows = ArrayList<ParsedDataRow>(rawList.size)
+        for ((idx, item) in rawList.withIndex()) {
+            val obj = item as? Map<*, *>
+                ?: throw IllegalArgumentException("JSON element at index $idx is not an object")
+            val rowValues = LinkedHashMap<String, DataValue>(obj.size)
+            for ((k, v) in obj) {
+                val key = k?.toString()?.trim().orEmpty()
+                if (key.isEmpty()) continue
+                columns.add(key)
+                val field = fieldsByName[key.lowercase()]
+                rowValues[key] = convertJsonValue(v, field)
+            }
+            rows.add(ParsedDataRow(rowValues))
+        }
+        return ParsedDataSet(columns = columns.toList(), rows = rows)
+    }
+
+    private fun convertCsvCell(
+        raw: String?,
+        field: DatabaseObjectField?,
+        treatEmptyAsNull: Boolean,
+    ): DataValue {
+        if (raw == null) return DataValue.Null
+        if (treatEmptyAsNull && raw.isEmpty()) return DataValue.Null
+        if (raw.equals("NULL", ignoreCase = true) && treatEmptyAsNull) return DataValue.Null
+
+        val declaredType = field?.type?.uppercase().orEmpty()
+        return when {
+            declaredType.contains("INT") -> {
+                raw.toLongOrNull()?.let { DataValue.Integer(it) } ?: DataValue.Text(raw)
+            }
+            declaredType.contains("REAL") ||
+                declaredType.contains("FLOA") ||
+                declaredType.contains("DOUB") ||
+                declaredType.contains("NUM") ||
+                declaredType.contains("DEC") -> {
+                raw.toLongOrNull()?.let { DataValue.Integer(it) }
+                    ?: raw.toDoubleOrNull()?.let { DataValue.Real(it) }
+                    ?: DataValue.Text(raw)
+            }
+            declaredType.contains("BOOL") -> {
+                when (raw.lowercase()) {
+                    "true", "1" -> DataValue.Integer(1L)
+                    "false", "0" -> DataValue.Integer(0L)
+                    else -> DataValue.Text(raw)
+                }
+            }
+            declaredType.isEmpty() -> {
+                raw.toLongOrNull()?.let { DataValue.Integer(it) }
+                    ?: raw.toDoubleOrNull()?.let { DataValue.Real(it) }
+                    ?: DataValue.Text(raw)
+            }
+            else -> DataValue.Text(raw)
+        }
+    }
+
+    private fun convertJsonValue(
+        value: Any?,
+        field: DatabaseObjectField?,
+    ): DataValue {
+        return when (value) {
+            null -> DataValue.Null
+            is Boolean -> DataValue.BooleanValue(value)
+            is Long -> DataValue.Integer(value)
+            is Int -> DataValue.Integer(value.toLong())
+            is Double -> DataValue.Real(value)
+            is Float -> DataValue.Real(value.toDouble())
+            is Number -> DataValue.Real(value.toDouble())
+            is String -> {
+                val declaredType = field?.type?.uppercase().orEmpty()
+                if (declaredType.contains("INT")) {
+                    value.toLongOrNull()?.let { DataValue.Integer(it) } ?: DataValue.Text(value)
+                } else {
+                    DataValue.Text(value)
+                }
+            }
+            is List<*> -> DataValue.Text(JsonCodec.stringify(value, pretty = false))
+            is Map<*, *> -> DataValue.Text(JsonCodec.stringify(value, pretty = false))
+            else -> DataValue.Text(value.toString())
+        }
+    }
+
+    private fun appendCsvRow(sb: StringBuilder, values: List<String>) {
+        values.forEachIndexed { index, value ->
+            if (index > 0) sb.append(',')
+            val needsQuoting = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+            if (!needsQuoting) {
+                sb.append(value)
+            } else {
+                sb.append('"')
+                for (ch in value) {
+                    if (ch == '"') sb.append("\"\"") else sb.append(ch)
+                }
+                sb.append('"')
+            }
+        }
+    }
+
+    private fun parseCsvRecords(input: String): List<List<String>> {
+        val records = ArrayList<List<String>>()
+        var currentRow = ArrayList<String>()
+        val field = StringBuilder()
+        var inQuotes = false
+        var i = 0
+
+        while (i < input.length) {
+            val ch = input[i]
+            if (inQuotes) {
+                if (ch == '"') {
+                    if (i + 1 < input.length && input[i + 1] == '"') {
+                        field.append('"')
+                        i += 2
+                        continue
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    field.append(ch)
+                }
+            } else {
+                when (ch) {
+                    '"' -> {
+                        if (field.isEmpty()) {
+                            inQuotes = true
+                        } else {
+                            field.append(ch)
+                        }
+                    }
+                    ',' -> {
+                        currentRow.add(field.toString())
+                        field.setLength(0)
+                    }
+                    '\r' -> {
+                        currentRow.add(field.toString())
+                        field.setLength(0)
+                        records.add(currentRow)
+                        currentRow = ArrayList()
+                        if (i + 1 < input.length && input[i + 1] == '\n') {
+                            i++
+                        }
+                    }
+                    '\n' -> {
+                        currentRow.add(field.toString())
+                        field.setLength(0)
+                        records.add(currentRow)
+                        currentRow = ArrayList()
+                    }
+                    else -> field.append(ch)
+                }
+            }
+            i++
+        }
+
+        if (field.isNotEmpty() || currentRow.isNotEmpty()) {
+            currentRow.add(field.toString())
+            records.add(currentRow)
+        }
+        return records
+    }
+}

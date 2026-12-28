@@ -23,11 +23,15 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
+import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
@@ -89,6 +95,11 @@ fun DatabaseExplorerSheet(
     onInsertRecord: (DatabaseObject, Map<String, DataValue>) -> Unit,
     onUpdateRecord: (DatabaseObject, RecordKey, Map<String, DataValue>) -> Unit,
     onDeleteRecord: (DatabaseObject, RecordKey) -> Unit,
+    isImportingData: Boolean = false,
+    lastImportResult: DataImportResult? = null,
+    onDismissImportResult: () -> Unit = {},
+    onExportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
+    onImportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -129,9 +140,36 @@ fun DatabaseExplorerSheet(
                     onBrowseObject = { obj -> onBrowseObject(obj, 0) },
                     onInsertName = onInsertName,
                     onGenerateQuery = onGenerateQuery,
+                    isImportingData = isImportingData,
+                    onExportObject = onExportObject,
+                    onImportObject = onImportObject,
                 )
             }
         }
+    }
+
+    lastImportResult?.let { result ->
+        AlertDialog(
+            onDismissRequest = onDismissImportResult,
+            title = { Text("Import complete") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Inserted ${result.insertedCount} row(s), failed ${result.failedCount} row(s).")
+                    if (result.errors.isNotEmpty()) {
+                        Text(
+                            text = result.errors.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissImportResult) {
+                    Text("OK")
+                }
+            },
+        )
     }
 }
 
@@ -149,6 +187,9 @@ private fun ObjectExplorerContent(
     onBrowseObject: (DatabaseObject) -> Unit,
     onInsertName: (String) -> Unit,
     onGenerateQuery: (DatabaseObject) -> Unit,
+    isImportingData: Boolean = false,
+    onExportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
+    onImportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -173,7 +214,7 @@ private fun ObjectExplorerContent(
         }
     }
 
-    if (isLoading) {
+    if (isLoading || isImportingData) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }
     if (schemaError != null) {
@@ -262,6 +303,8 @@ private fun ObjectExplorerContent(
                             onBrowse = { onBrowseObject(obj) },
                             onInsertName = { onInsertName(obj.name) },
                             onGenerateQuery = { onGenerateQuery(obj) },
+                            onExport = onExportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
+                            onImport = onImportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
                         )
                     }
                 }
@@ -279,6 +322,8 @@ private fun ObjectDetailsPanel(
     onBrowse: () -> Unit,
     onInsertName: () -> Unit,
     onGenerateQuery: () -> Unit,
+    onExport: ((DataExchangeFormat) -> Unit)? = null,
+    onImport: ((DataExchangeFormat) -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -335,6 +380,83 @@ private fun ObjectDetailsPanel(
                 if (supportsSql && details.obj.kind != DatabaseObjectKind.INDEX) {
                     OutlinedButton(onClick = onGenerateQuery) {
                         Text("SELECT")
+                    }
+                }
+            }
+            val browsableForExchange = capabilities.supportsDataBrowsing &&
+                (details.obj.kind == DatabaseObjectKind.TABLE || details.obj.kind == DatabaseObjectKind.VIEW)
+            val mutableForExchange = capabilities.supportsDataMutation &&
+                details.obj.kind == DatabaseObjectKind.TABLE
+            if ((browsableForExchange && onExport != null) || (mutableForExchange && onImport != null)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (browsableForExchange && onExport != null) {
+                        var exportOpen by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedButton(onClick = { exportOpen = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Export")
+                            }
+                            DropdownMenu(
+                                expanded = exportOpen,
+                                onDismissRequest = { exportOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Export CSV") },
+                                    onClick = {
+                                        exportOpen = false
+                                        onExport(DataExchangeFormat.CSV)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export JSON") },
+                                    onClick = {
+                                        exportOpen = false
+                                        onExport(DataExchangeFormat.JSON)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (mutableForExchange && onImport != null) {
+                        var importOpen by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedButton(onClick = { importOpen = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Upload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Import")
+                            }
+                            DropdownMenu(
+                                expanded = importOpen,
+                                onDismissRequest = { importOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Import CSV") },
+                                    onClick = {
+                                        importOpen = false
+                                        onImport(DataExchangeFormat.CSV)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Import JSON") },
+                                    onClick = {
+                                        importOpen = false
+                                        onImport(DataExchangeFormat.JSON)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }

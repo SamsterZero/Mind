@@ -1,6 +1,11 @@
 package com.mysteriouszero.mind.feature.database.ui
 
+import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
+import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
+import com.mysteriouszero.mind.feature.database.domain.DataExchange
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
+import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
@@ -12,12 +17,15 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
+import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
+import com.mysteriouszero.mind.feature.database.domain.SavedQuery
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +43,7 @@ class DatabaseSession(
     private val executor: DatabaseExecutor,
     private val databasesDir: File,
     private val scope: CoroutineScope,
+    private val queryLibraryRepository: QueryLibraryRepository? = null,
     autoConnectDefault: Boolean = true,
 ) {
     val activeConnection: StateFlow<DatabaseConnectionInfo?> = executor.activeConnection
@@ -65,6 +74,21 @@ class DatabaseSession(
     private val _schemaError = MutableStateFlow<String?>(null)
     val schemaError: StateFlow<String?> = _schemaError.asStateFlow()
 
+    private val _schemaColumnsByObject = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val schemaColumnsByObject: StateFlow<Map<String, List<String>>> = _schemaColumnsByObject.asStateFlow()
+
+    private val _queryHistory = MutableStateFlow<List<QueryHistoryEntry>>(emptyList())
+    val queryHistory: StateFlow<List<QueryHistoryEntry>> = _queryHistory.asStateFlow()
+
+    private val _savedQueries = MutableStateFlow<List<SavedQuery>>(emptyList())
+    val savedQueries: StateFlow<List<SavedQuery>> = _savedQueries.asStateFlow()
+
+    private val _isImportingData = MutableStateFlow(false)
+    val isImportingData: StateFlow<Boolean> = _isImportingData.asStateFlow()
+
+    private val _lastImportResult = MutableStateFlow<DataImportResult?>(null)
+    val lastImportResult: StateFlow<DataImportResult?> = _lastImportResult.asStateFlow()
+
     private val _isExecuting = MutableStateFlow(false)
     val isExecuting: StateFlow<Boolean> = _isExecuting.asStateFlow()
 
@@ -88,6 +112,12 @@ class DatabaseSession(
     private var cancelHook: (() -> Unit)? = null
 
     init {
+        if (queryLibraryRepository != null) {
+            scope.launch {
+                _queryHistory.value = queryLibraryRepository.loadHistory()
+                _savedQueries.value = queryLibraryRepository.loadSavedQueries()
+            }
+        }
         if (autoConnectDefault) {
             scope.launch {
                 openDatabase("mind_playground.db")
@@ -193,7 +223,16 @@ class DatabaseSession(
         _isLoadingSchema.value = true
         _schemaError.value = null
         try {
-            _schemaObjects.value = provider.listObjects()
+            val objects = provider.listObjects()
+            _schemaObjects.value = objects
+            val columnsMap = LinkedHashMap<String, List<String>>(objects.size)
+            for (obj in objects) {
+                val details = runCatching { provider.describeObject(obj) }.getOrNull()
+                if (details != null) {
+                    columnsMap[obj.name] = details.fields.map { it.name }
+                }
+            }
+            _schemaColumnsByObject.value = columnsMap
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -395,6 +434,7 @@ class DatabaseSession(
                 )
                 if (gen == executionGeneration.get()) {
                     _executionSummary.value = summary
+                    recordQueryHistory(sqlToRun, summary)
                     refreshSchemaInternal()
                 }
             } finally {
@@ -420,6 +460,176 @@ class DatabaseSession(
 
     fun showResults() {
         _isResultsVisible.value = true
+    }
+
+    fun saveQuery(title: String, sql: String, scopeToConnection: Boolean) {
+        val repo = queryLibraryRepository ?: return
+        val cleanTitle = title.trim()
+        val cleanSql = sql.trim()
+        if (cleanTitle.isEmpty() || cleanSql.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val entry = SavedQuery(
+            id = UUID.randomUUID().toString(),
+            title = cleanTitle,
+            sql = sql,
+            engineId = engine.id,
+            connectionId = if (scopeToConnection) activeConnection.value?.id else null,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+        )
+        scope.launch {
+            _savedQueries.value = repo.saveQuery(entry)
+        }
+    }
+
+    fun deleteSavedQuery(id: String) {
+        val repo = queryLibraryRepository ?: return
+        scope.launch {
+            _savedQueries.value = repo.deleteSavedQuery(id)
+        }
+    }
+
+    fun deleteHistoryEntry(id: String) {
+        val repo = queryLibraryRepository ?: return
+        scope.launch {
+            _queryHistory.value = repo.deleteHistoryEntry(id)
+        }
+    }
+
+    fun clearHistory() {
+        val repo = queryLibraryRepository ?: return
+        scope.launch {
+            _queryHistory.value = repo.clearHistory()
+        }
+    }
+
+    suspend fun exportObjectData(
+        obj: DatabaseObject,
+        format: DataExchangeFormat,
+        maxRows: Int = 5000,
+    ): Result<String> {
+        if (!capabilities.supportsDataBrowsing) {
+            return Result.failure(IllegalStateException("${engine.displayName} does not support data browsing"))
+        }
+        val provider = executor as? DatabaseDataProvider
+            ?: return Result.failure(IllegalStateException("Data provider unavailable"))
+        return runCatching {
+            val allRows = ArrayList<List<CellValue>>()
+            var columns: List<String> = emptyList()
+            var page = 0
+            val pageSize = 200
+            while (allRows.size < maxRows) {
+                val result = provider.browseObject(obj, page = page, pageSize = pageSize)
+                if (columns.isEmpty()) {
+                    columns = result.columns.map { it.name }
+                }
+                for (record in result.rows) {
+                    if (allRows.size >= maxRows) break
+                    allRows.add(record.values)
+                }
+                if (!result.hasMore || result.rows.isEmpty()) break
+                page++
+            }
+            when (format) {
+                DataExchangeFormat.CSV -> DataExchange.exportToCsv(columns, allRows)
+                DataExchangeFormat.JSON -> DataExchange.exportToJson(columns, allRows)
+            }
+        }
+    }
+
+    fun importObjectData(
+        obj: DatabaseObject,
+        format: DataExchangeFormat,
+        content: String,
+    ) {
+        if (!capabilities.supportsDataMutation) {
+            _dataOperationError.value = "${engine.displayName} does not support data mutation"
+            return
+        }
+        val provider = executor as? DatabaseDataProvider ?: return
+        val metadataProvider = executor as? DatabaseMetadataProvider
+        _isImportingData.value = true
+        _lastImportResult.value = null
+        _dataOperationError.value = null
+        scope.launch {
+            try {
+                val targetFields = metadataProvider?.describeObject(obj)?.fields.orEmpty()
+                val parsed = when (format) {
+                    DataExchangeFormat.CSV -> DataExchange.parseCsv(content, targetFields)
+                    DataExchangeFormat.JSON -> DataExchange.parseJsonRecords(content, targetFields)
+                }
+                if (parsed.rows.isEmpty()) {
+                    _lastImportResult.value = DataImportResult(
+                        insertedCount = 0,
+                        failedCount = 0,
+                        errors = listOf("No rows found in ${format.label} input"),
+                    )
+                    return@launch
+                }
+                var inserted = 0
+                var failed = 0
+                val errors = ArrayList<String>()
+                parsed.rows.forEachIndexed { index, row ->
+                    val res = provider.insertRecord(obj, row.values)
+                    if (res.isSuccess) {
+                        inserted++
+                    } else {
+                        failed++
+                        if (errors.size < 5) {
+                            errors.add("Row ${index + 1}: ${res.exceptionOrNull()?.message ?: "Insert failed"}")
+                        }
+                    }
+                }
+                _lastImportResult.value = DataImportResult(
+                    insertedCount = inserted,
+                    failedCount = failed,
+                    errors = errors,
+                )
+                val currentPage = _browsingPage.value?.page ?: 0
+                if (_browsingPage.value?.obj == obj) {
+                    _browsingPage.value = provider.browseObject(obj, page = currentPage)
+                }
+                refreshSchemaInternal()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _dataOperationError.value = e.message ?: "Import failed"
+            } finally {
+                _isImportingData.value = false
+            }
+        }
+    }
+
+    fun clearImportResult() {
+        _lastImportResult.value = null
+    }
+
+    private fun recordQueryHistory(sql: String, summary: QueryExecutionSummary) {
+        val repo = queryLibraryRepository ?: return
+        val trimmed = sql.trim()
+        if (trimmed.isEmpty()) return
+        val conn = activeConnection.value
+        val primary = summary.primaryResult
+        val summaryText = when (primary) {
+            is QueryResult.Rows -> "${primary.rows.size}${if (primary.truncated) "+" else ""} row(s)"
+            is QueryResult.Update -> primary.message
+            is QueryResult.Error -> "Error: ${primary.message}"
+            null -> "Executed"
+        }
+        val entry = QueryHistoryEntry(
+            id = UUID.randomUUID().toString(),
+            sql = trimmed,
+            connectionId = conn?.id ?: "none",
+            connectionName = conn?.displayName ?: "No DB",
+            engineId = engine.id,
+            executedAtMillis = System.currentTimeMillis(),
+            durationMs = summary.totalDurationMs,
+            succeeded = !summary.hasError,
+            summaryText = summaryText,
+        )
+        scope.launch {
+            _queryHistory.value = repo.recordHistory(entry)
+        }
     }
 
     suspend fun close() {

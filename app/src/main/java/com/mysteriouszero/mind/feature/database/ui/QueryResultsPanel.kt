@@ -19,8 +19,11 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
@@ -57,6 +61,7 @@ fun QueryResultsPanel(
     summary: QueryExecutionSummary?,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
+    onExportResult: ((QueryResult.Rows, DataExchangeFormat) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val results = summary?.results.orEmpty()
@@ -133,6 +138,35 @@ fun QueryResultsPanel(
                     if (isExecuting) {
                         TextButton(onClick = onCancel) {
                             Text("Cancel")
+                        }
+                    } else if (currentResult is QueryResult.Rows && onExportResult != null) {
+                        var exportMenuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { exportMenuOpen = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Export results",
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = exportMenuOpen,
+                                onDismissRequest = { exportMenuOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Export CSV") },
+                                    onClick = {
+                                        exportMenuOpen = false
+                                        onExportResult(currentResult, DataExchangeFormat.CSV)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export JSON") },
+                                    onClick = {
+                                        exportMenuOpen = false
+                                        onExportResult(currentResult, DataExchangeFormat.JSON)
+                                    },
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onDismiss) {
