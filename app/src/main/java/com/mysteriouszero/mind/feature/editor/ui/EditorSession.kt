@@ -62,7 +62,7 @@ class EditorSession(
 
     private val initialTabState = TextFieldState(initialText = INITIAL_SQL)
 
-    private val _tabs = MutableStateFlow(listOf(EditorTab(id = "tab_1", title = "query_1.sql", isDirty = false)))
+    private val _tabs = MutableStateFlow(listOf(EditorTab(id = "tab_1", title = "Query1", isDirty = false)))
     val tabs: StateFlow<List<EditorTab>> = _tabs.asStateFlow()
 
     private val _activeTabId = MutableStateFlow("tab_1")
@@ -478,7 +478,7 @@ class EditorSession(
     fun createTab(title: String? = null, initialText: String = ""): String {
         val num = nextTabCounter.incrementAndGet()
         val id = "tab_$num"
-        val resolvedTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "query_$num.sql"
+        val resolvedTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: nextAvailableQueryTitle()
         val state = TextFieldState(
             initialText = initialText,
             initialSelection = TextRange(initialText.length),
@@ -490,6 +490,15 @@ class EditorSession(
         _activeTextFieldState.value = state
         flushDraft()
         return id
+    }
+
+    private fun nextAvailableQueryTitle(): String {
+        val existingTitles = _tabs.value.mapTo(HashSet()) { it.title }
+        var index = 1
+        while ("Query$index" in existingTitles) {
+            index++
+        }
+        return "Query$index"
     }
 
     fun selectTab(tabId: String) {
@@ -552,7 +561,7 @@ class EditorSession(
             savedSnapshots.clear()
             tabStates[freshId] = freshState
             savedSnapshots[freshId] = ""
-            _tabs.value = listOf(EditorTab(id = freshId, title = "query_1.sql", isDirty = false))
+            _tabs.value = listOf(EditorTab(id = freshId, title = "Query1", isDirty = false))
             _activeTabId.value = freshId
             _activeTextFieldState.value = freshState
             flushDraft()

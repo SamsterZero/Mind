@@ -312,4 +312,41 @@ class EditorViewModelTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `default tab names are Query1 Query2 and reuse lowest deleted number`() {
+        val tempDir = Files.createTempDirectory("mind_vm_tab_names").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = DocumentDraftRepository(tempDir, ioDispatcher = Dispatchers.Unconfined)
+            val session = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope,
+            )
+
+            assertEquals(listOf("Query1"), session.tabs.value.map { it.title })
+
+            val q2Id = session.createTab()
+            assertEquals(listOf("Query1", "Query2"), session.tabs.value.map { it.title })
+
+            // Delete Query2 and add new -> should be Query2, not Query3
+            session.requestCloseTab(q2Id)
+            val reusedQ2Id = session.createTab()
+            assertEquals(listOf("Query1", "Query2"), session.tabs.value.map { it.title })
+
+            // Adding another while Query1 and Query2 exist -> Query3
+            session.createTab()
+            assertEquals(listOf("Query1", "Query2", "Query3"), session.tabs.value.map { it.title })
+
+            // Deleting Query2 in the middle and adding new -> reuses Query2
+            session.requestCloseTab(reusedQ2Id)
+            session.createTab()
+            assertEquals(listOf("Query1", "Query3", "Query2"), session.tabs.value.map { it.title })
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }

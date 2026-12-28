@@ -122,7 +122,7 @@ class DocumentDraftRepository(
                         val parts = line.split("\t")
                         if (parts.size < 5) continue
                         val id = sanitizeTabId(parts[0])
-                        val title = parts[1].replace("\\t", "\t").replace("\\n", "\n").ifBlank { "query.sql" }
+                        val title = parts[1].replace("\\t", "\t").replace("\\n", "\n").ifBlank { "Query1" }
                         val tabFile = File(tabsDir, "$id.sql")
                         val text = if (tabFile.exists()) tabFile.readText(Charsets.UTF_8) else ""
                         val selStart = parts[2].toIntOrNull()?.coerceIn(0, text.length) ?: 0
@@ -162,7 +162,7 @@ class DocumentDraftRepository(
                     tabs = listOf(
                         PersistedTab(
                             id = "tab_1",
-                            title = "query_1.sql",
+                            title = "Query1",
                             text = text,
                             selectionStart = selStart,
                             selectionEnd = selEnd,
