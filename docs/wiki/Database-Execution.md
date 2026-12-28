@@ -6,7 +6,9 @@ Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecu
 
 - **`DatabaseExecutor` & `DatabaseDriver`**: Engine-agnostic session and driver contracts (`DatabaseEngine`, `DatabaseCapabilities`, `ConnectionConfig`, `DatabaseDriverRegistry`) so future SQL and NoSQL drivers can coexist without forcing non-relational engines into `SqlExecutor`.
 - **`DatabaseMetadataProvider`**: Optional metadata capability (`listObjects()` and `describeObject()` returning `DatabaseObject` / `DatabaseObjectDetails`).
-- **`DatabaseDataProvider`**: Optional capability for browsing (`browseObject()`) and mutating (`insertRecord()`, `updateRecord()`, `deleteRecord()`) records/documents with `RecordKey` and `DataValue`.
+- **`DatabaseIndexProvider` & `DatabaseIndexManager`**: Optional capabilities for listing structured index metadata (`DatabaseIndexInfo` with parent table, columns, uniqueness, origin, partial flag, and `definitionSql`) and creating/dropping indexes (`CreateIndexRequest`).
+- **`DatabaseDiagramProvider`**: Optional capability for relational/schema-graph drivers returning `SchemaDiagram` (`SchemaTableNode`s with stable `entityId`s and FK-derived `SchemaRelationship`s with cardinality and optional/mandatory participation).
+- **`DatabaseDataProvider`**: Optional capability for browsing (`browseObject()`) and mutating (`insertRecord()`, `updateRecord()`, `deleteRecord()`, and transactional `insertRecords()`) records/documents with `RecordKey` and `DataValue`.
 - **`SqlExecutor` & `QueryResult`**: SQL execution boundary returning `QueryResult.Rows` (`CellValue.Null`, `Integer`, `Real`, `Text`, `Blob`), `QueryResult.Update`, or `QueryResult.Error` (`statementStartOffset`, optional `errorOffset`, and `durationMs` without fabricating character offsets SQLite does not provide).
 
 ## SQLite Reference Driver Behavior
@@ -23,3 +25,5 @@ Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecu
   - **Null Policy (`CsvImportOptions`)**: Defaults to preserving empty cells (`""`) and literal `"NULL"` as text; empty-as-NULL and explicit NULL tokens (e.g. `\N`) are opt-in via the import options dialog.
   - **Transactional Import (`ImportAtomicityPolicy`)**: Defaults to `ATOMIC` (wrapping all inserts in a single SQLite transaction and rolling back on error), with an explicit `PARTIAL_BEST_EFFORT` option.
   - **BLOB Encoding**: `CellValue.Blob` values carrying raw bytes are exported losslessly without colliding with ordinary text (`{"$mindType":"blob","base64":"..."}` in JSON; `\B:<base64>` with `\T:` text escaping in CSV) and decoded back to `DataValue.Blob` on import (falling back to metadata placeholders only when a driver omits raw bytes).
+- **Index Explorer & Management**: `DatabaseExplorerSheet` displays per-table indexes (`PRAGMA index_list` / `index_info` in SQLite), supports creating unique/composite/partial indexes (`CreateIndexDialog`), and requires confirmation before dropping indexes.
+- **Interactive ER Diagrams (`ErdLayoutEngine`, `ErdLayoutRepository`, `ErdDiagramSheet`)**: Pure-Kotlin layout, `N:M` junction detection, and crow's-foot orthogonal routing (including self-referencing loops and multi-FK lane separation) paired with per-connection persisted entity positions, draggable cards, pinch/wheel zoom, pan, fit-to-screen, and auto/reset layout controls.
