@@ -114,7 +114,7 @@ fun MindSplashScreen(
                         painter = painterResource(id = R.drawable.ic_launcher_foreground),
                         contentDescription = "Mind splash icon",
                         modifier = Modifier
-                            .size(112.dp)
+                            .size(160.dp)
                             .graphicsLayer {
                                 alpha = iconAlpha.value
                                 scaleX = iconScale.value
