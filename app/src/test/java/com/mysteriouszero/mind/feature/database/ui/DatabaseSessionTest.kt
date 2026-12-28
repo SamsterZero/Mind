@@ -7,6 +7,7 @@ import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,6 +108,59 @@ class DatabaseSessionTest {
 
             session.cancelExecution()
             assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `stale execution result does not overwrite newer execution result`() {
+        val tempDir = Files.createTempDirectory("mind_db_stale").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val firstGate = CompletableDeferred<Unit>()
+            var callCount = 0
+            val executor = object : SqlExecutor {
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun openOrCreateDatabase(file: File) =
+                    DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath)
+
+                override suspend fun openInMemory(name: String) =
+                    DatabaseConnectionInfo(":memory:", name, ":memory:", true)
+
+                override suspend fun executeScript(
+                    sql: String,
+                    parameters: Map<String, String>,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ): QueryExecutionSummary {
+                    val idx = ++callCount
+                    if (idx == 1) {
+                        firstGate.await()
+                        return QueryExecutionSummary(
+                            results = listOf(QueryResult.Update(0, "stale", 1L)),
+                            totalDurationMs = 1L,
+                        )
+                    }
+                    return QueryExecutionSummary(
+                        results = listOf(QueryResult.Update(1, "fresh", 2L)),
+                        totalDurationMs = 2L,
+                    )
+                }
+
+                override suspend fun close() = Unit
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = false)
+            session.runSql("SELECT 'first';", 0, 0)
+            session.runSql("SELECT 'second';", 0, 0)
+            firstGate.complete(Unit)
+
+            val primary = session.executionSummary.value?.primaryResult as QueryResult.Update
+            assertEquals("fresh", primary.message)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +53,10 @@ fun QueryResultsPanel(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val results = summary?.results.orEmpty()
+    var selectedIndex by remember(summary) { mutableIntStateOf((results.lastIndex).coerceAtLeast(0)) }
+    val currentResult = results.getOrNull(selectedIndex)
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         tonalElevation = 3.dp,
@@ -69,31 +76,54 @@ fun QueryResultsPanel(
             ) {
                 val statusText = when {
                     isExecuting -> "Executing query..."
-                    summary == null -> "Results"
-                    summary.primaryResult is QueryResult.Error -> "Query error • ${summary.totalDurationMs} ms"
-                    summary.primaryResult is QueryResult.Rows -> {
-                        val rowsRes = summary.primaryResult as QueryResult.Rows
-                        val trunc = if (rowsRes.truncated) "+" else ""
-                        "${rowsRes.rows.size}$trunc row(s) • ${summary.totalDurationMs} ms"
+                    currentResult == null -> "Results"
+                    currentResult is QueryResult.Error -> "Error • ${currentResult.durationMs} ms"
+                    currentResult is QueryResult.Rows -> {
+                        val trunc = if (currentResult.truncated) "+" else ""
+                        "${currentResult.rows.size}$trunc row(s) • ${currentResult.durationMs} ms"
                     }
-                    summary.primaryResult is QueryResult.Update -> {
-                        val upd = summary.primaryResult as QueryResult.Update
-                        "${upd.message} • ${summary.totalDurationMs} ms"
+                    currentResult is QueryResult.Update -> {
+                        "${currentResult.message} • ${currentResult.durationMs} ms"
                     }
-                    else -> "Executed • ${summary.totalDurationMs} ms"
+                    else -> "Executed • ${summary?.totalDurationMs ?: 0} ms"
                 }
 
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (summary?.hasError == true && !isExecuting) {
+                    color = if (currentResult is QueryResult.Error && !isExecuting) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     },
+                    modifier = Modifier.weight(1f),
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!isExecuting && results.size > 1) {
+                        IconButton(
+                            onClick = { if (selectedIndex > 0) selectedIndex-- },
+                            enabled = selectedIndex > 0,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Previous statement result",
+                            )
+                        }
+                        Text(
+                            text = "${selectedIndex + 1}/${results.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        IconButton(
+                            onClick = { if (selectedIndex < results.lastIndex) selectedIndex++ },
+                            enabled = selectedIndex < results.lastIndex,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Next statement result",
+                            )
+                        }
+                    }
                     if (isExecuting) {
                         TextButton(onClick = onCancel) {
                             Text("Cancel")
@@ -108,16 +138,21 @@ fun QueryResultsPanel(
             if (isExecuting) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             } else {
-                when (val primary = summary?.primaryResult) {
+                when (currentResult) {
                     is QueryResult.Error -> {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = primary.message,
+                                text = currentResult.message,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
+                            val locationLabel = if (currentResult.errorOffset != null) {
+                                "Statement at offset ${currentResult.statementStartOffset} (error at ${currentResult.errorOffset}):"
+                            } else {
+                                "Statement starting at offset ${currentResult.statementStartOffset}:"
+                            }
                             Text(
-                                text = "At offset ${primary.startOffset}: ${primary.statementSql}",
+                                text = "$locationLabel ${currentResult.statementSql}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -128,12 +163,12 @@ fun QueryResultsPanel(
                         }
                     }
                     is QueryResult.Rows -> {
-                        ResultsTable(columns = primary.columns, rows = primary.rows)
+                        ResultsTable(columns = currentResult.columns, rows = currentResult.rows)
                     }
                     is QueryResult.Update -> {
                         Box(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "${primary.message} (${summary.results.size} statement(s))",
+                                text = "${currentResult.message} (total ${summary?.totalDurationMs ?: 0} ms)",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }

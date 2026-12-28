@@ -4,6 +4,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,7 @@ class DatabaseSession(
     val executionSummary: StateFlow<QueryExecutionSummary?> = _executionSummary.asStateFlow()
 
     private var activeJob: Job? = null
+    private val executionGeneration = AtomicLong(0L)
     @Volatile
     private var cancelHook: (() -> Unit)? = null
 
@@ -85,7 +87,9 @@ class DatabaseSession(
             fullText.toString()
         }
 
+        cancelHook?.invoke()
         activeJob?.cancel()
+        val gen = executionGeneration.incrementAndGet()
         _isExecuting.value = true
         _isResultsVisible.value = true
 
@@ -94,18 +98,30 @@ class DatabaseSession(
                 val summary = sqlExecutor.executeScript(
                     sql = sqlToRun,
                     parameters = parameters,
-                    onCancelHook = { hook -> cancelHook = hook },
+                    onCancelHook = { hook ->
+                        if (gen == executionGeneration.get()) {
+                            cancelHook = hook
+                        } else {
+                            hook()
+                        }
+                    },
                 )
-                _executionSummary.value = summary
+                if (gen == executionGeneration.get()) {
+                    _executionSummary.value = summary
+                }
             } finally {
-                cancelHook = null
-                _isExecuting.value = false
+                if (gen == executionGeneration.get()) {
+                    cancelHook = null
+                    _isExecuting.value = false
+                }
             }
         }
     }
 
     fun cancelExecution() {
+        executionGeneration.incrementAndGet()
         cancelHook?.invoke()
+        cancelHook = null
         activeJob?.cancel()
         _isExecuting.value = false
     }
