@@ -136,10 +136,19 @@ class EditorController(
             undoManager.breakCoalescing()
             true
         }
+        EditorCommand.SELECT_WORD -> {
+            setSelection(SmartEditHelper.selectWordRange(document.text, selection.active))
+            true
+        }
+        EditorCommand.SELECT_LINE -> {
+            setSelection(SmartEditHelper.selectLineRange(document, selection.active))
+            true
+        }
         EditorCommand.INDENT -> indentSelectedLines()
         EditorCommand.OUTDENT -> outdentSelectedLines()
         EditorCommand.TOGGLE_LINE_COMMENT -> toggleLineComment()
         EditorCommand.DUPLICATE_LINE -> duplicateCurrentLine()
+        EditorCommand.FIND, EditorCommand.REPLACE -> false
     }
 
     private fun applyInverseOrRedo(edit: TextEdit, targetSelection: TextSelection) {
@@ -160,117 +169,67 @@ class EditorController(
         )
     }
 
-    private fun selectedLineRange(): IntRange {
-        val startLine = document.offsetToPosition(selection.start).line
-        if (selection.isCollapsed) return startLine..startLine
-        val endPos = document.offsetToPosition(selection.end)
-        val endLine = if (endPos.column == 0 && endPos.line > startLine) {
-            endPos.line - 1
-        } else {
-            endPos.line
-        }
-        return startLine..endLine
-    }
-
     private fun indentSelectedLines(): Boolean {
-        val indent = " ".repeat(tabSize)
-        if (selection.isCollapsed) {
-            insertAtCursor(indent)
-            return true
-        }
-        val lineRange = selectedLineRange()
-        val startLine = lineRange.first
-        val endLine = lineRange.last
-        val blockStart = document.lineStartOffset(startLine)
-        val blockEnd = document.lineEndOffset(endLine, includeNewline = false)
-        val lines = (startLine..endLine).map { indent + document.lineText(it) }
-        val replacement = lines.joinToString("\n")
+        val result = EditorBufferOps.indent(
+            text = document.text,
+            selStart = selection.start,
+            selEnd = selection.end,
+            preferences = EditorPreferences(tabSize = tabSize),
+        )
+        val edit = result.edit ?: return false
         replaceText(
-            start = blockStart,
-            end = blockEnd,
-            replacement = replacement,
-            newSelection = TextSelection(blockStart, blockStart + replacement.length),
+            start = edit.start,
+            end = edit.end,
+            replacement = edit.replacement,
+            newSelection = result.newSelection,
             allowCoalesce = false,
         )
         return true
     }
 
     private fun outdentSelectedLines(): Boolean {
-        val lineRange = selectedLineRange()
-        val startLine = lineRange.first
-        val endLine = lineRange.last
-        val blockStart = document.lineStartOffset(startLine)
-        val blockEnd = document.lineEndOffset(endLine, includeNewline = false)
-
-        var changed = false
-        val updatedLines = (startLine..endLine).map { lineIdx ->
-            val line = document.lineText(lineIdx)
-            val spacesToRemove = when {
-                line.startsWith("\t") -> 1
-                else -> line.take(tabSize).takeWhile { it == ' ' }.length
-            }
-            if (spacesToRemove > 0) {
-                changed = true
-                line.substring(spacesToRemove)
-            } else {
-                line
-            }
-        }
-        if (!changed) return false
-        val replacement = updatedLines.joinToString("\n")
+        val result = EditorBufferOps.outdent(
+            text = document.text,
+            selStart = selection.start,
+            selEnd = selection.end,
+            preferences = EditorPreferences(tabSize = tabSize),
+        )
+        val edit = result.edit ?: return false
         replaceText(
-            start = blockStart,
-            end = blockEnd,
-            replacement = replacement,
-            newSelection = TextSelection(blockStart, blockStart + replacement.length),
+            start = edit.start,
+            end = edit.end,
+            replacement = edit.replacement,
+            newSelection = result.newSelection,
             allowCoalesce = false,
         )
         return true
     }
 
     private fun toggleLineComment(): Boolean {
-        val lineRange = selectedLineRange()
-        val startLine = lineRange.first
-        val endLine = lineRange.last
-        val blockStart = document.lineStartOffset(startLine)
-        val blockEnd = document.lineEndOffset(endLine, includeNewline = false)
-
-        val lines = (startLine..endLine).map { document.lineText(it) }
-        val allCommented = lines.all { it.trimStart().startsWith("--") }
-        val updated = if (allCommented) {
-            lines.map { line ->
-                val idx = line.indexOf("--")
-                if (idx >= 0) {
-                    val after = if (idx + 2 < line.length && line[idx + 2] == ' ') idx + 3 else idx + 2
-                    line.removeRange(idx, after)
-                } else {
-                    line
-                }
-            }
-        } else {
-            lines.map { "-- $it" }
-        }
-        val replacement = updated.joinToString("\n")
+        val result = EditorBufferOps.toggleLineComment(
+            text = document.text,
+            selStart = selection.start,
+            selEnd = selection.end,
+        )
+        val edit = result.edit ?: return false
         replaceText(
-            start = blockStart,
-            end = blockEnd,
-            replacement = replacement,
-            newSelection = TextSelection(blockStart, blockStart + replacement.length),
+            start = edit.start,
+            end = edit.end,
+            replacement = edit.replacement,
+            newSelection = result.newSelection,
             allowCoalesce = false,
         )
         return true
     }
 
     private fun duplicateCurrentLine(): Boolean {
-        val line = document.offsetToPosition(selection.active).line
-        val lineText = document.lineText(line)
-        val lineEnd = document.lineEndOffset(line, includeNewline = false)
-        val insertion = "\n$lineText"
+        val result = EditorBufferOps.duplicateLine(document.text, selection.active)
+        val edit = result.edit ?: return false
         replaceText(
-            start = lineEnd,
-            end = lineEnd,
-            replacement = insertion,
-            newSelection = TextSelection(lineEnd + insertion.length),
+            start = edit.start,
+            end = edit.end,
+            replacement = edit.replacement,
+            newSelection = result.newSelection,
             allowCoalesce = false,
         )
         return true

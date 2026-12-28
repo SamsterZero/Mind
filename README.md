@@ -1,50 +1,61 @@
 # Mind
 
-An Android application built with Kotlin and Jetpack Compose.
+An editor-centric native Android SQL client built with Kotlin and Jetpack Compose.
+
+**Current Status:** Phase 1 — Custom SQL Editor (hardening & CI). See [ROADMAP.md](ROADMAP.md) for milestones, dependencies, and upcoming work.
+
+## Implemented Capabilities
+
+- **Custom SQL Editor (`BasicTextField` + `TextFieldState`)** with native Android IME / Gboard support and explicit restoration lock (`isRestoring`)
+- **Incremental Line-Stateful SQL Lexer** (`Dispatchers.Default`) with monotonic revision guards and viewport-scoped syntax highlighting
+- **Zero-Allocation Line Number Gutter** using pre-measured digit glyphs
+- **Find & Replace Bar** with case-sensitive toggle, wrap-around match navigation, `replaceCurrent`, and `replaceAll`
+- **Smart Editing:** auto-indentation on newline, context-aware bracket/quote auto-pairing & skip-over, word/line selection, indent/outdent, indentation-preserving `-- ` line commenting, and line duplication
+- **Hardware Keyboard Shortcuts** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, `Ctrl/Cmd+F`, `Ctrl/Cmd+H`, `Ctrl/Cmd+L`, `Ctrl/Cmd+/`, `Ctrl/Cmd+D`, `Tab`, `Shift+Tab`)
+- **Thread-Safe File-Backed Persistence:** `Mutex`-serialized draft, cursor selection, and `EditorPreferences` recovery across rotation and process death without Activity `Bundle` bloat
 
 ## Tech Stack
 
 - **Language:** Kotlin (`2.5.0`)
 - **UI:** Jetpack Compose (Material 3, Compose BOM `2026.12.00`)
-- **Navigation:** AndroidX Navigation Compose (`2.10.2`)
-- **Editor:** Custom Kotlin/Compose SQL editor (in-house)
+- **Architecture:** Pure-Kotlin `editor.core` + `EditorSession` / `AndroidViewModel` + `DocumentDraftRepository`
 - **Build System:** Gradle Kotlin DSL (AGP `9.5.3`)
-- **Target / Min SDK:** Android 37 (`compileSdk` 37.2, `minSdk` 37, `targetSdk` 37)
-- **JVM Target:** Java 17
+- **SDK Configuration:** `compileSdk` 37.2, `minSdk` 37, `targetSdk` 37 (JVM target 17; daemon toolchain 25)
 
-## Project Structure
-
-```text
-Mind/
-├── .github/                  # CODEOWNERS, PR & issue templates
-├── app/
-│   ├── build.gradle.kts      # App module configuration & dependencies
-│   └── src/main/             # AndroidManifest, resources, and app sources
-├── gradle/
-│   └── libs.versions.toml    # Version catalog
-├── build.gradle.kts          # Top-level Gradle configuration
-└── settings.gradle.kts       # Project settings and module includes
-```
-
-## Getting Started
-
-### Prerequisites
-
-- Android Studio (compatible with AGP `9.5.3` and JDK 17)
-- Android SDK 37
-
-### Build & Test
+## Build, Test & Lint
 
 ```bash
 # Build debug APK
 ./gradlew assembleDebug
 
-# Run unit tests
+# Run JVM unit tests (includes 1.7 MB incremental lexing, concurrency & ViewModel session tests)
 ./gradlew testDebugUnitTest
 
-# Run Android lint checks
+# Compile Android instrumentation tests
+./gradlew compileDebugAndroidTestKotlin
+
+# Run Android Lint
 ./gradlew lintDebug
 ```
+
+## Continuous Integration
+
+Pull requests to `main` and pushes to `main` / `feat/**` are validated by [Android CI](.github/workflows/ci.yml) across five checks:
+
+1. **Gradle Wrapper Validation** (`gradle/actions/wrapper-validation`)
+2. **Kotlin Compile & Unit Tests** (`compileDebugKotlin testDebugUnitTest`)
+3. **Assemble Debug APK** (`assembleDebug`)
+4. **Compile Instrumentation Tests** (`compileDebugAndroidTestKotlin`)
+5. **Android Lint** (`lintDebug`)
+
+## Documentation
+
+- [Development Roadmap](ROADMAP.md)
+- [Wiki Home](docs/wiki/Home.md)
+- [Editor Architecture](docs/wiki/Editor-Architecture.md)
+- [Keyboard Shortcuts](docs/wiki/Keyboard-Shortcuts.md)
+- [ADR 0001: Editor Architecture](docs/adr/0001-editor-architecture.md)
+- [ADR 0002: Draft Persistence & Background Lexing](docs/adr/0002-draft-persistence-and-background-lexing.md)
 
 ## Contributing
 

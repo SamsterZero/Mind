@@ -17,6 +17,7 @@ class HighlightSnapshot(
     val document: TextDocument,
     val lines: List<LexedLine>,
     val stats: HighlightUpdateStats,
+    val revision: Long = 0L,
 ) {
     fun tokensInRange(startOffset: Int, endOffset: Int): List<SqlToken> {
         if (document.length == 0 || startOffset >= endOffset) return emptyList()
@@ -64,11 +65,16 @@ class IncrementalHighlighter {
         return cachedLines[line].tokens
     }
 
-    fun snapshot(document: TextDocument, stats: HighlightUpdateStats): HighlightSnapshot =
+    fun snapshot(
+        document: TextDocument,
+        stats: HighlightUpdateStats,
+        revision: Long = 0L,
+    ): HighlightSnapshot =
         HighlightSnapshot(
             document = document,
             lines = cachedLines.toList(),
             stats = stats,
+            revision = revision,
         )
 
     fun update(document: TextDocument): HighlightUpdateStats {

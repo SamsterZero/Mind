@@ -7,10 +7,14 @@ enum class EditorCommand {
     UNDO,
     REDO,
     SELECT_ALL,
+    SELECT_WORD,
+    SELECT_LINE,
     INDENT,
     OUTDENT,
     TOGGLE_LINE_COMMENT,
     DUPLICATE_LINE,
+    FIND,
+    REPLACE,
 }
 
 data class KeyChord(
@@ -30,6 +34,9 @@ object DefaultKeyBindings {
         KeyChord("TAB", shift = true) to EditorCommand.OUTDENT,
         KeyChord("SLASH", ctrlOrMeta = true) to EditorCommand.TOGGLE_LINE_COMMENT,
         KeyChord("D", ctrlOrMeta = true) to EditorCommand.DUPLICATE_LINE,
+        KeyChord("F", ctrlOrMeta = true) to EditorCommand.FIND,
+        KeyChord("H", ctrlOrMeta = true) to EditorCommand.REPLACE,
+        KeyChord("L", ctrlOrMeta = true) to EditorCommand.SELECT_LINE,
     )
 
     fun resolve(chord: KeyChord): EditorCommand? = bindings[chord]

@@ -1,5 +1,6 @@
 package com.mysteriouszero.mind.feature.editor.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -11,9 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -29,6 +32,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -45,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -52,14 +57,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mysteriouszero.mind.editor.core.DefaultKeyBindings
 import com.mysteriouszero.mind.editor.core.EditorCommand
+import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.editor.core.GutterMetrics
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.KeyChord
+import com.mysteriouszero.mind.editor.core.SearchMatch
+import com.mysteriouszero.mind.editor.core.SmartEditHelper
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SqlEditor(
     state: TextFieldState,
     highlightSnapshot: State<HighlightSnapshot>,
+    enabled: Boolean = true,
+    preferences: EditorPreferences = EditorPreferences(),
+    searchMatches: State<List<SearchMatch>> = remember { mutableStateOf(emptyList()) },
+    activeMatchIndex: State<Int> = remember { mutableIntStateOf(-1) },
+    onCommand: (EditorCommand) -> Boolean = { false },
     modifier: Modifier = Modifier,
     palette: SqlSyntaxPalette = if (isSystemInDarkTheme()) SqlSyntaxPalette.Dark else SqlSyntaxPalette.Light,
 ) {
@@ -88,9 +102,58 @@ fun SqlEditor(
     }
 
     val defaultTextColor = colorScheme.onSurface
+    val matchBg = Color(0x44FBBF24)
+    val activeMatchBg = Color(0x88F59E0B)
 
-    // Stable OutputTransformation instance: reads the latest HighlightSnapshot without
-    // recreating the lambda on every keystroke, scoping SpanStyles to the visible viewport.
+    val inputTransformation = remember(preferences) {
+        InputTransformation {
+            if (changes.changeCount != 1) return@InputTransformation
+            val insertedRange = changes.getRange(0)
+            val origRange = changes.getOriginalRange(0)
+            val insertedLen = insertedRange.length
+            val origLen = origRange.length
+
+            // Auto-indent on newline
+            if (preferences.autoIndent && origLen == 0 && insertedLen == 1 &&
+                asCharSequence()[insertedRange.start] == '\n'
+            ) {
+                val indent = SmartEditHelper.leadingIndentAt(originalText, origRange.start)
+                if (indent.isNotEmpty()) {
+                    val afterNewline = insertedRange.end
+                    replace(afterNewline, afterNewline, indent)
+                    selection = TextRange(afterNewline + indent.length)
+                }
+                return@InputTransformation
+            }
+
+            // Auto-close or skip-over delimiter pairs
+            if (preferences.autoClosePairs && origLen == 0 && insertedLen == 1) {
+                val ch = asCharSequence()[insertedRange.start]
+                val after = insertedRange.end
+                if (SmartEditHelper.isClosingDelimiter(ch) && after < length && asCharSequence()[after] == ch) {
+                    delete(insertedRange.start, insertedRange.end)
+                    selection = TextRange(insertedRange.start + 1)
+                    return@InputTransformation
+                }
+                val closing = SmartEditHelper.matchingCloseFor(ch)
+                if (closing != null && SmartEditHelper.shouldAutoClose(asCharSequence(), insertedRange.start, ch)) {
+                    replace(after, after, closing.toString())
+                    selection = TextRange(after)
+                }
+                return@InputTransformation
+            }
+
+            // Delete matching empty pair on backspace
+            if (preferences.autoClosePairs && origLen == 1 && insertedLen == 0) {
+                val deletedChar = originalText[origRange.start]
+                val cursor = insertedRange.start
+                if (cursor < length && SmartEditHelper.isAutoPair(deletedChar, asCharSequence()[cursor])) {
+                    delete(cursor, cursor + 1)
+                }
+            }
+        }
+    }
+
     val outputTransformation = remember(palette, defaultTextColor) {
         OutputTransformation {
             val currentSnapshot = highlightSnapshot.value
@@ -116,6 +179,20 @@ fun SqlEditor(
                         SpanStyle(color = palette.colorFor(token.type, defaultTextColor)),
                         token.start,
                         token.end,
+                    )
+                }
+            }
+
+            val matches = searchMatches.value
+            val activeIdx = activeMatchIndex.value
+            for (i in matches.indices) {
+                val match = matches[i]
+                if (match.end <= visStart || match.start >= visEnd) continue
+                if (match.end <= length && match.start < match.end) {
+                    addStyle(
+                        SpanStyle(background = if (i == activeIdx) activeMatchBg else matchBg),
+                        match.start,
+                        match.end,
                     )
                 }
             }
@@ -154,7 +231,8 @@ fun SqlEditor(
                 .onPreviewKeyEvent { keyEvent ->
                     if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val chord = keyEvent.toKeyChordOrNull() ?: return@onPreviewKeyEvent false
-                    when (DefaultKeyBindings.resolve(chord)) {
+                    val cmd = DefaultKeyBindings.resolve(chord) ?: return@onPreviewKeyEvent false
+                    when (cmd) {
                         EditorCommand.UNDO -> {
                             state.undoState.undo()
                             true
@@ -163,18 +241,13 @@ fun SqlEditor(
                             state.undoState.redo()
                             true
                         }
-                        EditorCommand.INDENT -> {
-                            state.edit {
-                                replace(selection.min, selection.max, "    ")
-                            }
-                            true
-                        }
-                        else -> false
+                        else -> onCommand(cmd)
                     }
                 },
         ) {
             BasicTextField(
                 state = state,
+                enabled = enabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(verticalScroll),
@@ -189,6 +262,7 @@ fun SqlEditor(
                     minHeightInLines = 1,
                     maxHeightInLines = Int.MAX_VALUE,
                 ),
+                inputTransformation = inputTransformation,
                 outputTransformation = outputTransformation,
                 onTextLayout = { getResult ->
                     textLayoutResult = getResult()
@@ -225,6 +299,9 @@ private fun KeyEvent.toKeyChordOrNull(): KeyChord? {
         Key.Y -> "Y"
         Key.A -> "A"
         Key.D -> "D"
+        Key.F -> "F"
+        Key.H -> "H"
+        Key.L -> "L"
         Key.Tab -> "TAB"
         Key.Slash -> "SLASH"
         else -> return null

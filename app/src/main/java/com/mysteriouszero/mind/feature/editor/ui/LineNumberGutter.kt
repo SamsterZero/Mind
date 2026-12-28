@@ -63,7 +63,7 @@ fun LineNumberGutter(
             if (bottomY < 0f) continue
             if (topY > size.height) break
 
-            val lineStart = layout.getLineStart(visualLine)
+            val lineStart = layout.getLineStart(visualLine).coerceIn(0, document.length)
             val lineNumber = document.offsetToPosition(lineStart).line + 1
 
             // Avoid repeating numbers on wrapped visual lines.
