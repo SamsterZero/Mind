@@ -122,7 +122,8 @@ class DocumentDraftRepository(
                         val parts = line.split("\t")
                         if (parts.size < 5) continue
                         val id = sanitizeTabId(parts[0])
-                        val title = parts[1].replace("\\t", "\t").replace("\\n", "\n").ifBlank { "Query1" }
+                        val rawTitle = parts[1].replace("\\t", "\t").replace("\\n", "\n").ifBlank { "Query1" }
+                        val title = normalizeLegacyTabTitle(rawTitle)
                         val tabFile = File(tabsDir, "$id.sql")
                         val text = if (tabFile.exists()) tabFile.readText(Charsets.UTF_8) else ""
                         val selStart = parts[2].toIntOrNull()?.coerceIn(0, text.length) ?: 0
@@ -213,6 +214,15 @@ class DocumentDraftRepository(
 
     private fun sanitizeTabId(raw: String): String =
         raw.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "tab_1" }
+
+    private fun normalizeLegacyTabTitle(title: String): String {
+        val match = LEGACY_TAB_TITLE_REGEX.matchEntire(title) ?: return title
+        return "Query${match.groupValues[1]}"
+    }
+
+    private companion object {
+        val LEGACY_TAB_TITLE_REGEX = Regex("^query_(\\d+)\\.sql$")
+    }
 
     private fun writeAtomically(target: File, tmp: File, content: String) {
         tmp.writeText(content, Charsets.UTF_8)
