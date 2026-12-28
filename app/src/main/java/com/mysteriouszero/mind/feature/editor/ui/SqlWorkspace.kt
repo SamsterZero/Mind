@@ -147,6 +147,7 @@ fun SqlWorkspace(
     val indexes by databaseViewModel.indexes.collectAsState()
     val schemaDiagram by databaseViewModel.schemaDiagram.collectAsState()
     val isLoadingDiagram by databaseViewModel.isLoadingDiagram.collectAsState()
+    val erdSavedPositions by databaseViewModel.erdSavedPositions.collectAsState()
     var showDbSelector by remember { mutableStateOf(false) }
     var showExplorer by remember { mutableStateOf(false) }
     var showErd by remember { mutableStateOf(false) }
@@ -631,6 +632,9 @@ fun SqlWorkspace(
                 connectionName = activeConnection?.displayName ?: "No DB",
                 diagram = schemaDiagram,
                 isLoading = isLoadingDiagram,
+                savedPositions = erdSavedPositions,
+                onSavePositions = databaseViewModel::saveErdPositions,
+                onResetLayout = databaseViewModel::resetErdLayout,
                 onRefresh = databaseViewModel::loadSchemaDiagram,
                 onNavigateToTable = { tableObj ->
                     showErd = false

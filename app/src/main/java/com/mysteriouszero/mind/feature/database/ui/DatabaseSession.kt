@@ -1,5 +1,6 @@
 package com.mysteriouszero.mind.feature.database.ui
 
+import com.mysteriouszero.mind.feature.database.data.ErdLayoutRepository
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
@@ -21,6 +22,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.ErdPoint
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
@@ -52,6 +54,7 @@ class DatabaseSession(
     private val databasesDir: File,
     private val scope: CoroutineScope,
     private val queryLibraryRepository: QueryLibraryRepository? = null,
+    private val erdLayoutRepository: ErdLayoutRepository? = null,
     autoConnectDefault: Boolean = true,
 ) {
     val activeConnection: StateFlow<DatabaseConnectionInfo?> = executor.activeConnection
@@ -105,6 +108,9 @@ class DatabaseSession(
 
     private val _isLoadingDiagram = MutableStateFlow(false)
     val isLoadingDiagram: StateFlow<Boolean> = _isLoadingDiagram.asStateFlow()
+
+    private val _erdSavedPositions = MutableStateFlow<Map<String, ErdPoint>>(emptyMap())
+    val erdSavedPositions: StateFlow<Map<String, ErdPoint>> = _erdSavedPositions.asStateFlow()
 
     private val _isExecuting = MutableStateFlow(false)
     val isExecuting: StateFlow<Boolean> = _isExecuting.asStateFlow()
@@ -633,6 +639,10 @@ class DatabaseSession(
         _schemaError.value = null
         scope.launch {
             try {
+                val connId = activeConnection.value?.id
+                if (connId != null && erdLayoutRepository != null) {
+                    _erdSavedPositions.value = erdLayoutRepository.loadPositions(connId)
+                }
                 _schemaDiagram.value = provider.loadSchemaDiagram()
             } catch (e: CancellationException) {
                 throw e
@@ -641,6 +651,24 @@ class DatabaseSession(
             } finally {
                 _isLoadingDiagram.value = false
             }
+        }
+    }
+
+    fun saveErdPositions(positions: Map<String, ErdPoint>) {
+        _erdSavedPositions.value = positions
+        val connId = activeConnection.value?.id ?: return
+        val repo = erdLayoutRepository ?: return
+        scope.launch {
+            repo.savePositions(connId, positions)
+        }
+    }
+
+    fun resetErdLayout() {
+        _erdSavedPositions.value = emptyMap()
+        val connId = activeConnection.value?.id ?: return
+        val repo = erdLayoutRepository ?: return
+        scope.launch {
+            repo.clearPositions(connId)
         }
     }
 

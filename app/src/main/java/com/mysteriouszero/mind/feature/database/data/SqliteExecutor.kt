@@ -784,14 +784,17 @@ class SqliteExecutor(
                 } catch (_: SQLiteException) {
                     null
                 }
+                val tblObj = DatabaseObject(name = tblName, kind = DatabaseObjectKind.TABLE)
                 nodes.add(
                     SchemaTableNode(
-                        obj = DatabaseObject(name = tblName, kind = DatabaseObjectKind.TABLE),
+                        obj = tblObj,
                         fields = fields,
                         rowCountEstimate = rowCount,
+                        entityId = tblObj.stableId,
                     ),
                 )
 
+                val fieldsByName = fields.associateBy { it.name }
                 val uniqueColumnSets = readIndexesLocked(db, tblName)
                     .filter { it.isUnique }
                     .map { it.columns.toSet() }
@@ -814,7 +817,7 @@ class SqliteExecutor(
                     }
                 }
 
-                for (group in fkGroups.values) {
+                for ((fkId, group) in fkGroups) {
                     val ordered = group.sortedBy { it.seq }
                     val first = ordered.first()
                     val fromCols = ordered.map { it.fromCol }
@@ -825,13 +828,22 @@ class SqliteExecutor(
                     } else {
                         RelationshipCardinality.ONE_TO_MANY
                     }
+                    val isFromOptional = fromCols.any { colName ->
+                        fieldsByName[colName]?.nullable != false
+                    }
+                    val toObj = DatabaseObject(name = first.targetTable, kind = DatabaseObjectKind.TABLE)
                     relationships.add(
                         SchemaRelationship(
+                            id = "${tblObj.stableId}#$fkId->${toObj.stableId}",
+                            fromEntityId = tblObj.stableId,
+                            toEntityId = toObj.stableId,
                             fromTable = tblName,
                             fromColumns = fromCols,
                             toTable = first.targetTable,
                             toColumns = toCols,
                             cardinality = cardinality,
+                            isFromOptional = isFromOptional,
+                            isToOptional = false,
                             onUpdate = first.onUpdate,
                             onDelete = first.onDelete,
                         ),

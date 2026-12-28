@@ -60,7 +60,10 @@ data class DatabaseObject(
     val name: String,
     val kind: DatabaseObjectKind,
     val schema: String? = null,
-)
+) {
+    val stableId: String
+        get() = if (schema.isNullOrBlank()) "${kind.name}:$name" else "$schema.${kind.name}:$name"
+}
 
 data class DatabaseObjectField(
     val name: String,
@@ -123,19 +126,33 @@ enum class RelationshipCardinality {
 }
 
 data class SchemaRelationship(
+    val id: String = "",
+    val fromEntityId: String = "",
+    val toEntityId: String = "",
     val fromTable: String,
     val fromColumns: List<String>,
     val toTable: String,
     val toColumns: List<String>,
     val cardinality: RelationshipCardinality = RelationshipCardinality.ONE_TO_MANY,
+    val isFromOptional: Boolean = true,
+    val isToOptional: Boolean = false,
     val onUpdate: String? = null,
     val onDelete: String? = null,
-)
+) {
+    val resolvedFromEntityId: String get() = fromEntityId.ifEmpty { "${DatabaseObjectKind.TABLE.name}:$fromTable" }
+    val resolvedToEntityId: String get() = toEntityId.ifEmpty { "${DatabaseObjectKind.TABLE.name}:$toTable" }
+    val resolvedId: String
+        get() = id.ifEmpty {
+            "$resolvedFromEntityId(${fromColumns.joinToString(",")})->$resolvedToEntityId(${toColumns.joinToString(",")})"
+        }
+    val isSelfReferencing: Boolean get() = resolvedFromEntityId == resolvedToEntityId
+}
 
 data class SchemaTableNode(
     val obj: DatabaseObject,
     val fields: List<DatabaseObjectField>,
     val rowCountEstimate: Long? = null,
+    val entityId: String = obj.stableId,
 )
 
 data class SchemaDiagram(

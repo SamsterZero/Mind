@@ -3,7 +3,8 @@ package com.mysteriouszero.mind.feature.database.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,11 +15,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,22 +46,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mysteriouszero.mind.feature.database.domain.AnchorSide
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.feature.database.domain.ErdEndSymbol
+import com.mysteriouszero.mind.feature.database.domain.ErdLayoutEngine
+import com.mysteriouszero.mind.feature.database.domain.ErdLayoutMetrics
+import com.mysteriouszero.mind.feature.database.domain.ErdPoint
 import com.mysteriouszero.mind.feature.database.domain.RelationshipCardinality
 import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
 import com.mysteriouszero.mind.feature.database.domain.SchemaTableNode
-import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +84,9 @@ fun ErdDiagramSheet(
     connectionName: String,
     diagram: SchemaDiagram?,
     isLoading: Boolean,
+    savedPositions: Map<String, ErdPoint> = emptyMap(),
+    onSavePositions: (Map<String, ErdPoint>) -> Unit = {},
+    onResetLayout: () -> Unit = {},
     onRefresh: () -> Unit,
     onNavigateToTable: (DatabaseObject) -> Unit,
     onDismiss: () -> Unit,
@@ -69,22 +94,61 @@ fun ErdDiagramSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
-    var selectedTableName by remember { mutableStateOf<String?>(null) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var selectedEntityId by remember { mutableStateOf<String?>(null) }
+
+    val density = LocalDensity.current
+    val metrics = remember(density) {
+        with(density) {
+            ErdLayoutMetrics(
+                cardWidth = 216.dp.toPx(),
+                headerHeight = 38.dp.toPx(),
+                rowHeight = 22.dp.toPx(),
+                footerPadding = 14.dp.toPx(),
+                horizontalGap = 96.dp.toPx(),
+                verticalGap = 56.dp.toPx(),
+                margin = 32.dp.toPx(),
+            )
+        }
+    }
+
+    var positions by remember { mutableStateOf<Map<String, ErdPoint>>(emptyMap()) }
+    var hasFittedInitial by remember { mutableStateOf(false) }
+
+    LaunchedEffect(diagram, savedPositions) {
+        if (diagram != null && diagram.tables.isNotEmpty()) {
+            val reconciled = ErdLayoutEngine.reconcilePositions(diagram, savedPositions, metrics)
+            positions = reconciled
+            if (!hasFittedInitial && viewportSize.width > 0 && viewportSize.height > 0) {
+                val fit = ErdLayoutEngine.fitToViewport(
+                    diagram = diagram,
+                    positions = reconciled,
+                    viewportWidth = viewportSize.width.toFloat(),
+                    viewportHeight = viewportSize.height.toFloat(),
+                    metrics = metrics,
+                )
+                scale = fit.scale
+                panOffset = Offset(fit.panX, fit.panY)
+                hasFittedInitial = true
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetGesturesEnabled = false,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(540.dp)
-                .padding(bottom = 12.dp),
+                .height(580.dp)
+                .padding(bottom = 8.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -94,7 +158,7 @@ fun ErdDiagramSheet(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     val counts = diagram?.let {
-                        "${it.tables.size} table(s) • ${it.relationships.size} relationship(s)"
+                        "${it.tables.size} table(s) • ${it.relationships.size} FK(s) • ${(scale * 100).roundToInt()}%"
                     } ?: connectionName
                     Text(
                         text = counts,
@@ -103,26 +167,102 @@ fun ErdDiagramSheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        scale = 1f
-                        panOffset = Offset.Zero
-                    }) {
+                    IconButton(
+                        onClick = { scale = (scale * 0.85f).coerceIn(0.35f, 2.5f) },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = { scale = (scale * 1.18f).coerceIn(0.35f, 2.5f) },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            if (diagram != null && viewportSize.width > 0 && viewportSize.height > 0) {
+                                val fit = ErdLayoutEngine.fitToViewport(
+                                    diagram = diagram,
+                                    positions = positions,
+                                    viewportWidth = viewportSize.width.toFloat(),
+                                    viewportHeight = viewportSize.height.toFloat(),
+                                    metrics = metrics,
+                                )
+                                scale = fit.scale
+                                panOffset = Offset(fit.panX, fit.panY)
+                            } else {
+                                scale = 1f
+                                panOffset = Offset.Zero
+                            }
+                        },
+                        modifier = Modifier.size(34.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = "Reset diagram view",
+                            contentDescription = "Fit to screen",
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    IconButton(onClick = onRefresh) {
+                    IconButton(
+                        onClick = {
+                            if (diagram != null) {
+                                val auto = ErdLayoutEngine.autoLayout(diagram, metrics)
+                                positions = auto
+                                onSavePositions(auto)
+                                if (viewportSize.width > 0 && viewportSize.height > 0) {
+                                    val fit = ErdLayoutEngine.fitToViewport(
+                                        diagram = diagram,
+                                        positions = auto,
+                                        viewportWidth = viewportSize.width.toFloat(),
+                                        viewportHeight = viewportSize.height.toFloat(),
+                                        metrics = metrics,
+                                    )
+                                    scale = fit.scale
+                                    panOffset = Offset(fit.panX, fit.panY)
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(34.dp),
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh diagram",
+                            imageVector = Icons.Rounded.AutoFixHigh,
+                            contentDescription = "Auto layout",
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = {
+                            onResetLayout()
+                            if (diagram != null) {
+                                val fresh = ErdLayoutEngine.autoLayout(diagram, metrics)
+                                positions = fresh
+                                if (viewportSize.width > 0 && viewportSize.height > 0) {
+                                    val fit = ErdLayoutEngine.fitToViewport(
+                                        diagram = diagram,
+                                        positions = fresh,
+                                        viewportWidth = viewportSize.width.toFloat(),
+                                        viewportHeight = viewportSize.height.toFloat(),
+                                        metrics = metrics,
+                                    )
+                                    scale = fit.scale
+                                    panOffset = Offset(fit.panX, fit.panY)
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(34.dp),
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close diagram",
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = "Reset layout",
+                            modifier = Modifier.size(18.dp),
                         )
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh diagram", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close diagram", modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -146,44 +286,87 @@ fun ErdDiagramSheet(
                 return@ModalBottomSheet
             }
 
-            val density = LocalDensity.current
-            val cardWidthDp = 200.dp
-            val cardWidthPx = with(density) { cardWidthDp.toPx() }
-            val hSpacingPx = with(density) { 56.dp.toPx() }
-            val vSpacingPx = with(density) { 44.dp.toPx() }
-            val headerHeightPx = with(density) { 38.dp.toPx() }
-            val rowHeightPx = with(density) { 22.dp.toPx() }
-
-            val layout = remember(diagram, cardWidthPx, hSpacingPx, vSpacingPx) {
-                computeErdLayout(
-                    tables = diagram.tables,
-                    cardWidthPx = cardWidthPx,
-                    hSpacingPx = hSpacingPx,
-                    vSpacingPx = vSpacingPx,
-                    headerHeightPx = headerHeightPx,
-                    rowHeightPx = rowHeightPx,
-                )
+            val junctions = remember(diagram) { ErdLayoutEngine.detectJunctionEntities(diagram) }
+            val rects = remember(diagram, positions, metrics) {
+                ErdLayoutEngine.buildRects(diagram, positions, metrics)
             }
-
-            val fkColumnsByTable = remember(diagram) {
-                diagram.relationships.groupBy { it.fromTable }.mapValues { (_, rels) ->
+            val routes = remember(diagram, rects, metrics) {
+                ErdLayoutEngine.computeConnectorRoutes(diagram, rects, metrics)
+            }
+            val fkColumnsByEntity = remember(diagram) {
+                diagram.relationships.groupBy { it.resolvedFromEntityId }.mapValues { (_, rels) ->
                     rels.flatMap { it.fromColumns }.toSet()
                 }
             }
 
             val lineColor = MaterialTheme.colorScheme.outline
             val activeLineColor = MaterialTheme.colorScheme.primary
+            val pkMarkerColor = MaterialTheme.colorScheme.primary
+            val fkMarkerColor = MaterialTheme.colorScheme.tertiary
+            val surfaceBg = MaterialTheme.colorScheme.surfaceContainerLowest
+            val labelBg = MaterialTheme.colorScheme.surface
+            val textMeasurer = rememberTextMeasurer()
+            val labelTextStyle = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+            )
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clipToBounds()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .background(surfaceBg)
+                    .onSizeChanged { newSize ->
+                        val wasEmpty = viewportSize == IntSize.Zero
+                        viewportSize = newSize
+                        if (wasEmpty && !hasFittedInitial && positions.isNotEmpty() &&
+                            newSize.width > 0 && newSize.height > 0
+                        ) {
+                            val fit = ErdLayoutEngine.fitToViewport(
+                                diagram = diagram,
+                                positions = positions,
+                                viewportWidth = newSize.width.toFloat(),
+                                viewportHeight = newSize.height.toFloat(),
+                                metrics = metrics,
+                            )
+                            scale = fit.scale
+                            panOffset = Offset(fit.panX, fit.panY)
+                            hasFittedInitial = true
+                        }
+                    }
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(0.45f, 2.2f)
-                            panOffset += pan
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type == PointerEventType.Scroll) {
+                                    val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                                    if (delta != 0f) {
+                                        val factor = if (delta < 0f) 1.12f else 0.89f
+                                        val oldScale = scale
+                                        val newScale = (oldScale * factor).coerceIn(0.35f, 2.5f)
+                                        val cursor = event.changes.first().position
+                                        val ratio = newScale / oldScale
+                                        panOffset = Offset(
+                                            x = cursor.x - (cursor.x - panOffset.x) * ratio,
+                                            y = cursor.y - (cursor.y - panOffset.y) * ratio,
+                                        )
+                                        scale = newScale
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val oldScale = scale
+                            val newScale = (oldScale * zoom).coerceIn(0.35f, 2.5f)
+                            val ratio = newScale / oldScale
+                            panOffset = Offset(
+                                x = centroid.x - (centroid.x - panOffset.x) * ratio + pan.x,
+                                y = centroid.y - (centroid.y - panOffset.y) * ratio + pan.y,
+                            )
+                            scale = newScale
                         }
                     },
             ) {
@@ -191,6 +374,7 @@ fun ErdDiagramSheet(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
                             translationX = panOffset.x
                             translationY = panOffset.y
                             scaleX = scale
@@ -198,87 +382,157 @@ fun ErdDiagramSheet(
                         },
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        for (rel in diagram.relationships) {
-                            val fromRect = layout[rel.fromTable] ?: continue
-                            val toRect = layout[rel.toTable] ?: continue
-                            val start = Offset(
-                                x = fromRect.x + fromRect.width / 2f,
-                                y = fromRect.y + fromRect.height / 2f,
+                        for (route in routes) {
+                            if (route.waypoints.size < 2) continue
+                            val rel = route.relationship
+                            val isHighlighted = selectedEntityId == rel.resolvedFromEntityId ||
+                                selectedEntityId == rel.resolvedToEntityId
+                            val strokeColor = if (isHighlighted) activeLineColor else lineColor
+                            val strokeWidth = if (isHighlighted) 3.5f else 2.2f
+
+                            val path = Path().apply {
+                                val first = route.waypoints.first()
+                                moveTo(first.x, first.y)
+                                for (pt in route.waypoints.drop(1)) {
+                                    lineTo(pt.x, pt.y)
+                                }
+                            }
+                            drawPath(
+                                path = path,
+                                color = strokeColor,
+                                style = Stroke(
+                                    width = strokeWidth,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                ),
                             )
-                            val end = Offset(
-                                x = toRect.x + toRect.width / 2f,
-                                y = toRect.y + toRect.height / 2f,
+
+                            val startPt = route.waypoints.first()
+                            val endPt = route.waypoints.last()
+                            drawCrowsFootSymbol(
+                                anchor = Offset(startPt.x, startPt.y),
+                                side = route.startSide,
+                                symbol = route.startSymbol,
+                                color = strokeColor,
+                                endpointColor = fkMarkerColor,
+                                isPrimaryKeyEnd = false,
+                                strokeWidth = strokeWidth,
+                                bgColor = surfaceBg,
                             )
-                            val isHighlighted = selectedTableName == rel.fromTable || selectedTableName == rel.toTable
-                            drawLine(
-                                color = if (isHighlighted) activeLineColor else lineColor,
-                                start = start,
-                                end = end,
-                                strokeWidth = if (isHighlighted) 4f else 2.5f,
-                                pathEffect = if (rel.fromTable == rel.toTable) {
-                                    PathEffect.dashPathEffect(floatArrayOf(10f, 6f))
-                                } else {
-                                    null
-                                },
+                            drawCrowsFootSymbol(
+                                anchor = Offset(endPt.x, endPt.y),
+                                side = route.endSide,
+                                symbol = route.endSymbol,
+                                color = strokeColor,
+                                endpointColor = pkMarkerColor,
+                                isPrimaryKeyEnd = true,
+                                strokeWidth = strokeWidth,
+                                bgColor = surfaceBg,
                             )
-                            drawCircle(
-                                color = if (isHighlighted) activeLineColor else lineColor,
-                                radius = 6f,
-                                center = start,
+
+                            val measured = textMeasurer.measure(route.labelText, style = labelTextStyle)
+                            val lblTopLeft = Offset(
+                                x = route.labelPoint.x - measured.size.width / 2f,
+                                y = route.labelPoint.y - measured.size.height / 2f,
                             )
-                            drawCircle(
-                                color = if (isHighlighted) activeLineColor else lineColor,
-                                radius = 6f,
-                                center = end,
+                            drawRect(
+                                color = labelBg,
+                                topLeft = lblTopLeft - Offset(3f, 1f),
+                                size = androidx.compose.ui.geometry.Size(
+                                    measured.size.width + 6f,
+                                    measured.size.height + 2f,
+                                ),
+                            )
+                            drawText(
+                                textLayoutResult = measured,
+                                color = strokeColor,
+                                topLeft = lblTopLeft,
                             )
                         }
                     }
 
+                    val cardWidthDp = with(density) { metrics.cardWidth.toDp() }
                     for (node in diagram.tables) {
-                        val rect = layout[node.obj.name] ?: continue
-                        val isSelected = selectedTableName == node.obj.name
-                        val fkCols = fkColumnsByTable[node.obj.name].orEmpty()
+                        val rect = rects[node.entityId] ?: continue
+                        val isSelected = selectedEntityId == node.entityId
+                        val isJunction = node.entityId in junctions
+                        val fkCols = fkColumnsByEntity[node.entityId].orEmpty()
                         ErdTableCard(
                             node = node,
                             fkColumns = fkCols,
+                            isJunction = isJunction,
                             isSelected = isSelected,
                             modifier = Modifier
                                 .offset { IntOffset(rect.x.roundToInt(), rect.y.roundToInt()) }
-                                .width(cardWidthDp),
-                            onClick = {
-                                if (isSelected) {
-                                    onNavigateToTable(node.obj)
-                                } else {
-                                    selectedTableName = node.obj.name
+                                .width(cardWidthDp)
+                                .pointerInput(node.entityId) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            if (selectedEntityId == node.entityId) {
+                                                onNavigateToTable(node.obj)
+                                            } else {
+                                                selectedEntityId = node.entityId
+                                            }
+                                        },
+                                    )
                                 }
-                            },
+                                .pointerInput(node.entityId, scale) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            selectedEntityId = node.entityId
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val current = positions[node.entityId] ?: return@detectDragGestures
+                                            val updated = ErdLayoutEngine.clampPosition(
+                                                ErdPoint(
+                                                    x = current.x + dragAmount.x / scale,
+                                                    y = current.y + dragAmount.y / scale,
+                                                ),
+                                            )
+                                            positions = positions.toMutableMap().apply {
+                                                put(node.entityId, updated)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            onSavePositions(positions)
+                                        },
+                                    )
+                                },
                         )
                     }
                 }
             }
 
-            selectedTableName?.let { activeName ->
+            selectedEntityId?.let { activeId ->
                 val rels = diagram.relationships.filter {
-                    it.fromTable == activeName || it.toTable == activeName
+                    it.resolvedFromEntityId == activeId || it.resolvedToEntityId == activeId
                 }
+                val isJunction = activeId in junctions
                 Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        val relSummary = if (rels.isEmpty()) {
-                            "No foreign keys • Tap table again to inspect"
-                        } else {
-                            rels.joinToString(" | ") { r ->
-                                val card = when (r.cardinality) {
-                                    RelationshipCardinality.ONE_TO_ONE -> "1:1"
-                                    RelationshipCardinality.ONE_TO_MANY -> "1:N"
-                                    RelationshipCardinality.MANY_TO_MANY -> "N:M"
-                                }
-                                "${r.fromTable}(${r.fromColumns.joinToString(",")}) -> ${r.toTable} [$card]"
+                        val relSummary = buildString {
+                            if (isJunction) append("[Junction N:M] ")
+                            if (rels.isEmpty()) {
+                                append("No foreign keys • Drag to move • Tap again to inspect")
+                            } else {
+                                append(
+                                    rels.joinToString(" | ") { r ->
+                                        val card = when (r.cardinality) {
+                                            RelationshipCardinality.ONE_TO_ONE -> "1:1"
+                                            RelationshipCardinality.ONE_TO_MANY -> "1:N"
+                                            RelationshipCardinality.MANY_TO_MANY -> "N:M"
+                                        }
+                                        val opt = if (r.isFromOptional) "0.." else "1.."
+                                        "${r.fromTable}(${r.fromColumns.joinToString(",")}) [$opt] -> ${r.toTable} [$card]"
+                                    },
+                                )
                             }
                         }
                         Text(
@@ -295,13 +549,73 @@ fun ErdDiagramSheet(
     }
 }
 
+private fun DrawScope.drawCrowsFootSymbol(
+    anchor: Offset,
+    side: AnchorSide,
+    symbol: ErdEndSymbol,
+    color: Color,
+    endpointColor: Color,
+    isPrimaryKeyEnd: Boolean,
+    strokeWidth: Float,
+    bgColor: Color,
+) {
+    val dir = if (side == AnchorSide.RIGHT) 1f else -1f
+    val halfSpread = 7.5f
+
+    // Distinct PK vs FK anchor indicator right on the entity edge
+    if (isPrimaryKeyEnd) {
+        drawRect(
+            color = endpointColor,
+            topLeft = Offset(anchor.x - 4f, anchor.y - 4f),
+            size = androidx.compose.ui.geometry.Size(8f, 8f),
+        )
+    } else {
+        drawCircle(
+            color = endpointColor,
+            radius = 4f,
+            center = anchor,
+        )
+    }
+
+    when (symbol) {
+        ErdEndSymbol.MANDATORY_ONE -> {
+            val x1 = anchor.x + dir * 9f
+            val x2 = anchor.x + dir * 15f
+            drawLine(color, Offset(x1, anchor.y - halfSpread), Offset(x1, anchor.y + halfSpread), strokeWidth)
+            drawLine(color, Offset(x2, anchor.y - halfSpread), Offset(x2, anchor.y + halfSpread), strokeWidth)
+        }
+        ErdEndSymbol.OPTIONAL_ONE -> {
+            val xBar = anchor.x + dir * 9f
+            drawLine(color, Offset(xBar, anchor.y - halfSpread), Offset(xBar, anchor.y + halfSpread), strokeWidth)
+            val circleCenter = Offset(anchor.x + dir * 18f, anchor.y)
+            drawCircle(color = bgColor, radius = 4.5f, center = circleCenter)
+            drawCircle(color = color, radius = 4.5f, center = circleCenter, style = Stroke(width = strokeWidth))
+        }
+        ErdEndSymbol.MANDATORY_MANY -> {
+            val tipX = anchor.x + dir * 14f
+            drawLine(color, Offset(tipX, anchor.y), Offset(anchor.x, anchor.y - halfSpread), strokeWidth)
+            drawLine(color, Offset(tipX, anchor.y), Offset(anchor.x, anchor.y + halfSpread), strokeWidth)
+            val barX = anchor.x + dir * 17f
+            drawLine(color, Offset(barX, anchor.y - halfSpread), Offset(barX, anchor.y + halfSpread), strokeWidth)
+        }
+        ErdEndSymbol.OPTIONAL_MANY -> {
+            val tipX = anchor.x + dir * 14f
+            drawLine(color, Offset(tipX, anchor.y), Offset(anchor.x, anchor.y - halfSpread), strokeWidth)
+            drawLine(color, Offset(tipX, anchor.y), Offset(anchor.x, anchor.y + halfSpread), strokeWidth)
+            val circleCenter = Offset(anchor.x + dir * 21f, anchor.y)
+            drawCircle(color = bgColor, radius = 4.5f, center = circleCenter)
+            drawCircle(color = color, radius = 4.5f, center = circleCenter, style = Stroke(width = strokeWidth))
+        }
+    }
+}
+
 @Composable
 private fun ErdTableCard(
     node: SchemaTableNode,
     fkColumns: Set<String>,
+    isJunction: Boolean,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
 ) {
     val borderColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
@@ -311,9 +625,11 @@ private fun ErdTableCard(
     Surface(
         shape = MaterialTheme.shapes.small,
         tonalElevation = if (isSelected) 4.dp else 2.dp,
-        modifier = modifier
-            .border(if (isSelected) 2.dp else 1.dp, borderColor, MaterialTheme.shapes.small)
-            .clickable(onClick = onClick),
+        modifier = modifier.border(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = borderColor,
+            shape = MaterialTheme.shapes.small,
+        ),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -331,7 +647,7 @@ private fun ErdTableCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = node.obj.name,
+                    text = if (isJunction) "${node.obj.name} [N:M]" else node.obj.name,
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
@@ -362,6 +678,12 @@ private fun ErdTableCard(
                             append("FK")
                         }
                     }
+                    val badgeColor = when {
+                        field.isPrimaryKey && field.name in fkColumns -> MaterialTheme.colorScheme.secondary
+                        field.isPrimaryKey -> MaterialTheme.colorScheme.primary
+                        field.name in fkColumns -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -369,7 +691,11 @@ private fun ErdTableCard(
                     ) {
                         Text(
                             text = if (badges.isNotEmpty()) "${field.name} [$badges]" else field.name,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (badges.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = badgeColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -392,40 +718,4 @@ private fun ErdTableCard(
             }
         }
     }
-}
-
-private data class ErdNodeRect(
-    val x: Float,
-    val y: Float,
-    val width: Float,
-    val height: Float,
-)
-
-private fun computeErdLayout(
-    tables: List<SchemaTableNode>,
-    cardWidthPx: Float,
-    hSpacingPx: Float,
-    vSpacingPx: Float,
-    headerHeightPx: Float,
-    rowHeightPx: Float,
-): Map<String, ErdNodeRect> {
-    if (tables.isEmpty()) return emptyMap()
-    val cols = ceil(sqrt(tables.size.toDouble())).toInt().coerceAtLeast(1)
-    val result = LinkedHashMap<String, ErdNodeRect>(tables.size)
-
-    var currentY = 24f
-    var rowMaxHeight = 0f
-    tables.forEachIndexed { index, node ->
-        val col = index % cols
-        if (index > 0 && col == 0) {
-            currentY += rowMaxHeight + vSpacingPx
-            rowMaxHeight = 0f
-        }
-        val x = 24f + col * (cardWidthPx + hSpacingPx)
-        val visibleRows = minOf(node.fields.size, 10) + if (node.fields.size > 10) 1 else 0
-        val height = headerHeightPx + visibleRows.coerceAtLeast(1) * rowHeightPx + 16f
-        rowMaxHeight = maxOf(rowMaxHeight, height)
-        result[node.obj.name] = ErdNodeRect(x = x, y = currentY, width = cardWidthPx, height = height)
-    }
-    return result
 }

@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysteriouszero.mind.feature.database.data.ErdLayoutRepository
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
@@ -17,6 +18,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.ErdPoint
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
@@ -41,6 +43,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         databasesDir = File(application.filesDir, "databases"),
         scope = viewModelScope,
         queryLibraryRepository = QueryLibraryRepository(File(application.filesDir, "query_library")),
+        erdLayoutRepository = ErdLayoutRepository(File(application.filesDir, "erd_layouts")),
     )
 
     val activeConnection: StateFlow<DatabaseConnectionInfo?> get() = session.activeConnection
@@ -67,6 +70,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     val indexes: StateFlow<List<DatabaseIndexInfo>> get() = session.indexes
     val schemaDiagram: StateFlow<SchemaDiagram?> get() = session.schemaDiagram
     val isLoadingDiagram: StateFlow<Boolean> get() = session.isLoadingDiagram
+    val erdSavedPositions: StateFlow<Map<String, ErdPoint>> get() = session.erdSavedPositions
 
     fun runSql(fullText: CharSequence, selectionStart: Int, selectionEnd: Int) =
         session.runSql(fullText, selectionStart, selectionEnd)
@@ -107,6 +111,8 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     ) = session.importObjectData(obj, format, content, atomicity, csvOptions)
     fun clearImportResult() = session.clearImportResult()
     fun loadSchemaDiagram() = session.loadSchemaDiagram()
+    fun saveErdPositions(positions: Map<String, ErdPoint>) = session.saveErdPositions(positions)
+    fun resetErdLayout() = session.resetErdLayout()
     fun createIndex(request: CreateIndexRequest) = session.createIndex(request)
     fun dropIndex(indexName: String) = session.dropIndex(indexName)
 
