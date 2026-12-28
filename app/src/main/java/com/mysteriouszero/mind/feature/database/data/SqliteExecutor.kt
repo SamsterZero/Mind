@@ -14,9 +14,11 @@ import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -89,12 +91,26 @@ class SqliteExecutor(
                     QueryResult.Error(
                         message = "No database connection is open.",
                         statementSql = statements.first().sql,
-                        startOffset = statements.first().startOffset,
+                        statementStartOffset = statements.first().startOffset,
                         durationMs = 0L,
                     ),
                 ),
                 totalDurationMs = 0L,
             )
+
+            if (cancelSignal.isCanceled || !currentCoroutineContext().isActive) {
+                return@withContext QueryExecutionSummary(
+                    results = listOf(
+                        QueryResult.Error(
+                            message = "Query cancelled.",
+                            statementSql = statements.first().sql,
+                            statementStartOffset = statements.first().startOffset,
+                            durationMs = 0L,
+                        ),
+                    ),
+                    totalDurationMs = (System.nanoTime() - totalStartNs) / 1_000_000L,
+                )
+            }
 
             val results = ArrayList<QueryResult>(statements.size)
             val manageTransaction = statements.size > 1 && !containsTransactionControl(statements.map { it.sql })
@@ -104,12 +120,12 @@ class SqliteExecutor(
             }
             try {
                 for (stmt in statements) {
-                    if (cancelSignal.isCanceled) {
+                    if (cancelSignal.isCanceled || !currentCoroutineContext().isActive) {
                         results.add(
                             QueryResult.Error(
                                 message = "Query cancelled.",
                                 statementSql = stmt.sql,
-                                startOffset = stmt.startOffset,
+                                statementStartOffset = stmt.startOffset,
                                 durationMs = 0L,
                             ),
                         )
@@ -127,7 +143,7 @@ class SqliteExecutor(
                             QueryResult.Error(
                                 message = "Query cancelled.",
                                 statementSql = stmt.sql,
-                                startOffset = stmt.startOffset,
+                                statementStartOffset = stmt.startOffset,
                                 durationMs = ms,
                             ),
                         )
@@ -138,14 +154,16 @@ class SqliteExecutor(
                             QueryResult.Error(
                                 message = e.message ?: "SQLite execution error",
                                 statementSql = stmt.sql,
-                                startOffset = stmt.startOffset,
+                                statementStartOffset = stmt.startOffset,
                                 durationMs = ms,
                             ),
                         )
                         break
                     }
                 }
-                if (manageTransaction && results.none { it is QueryResult.Error }) {
+                if (manageTransaction && !cancelSignal.isCanceled && currentCoroutineContext().isActive &&
+                    results.none { it is QueryResult.Error }
+                ) {
                     db.setTransactionSuccessful()
                 }
             } finally {

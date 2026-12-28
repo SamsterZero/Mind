@@ -21,7 +21,8 @@ data class BoundSql(
 
 /**
  * Splits SQL scripts into individual statements while ignoring semicolons inside
- * string literals, quoted identifiers, and comments. Also extracts bind parameters.
+ * string literals, quoted identifiers (including escaped quotes), and comments.
+ * Also extracts and binds SQLite positional (`?`, `?1`) and named (`:name`, `@name`, `$name`) parameters.
  */
 object SqlStatementSplitter {
 
@@ -62,23 +63,12 @@ object SqlStatementSplitter {
                         i++
                     }
                 }
-                c == '\'' -> {
-                    i++
-                    while (i < len) {
-                        if (source[i] == '\'') {
-                            if (i + 1 < len && source[i + 1] == '\'') i += 2 else {
-                                i++
-                                break
-                            }
-                        } else {
-                            i++
-                        }
-                    }
+                c == '\'' || c == '"' || c == '`' -> {
+                    i = skipQuoted(source, i, c)
                 }
-                c == '"' || c == '`' || c == '[' -> {
-                    val close = if (c == '[') ']' else c
+                c == '[' -> {
                     i++
-                    while (i < len && source[i] != close) i++
+                    while (i < len && source[i] != ']') i++
                     if (i < len) i++
                 }
                 c == ';' -> {
@@ -99,8 +89,9 @@ object SqlStatementSplitter {
         statements.firstOrNull { offset in it.startOffset..it.endOffset }
 
     /**
-     * Converts named (`:name`, `@name`, `$name`) and positional (`?`, `?1`) bind parameters
-     * into `?` placeholders with an ordered argument array for SQLite execution.
+     * Converts named (`:name`, `@name`, `$name`) and positional (`?`, `?1`, `?2`) bind parameters
+     * into `?` placeholders with an ordered argument array for SQLite execution, skipping
+     * strings, quoted identifiers, line comments, and block comments.
      */
     fun bindParameters(sql: String, parameters: Map<String, String>): BoundSql {
         if (parameters.isEmpty()) return BoundSql(sql, emptyArray())
@@ -114,18 +105,15 @@ object SqlStatementSplitter {
             val c = sql[i]
             when {
                 c == '\'' || c == '"' || c == '`' -> {
+                    val end = skipQuoted(sql, i, c)
+                    out.append(sql, i, end)
+                    i = end
+                }
+                c == '[' -> {
                     val start = i
                     i++
-                    while (i < len) {
-                        if (sql[i] == c) {
-                            if (i + 1 < len && sql[i + 1] == c) i += 2 else {
-                                i++
-                                break
-                            }
-                        } else {
-                            i++
-                        }
-                    }
+                    while (i < len && sql[i] != ']') i++
+                    if (i < len) i++
                     out.append(sql, start, i)
                 }
                 c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
@@ -133,15 +121,32 @@ object SqlStatementSplitter {
                     while (i < len && sql[i] != '\n') i++
                     out.append(sql, start, i)
                 }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    val start = i
+                    i += 2
+                    while (i < len) {
+                        if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
+                            i += 2
+                            break
+                        }
+                        i++
+                    }
+                    out.append(sql, start, i)
+                }
                 c == '?' -> {
                     i++
                     val numStart = i
                     while (i < len && sql[i].isDigit()) i++
-                    val key = if (i > numStart) {
-                        sql.substring(numStart, i)
+                    val idx = if (i > numStart) {
+                        val parsed = sql.substring(numStart, i).toIntOrNull() ?: positionalIndex
+                        if (parsed >= positionalIndex) {
+                            positionalIndex = parsed + 1
+                        }
+                        parsed
                     } else {
-                        (positionalIndex++).toString()
+                        positionalIndex++
                     }
+                    val key = idx.toString()
                     out.append('?')
                     args.add(parameters[key] ?: parameters["?$key"] ?: "")
                 }
@@ -161,6 +166,24 @@ object SqlStatementSplitter {
             }
         }
         return BoundSql(out.toString(), args.toTypedArray())
+    }
+
+    private fun skipQuoted(source: CharSequence, startIndex: Int, quote: Char): Int {
+        val len = source.length
+        var i = startIndex + 1
+        while (i < len) {
+            if (source[i] == quote) {
+                if (i + 1 < len && source[i + 1] == quote) {
+                    i += 2
+                } else {
+                    i++
+                    break
+                }
+            } else {
+                i++
+            }
+        }
+        return i
     }
 
     private fun isCommentOnly(sql: String): Boolean {

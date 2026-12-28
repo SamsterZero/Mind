@@ -45,7 +45,8 @@ sealed interface QueryResult {
     data class Error(
         val message: String,
         val statementSql: String,
-        val startOffset: Int,
+        val statementStartOffset: Int,
+        val errorOffset: Int? = null,
         override val durationMs: Long,
     ) : QueryResult
 }

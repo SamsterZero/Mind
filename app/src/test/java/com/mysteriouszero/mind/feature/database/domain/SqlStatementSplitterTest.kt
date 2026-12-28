@@ -36,9 +36,28 @@ class SqlStatementSplitterTest {
         val sql = "SELECT ':ignored', ?1, :user_id, @role FROM users WHERE x = ? -- :also_ignored"
         val bound = SqlStatementSplitter.bindParameters(
             sql = sql,
-            parameters = mapOf("1" to "first", "user_id" to "42", "@role" to "admin"),
+            parameters = mapOf("1" to "first", "2" to "second", "user_id" to "42", "@role" to "admin"),
         )
         assertEquals("SELECT ':ignored', ?, ?, ? FROM users WHERE x = ? -- :also_ignored", bound.sql)
-        assertArrayEquals(arrayOf("first", "42", "admin", "first"), bound.bindArgs)
+        assertArrayEquals(arrayOf("first", "42", "admin", "second"), bound.bindArgs)
+    }
+
+    @Test
+    fun `split and bindParameters handle escaped quoted identifiers, brackets, and block comments`() {
+        val script = """
+            SELECT "col""semi;colon", `tick``;semi`, [brack;et] FROM t;
+            SELECT /* :ignored ?1 */ [col:1?], "esc"":id", ?2, ?1, ?2 FROM t;
+        """.trimIndent()
+
+        val statements = SqlStatementSplitter.split(script)
+        assertEquals(2, statements.size)
+        assertEquals("SELECT \"col\"\"semi;colon\", `tick``;semi`, [brack;et] FROM t", statements[0].sql)
+
+        val bound = SqlStatementSplitter.bindParameters(
+            sql = statements[1].sql,
+            parameters = mapOf("1" to "one", "2" to "two"),
+        )
+        assertEquals("SELECT /* :ignored ?1 */ [col:1?], \"esc\"\":id\", ?, ?, ? FROM t", bound.sql)
+        assertArrayEquals(arrayOf("two", "one", "two"), bound.bindArgs)
     }
 }
