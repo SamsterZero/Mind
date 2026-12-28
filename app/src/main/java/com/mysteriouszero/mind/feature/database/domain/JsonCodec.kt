@@ -236,7 +236,14 @@ object JsonCodec {
                             else -> throw IllegalArgumentException("Invalid escape '\\$esc' at offset ${pos - 1}")
                         }
                     }
-                    else -> sb.append(ch)
+                    else -> {
+                        if (ch.code < 0x20) {
+                            throw IllegalArgumentException(
+                                "Unescaped control character 0x${ch.code.toString(16)} in JSON string at offset ${pos - 1}",
+                            )
+                        }
+                        sb.append(ch)
+                    }
                 }
             }
             throw IllegalArgumentException("Unterminated JSON string")

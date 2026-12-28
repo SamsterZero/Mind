@@ -103,20 +103,28 @@ object DataExchange {
             return ParsedDataSet(columns = emptyList(), rows = emptyList())
         }
         val header = rawRows.first().map { it.trim() }
+        if (header.any { it.isEmpty() }) {
+            throw IllegalArgumentException("CSV header contains an empty column name")
+        }
         val fieldsByName = targetFields.associateBy { it.name.lowercase() }
-        val dataRows = rawRows.drop(1)
-            .filter { row -> row.any { it.isNotEmpty() } }
-            .map { row ->
-                val map = LinkedHashMap<String, DataValue>(header.size)
-                header.forEachIndexed { idx, col ->
-                    if (col.isEmpty()) return@forEachIndexed
-                    val raw = row.getOrNull(idx)
-                    val field = fieldsByName[col.lowercase()]
-                    map[col] = convertCsvCell(raw, field, options)
-                }
-                ParsedDataRow(map)
+        val dataRows = ArrayList<ParsedDataRow>()
+        rawRows.drop(1).forEachIndexed { idx, row ->
+            val isTrailingBlankLine = row.size == 1 && row[0].isEmpty()
+            if (isTrailingBlankLine) return@forEachIndexed
+            if (row.size != header.size) {
+                throw IllegalArgumentException(
+                    "CSV row ${idx + 2} has ${row.size} column(s), expected ${header.size}",
+                )
             }
-        return ParsedDataSet(columns = header.filter { it.isNotEmpty() }, rows = dataRows)
+            val map = LinkedHashMap<String, DataValue>(header.size)
+            header.forEachIndexed { colIdx, col ->
+                val raw = row[colIdx]
+                val field = fieldsByName[col.lowercase()]
+                map[col] = convertCsvCell(raw, field, options)
+            }
+            dataRows.add(ParsedDataRow(map))
+        }
+        return ParsedDataSet(columns = header, rows = dataRows)
     }
 
     fun parseJsonRecords(
@@ -289,6 +297,7 @@ object DataExchange {
         var currentRow = ArrayList<String>()
         val field = StringBuilder()
         var inQuotes = false
+        var justClosedQuote = false
         var i = 0
 
         while (i < input.length) {
@@ -301,26 +310,36 @@ object DataExchange {
                         continue
                     } else {
                         inQuotes = false
+                        justClosedQuote = true
                     }
                 } else {
                     field.append(ch)
                 }
             } else {
+                if (justClosedQuote && ch != ',' && ch != '\r' && ch != '\n') {
+                    throw IllegalArgumentException(
+                        "Unexpected character '$ch' after closing quote in CSV row ${records.size + 1}",
+                    )
+                }
                 when (ch) {
                     '"' -> {
-                        if (field.isEmpty()) {
+                        if (field.isEmpty() && !justClosedQuote) {
                             inQuotes = true
                         } else {
-                            field.append(ch)
+                            throw IllegalArgumentException(
+                                "Unexpected quote in unquoted CSV field at row ${records.size + 1}",
+                            )
                         }
                     }
                     ',' -> {
                         currentRow.add(field.toString())
                         field.setLength(0)
+                        justClosedQuote = false
                     }
                     '\r' -> {
                         currentRow.add(field.toString())
                         field.setLength(0)
+                        justClosedQuote = false
                         records.add(currentRow)
                         currentRow = ArrayList()
                         if (i + 1 < input.length && input[i + 1] == '\n') {
@@ -330,6 +349,7 @@ object DataExchange {
                     '\n' -> {
                         currentRow.add(field.toString())
                         field.setLength(0)
+                        justClosedQuote = false
                         records.add(currentRow)
                         currentRow = ArrayList()
                     }
@@ -339,7 +359,11 @@ object DataExchange {
             i++
         }
 
-        if (field.isNotEmpty() || currentRow.isNotEmpty()) {
+        if (inQuotes) {
+            throw IllegalArgumentException("Unterminated quoted CSV field at row ${records.size + 1}")
+        }
+
+        if (field.isNotEmpty() || currentRow.isNotEmpty() || justClosedQuote) {
             currentRow.add(field.toString())
             records.add(currentRow)
         }

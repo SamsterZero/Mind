@@ -4,6 +4,7 @@ import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
@@ -675,6 +676,100 @@ class DatabaseSessionTest {
 
             session.dropIndex("idx_users_id")
             assertEquals(1, session.indexes.value.size)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `importObjectData enforces atomicity capability and reports partial failures`() {
+        val tempDir = Files.createTempDirectory("mind_db_import_policy").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val tableObj = DatabaseObject("items", DatabaseObjectKind.TABLE)
+            val cols = listOf(
+                DatabaseObjectField("id", "INTEGER", isPrimaryKey = true),
+                DatabaseObjectField("name", "TEXT", nullable = false),
+            )
+            val nonAtomicCaps = SqliteDriver.capabilities.copy(
+                supportsAtomicBatchImport = false,
+                supportsIndexManagement = false,
+            )
+            val executor = object : DatabaseExecutor, DatabaseMetadataProvider, DatabaseDataProvider {
+                override val engine = SqliteDriver.engine
+                override val capabilities = nonAtomicCaps
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun open(config: ConnectionConfig) =
+                    DatabaseConnectionInfo("mem", "mem", ":memory:", true).also { _active.value = it }
+
+                override suspend fun close() = Unit
+                override suspend fun listObjects() = listOf(tableObj)
+                override suspend fun describeObject(obj: DatabaseObject) = DatabaseObjectDetails(obj, cols)
+                override suspend fun browseObject(obj: DatabaseObject, page: Int, pageSize: Int) =
+                    ObjectDataPage(obj, cols, emptyList(), page, pageSize, false, true)
+
+                override suspend fun insertRecord(obj: DatabaseObject, values: Map<String, DataValue>) =
+                    Result.success(Unit)
+
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ): DataImportResult {
+                    var inserted = 0
+                    var failed = 0
+                    val errors = ArrayList<String>()
+                    rows.forEachIndexed { idx, row ->
+                        val id = (row["id"] as? DataValue.Integer)?.value ?: 0L
+                        if (id < 0L) {
+                            failed++
+                            errors.add("Row ${idx + 1}: negative id")
+                        } else {
+                            inserted++
+                        }
+                    }
+                    return DataImportResult(inserted, failed, rolledBack = false, errors = errors)
+                }
+
+                override suspend fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, DataValue>) =
+                    Result.success(Unit)
+
+                override suspend fun deleteRecord(obj: DatabaseObject, key: RecordKey) =
+                    Result.success(Unit)
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = true)
+
+            // 1. ATOMIC rejected when driver does not support atomic batch import
+            session.importObjectData(
+                obj = tableObj,
+                format = DataExchangeFormat.CSV,
+                content = "id,name\n1,ok",
+                atomicity = ImportAtomicityPolicy.ATOMIC,
+            )
+            assertTrue(session.dataOperationError.value?.contains("Atomic batch import is not supported") == true)
+
+            // 2. PARTIAL_BEST_EFFORT reports partial counts and row errors
+            session.importObjectData(
+                obj = tableObj,
+                format = DataExchangeFormat.CSV,
+                content = "id,name\n1,ok\n-5,bad\n2,good",
+                atomicity = ImportAtomicityPolicy.PARTIAL_BEST_EFFORT,
+            )
+            val result = session.lastImportResult.value!!
+            assertEquals(2, result.insertedCount)
+            assertEquals(1, result.failedCount)
+            assertFalse(result.rolledBack)
+            assertEquals(1, result.errors.size)
+
+            // 3. Index management rejected when !supportsIndexManagement
+            session.createIndex(CreateIndexRequest("idx_test", "items", listOf("name")))
+            assertTrue(session.schemaError.value?.contains("does not support index management") == true)
+            session.dropIndex("idx_test")
+            assertTrue(session.schemaError.value?.contains("does not support index management") == true)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

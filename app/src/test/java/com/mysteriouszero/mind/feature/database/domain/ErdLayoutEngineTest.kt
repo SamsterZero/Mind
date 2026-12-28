@@ -259,4 +259,39 @@ class ErdLayoutEngineTest {
         assertEquals(ErdEndSymbol.MANDATORY_MANY, route.startSymbol)
         assertEquals(ErdEndSymbol.MANDATORY_ONE, route.endSymbol)
     }
+
+    @Test
+    fun `separates three overlapping relationships between the same two entities`() {
+        val users = tableNode("users", DatabaseObjectField("id", "INTEGER", isPrimaryKey = true))
+        val audit = tableNode(
+            "audit_log",
+            DatabaseObjectField("id", "INTEGER", isPrimaryKey = true),
+            DatabaseObjectField("created_by", "INTEGER", nullable = false),
+            DatabaseObjectField("updated_by", "INTEGER", nullable = true),
+            DatabaseObjectField("approved_by", "INTEGER", nullable = true),
+        )
+        val diagram = SchemaDiagram(
+            tables = listOf(users, audit),
+            relationships = listOf("created_by", "updated_by", "approved_by").map { col ->
+                SchemaRelationship(
+                    id = col,
+                    fromEntityId = audit.entityId,
+                    toEntityId = users.entityId,
+                    fromTable = "audit_log",
+                    fromColumns = listOf(col),
+                    toTable = "users",
+                    toColumns = listOf("id"),
+                )
+            },
+        )
+        val positions = mapOf(users.entityId to ErdPoint(0f, 0f), audit.entityId to ErdPoint(420f, 0f))
+        val routes = ErdLayoutEngine.computeConnectorRoutes(
+            diagram,
+            ErdLayoutEngine.buildRects(diagram, positions, metrics),
+            metrics,
+        )
+        assertEquals(3, routes.size)
+        val distinctMidXs = routes.map { it.waypoints[1].x }.toSet()
+        assertEquals(3, distinctMidXs.size)
+    }
 }

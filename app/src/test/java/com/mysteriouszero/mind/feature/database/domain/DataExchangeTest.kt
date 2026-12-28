@@ -140,4 +140,46 @@ class DataExchangeTest {
         assertEquals(true, arr[1])
         assertTrue(arr[2] == null)
     }
+
+    @Test
+    fun `csv parser rejects inconsistent row widths and malformed quoting`() {
+        val cases = listOf(
+            "a,b,c\n1,2", // fewer columns than header
+            "a,b\n1,2,3", // extra columns beyond header
+            "a,b\n1,\"unclosed", // unclosed quoted field
+            "a,b\n1,foo\"bar", // quote inside unquoted field
+            "a,b\n1,\"foo\"bar", // trailing text after closing quote
+            "a,,c\n1,2,3", // empty header column name
+        )
+        for (csv in cases) {
+            var threw = false
+            try {
+                DataExchange.parseCsv(csv)
+            } catch (_: IllegalArgumentException) {
+                threw = true
+            }
+            assertTrue("Expected IllegalArgumentException for CSV:\n$csv", threw)
+        }
+    }
+
+    @Test
+    fun `json codec rejects unescaped control characters and invalid escapes`() {
+        val invalidInputs = listOf(
+            "{\"k\":\"line1\nline2\"}",
+            "{\"k\":\"tab\there\"}",
+            "{\"k\":\"nul\u0000byte\"}",
+            "{\"k\":\"bad\\xescape\"}",
+            "{\"k\":\"short\\u123\"}",
+            "{\"k\":\"nonhex\\uZZZZ\"}",
+        )
+        for (json in invalidInputs) {
+            var threw = false
+            try {
+                JsonCodec.parse(json)
+            } catch (_: IllegalArgumentException) {
+                threw = true
+            }
+            assertTrue("Expected IllegalArgumentException for JSON: $json", threw)
+        }
+    }
 }
