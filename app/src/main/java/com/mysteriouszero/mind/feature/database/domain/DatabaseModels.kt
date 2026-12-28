@@ -1,0 +1,79 @@
+package com.mysteriouszero.mind.feature.database.domain
+
+import java.io.File
+import kotlinx.coroutines.flow.StateFlow
+
+data class DatabaseConnectionInfo(
+    val id: String,
+    val displayName: String,
+    val path: String,
+    val isInMemory: Boolean = false,
+)
+
+sealed interface CellValue {
+    data object Null : CellValue
+    data class Integer(val value: Long) : CellValue
+    data class Real(val value: Double) : CellValue
+    data class Text(val value: String) : CellValue
+    data class Blob(val sizeBytes: Int) : CellValue
+
+    fun displayText(): String = when (this) {
+        Null -> "NULL"
+        is Integer -> value.toString()
+        is Real -> value.toString()
+        is Text -> value
+        is Blob -> "<BLOB $sizeBytes B>"
+    }
+}
+
+sealed interface QueryResult {
+    val durationMs: Long
+
+    data class Rows(
+        val columns: List<String>,
+        val rows: List<List<CellValue>>,
+        val truncated: Boolean,
+        override val durationMs: Long,
+    ) : QueryResult
+
+    data class Update(
+        val affectedRows: Long,
+        val message: String,
+        override val durationMs: Long,
+    ) : QueryResult
+
+    data class Error(
+        val message: String,
+        val statementSql: String,
+        val startOffset: Int,
+        override val durationMs: Long,
+    ) : QueryResult
+}
+
+data class QueryExecutionSummary(
+    val results: List<QueryResult>,
+    val totalDurationMs: Long,
+) {
+    val primaryResult: QueryResult? get() = results.lastOrNull()
+    val hasError: Boolean get() = results.any { it is QueryResult.Error }
+}
+
+/**
+ * Clean boundary between the SQL editor and database execution engines.
+ */
+interface SqlExecutor {
+    val activeConnection: StateFlow<DatabaseConnectionInfo?>
+
+    suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo
+
+    suspend fun openInMemory(name: String = ":memory:"): DatabaseConnectionInfo
+
+    suspend fun executeScript(
+        sql: String,
+        parameters: Map<String, String> = emptyMap(),
+        maxRows: Int = 1000,
+        onCancelHook: ((() -> Unit) -> Unit)? = null,
+    ): QueryExecutionSummary
+
+    suspend fun close()
+}
