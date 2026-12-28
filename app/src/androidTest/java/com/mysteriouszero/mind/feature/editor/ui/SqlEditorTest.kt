@@ -25,7 +25,10 @@ class SqlEditorTest {
         composeRule.onNodeWithText("Mind").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Run query").assertIsDisplayed()
         composeRule.onNodeWithText("Tab").assertIsDisplayed()
+        composeRule.onNodeWithText("Comment").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Find and replace").performClick()
+        composeRule.onNodeWithText("0/0").assertIsDisplayed()
         composeRule.onNodeWithText("5k Lines").performClick()
-        composeRule.onNodeWithText("Undo").assertIsDisplayed()
+        composeRule.onNodeWithText("Exit 5k").assertIsDisplayed()
     }
 }

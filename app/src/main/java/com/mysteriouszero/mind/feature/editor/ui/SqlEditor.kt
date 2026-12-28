@@ -135,7 +135,7 @@ fun SqlEditor(
                     return@InputTransformation
                 }
                 val closing = SmartEditHelper.matchingCloseFor(ch)
-                if (closing != null) {
+                if (closing != null && SmartEditHelper.shouldAutoClose(asCharSequence(), insertedRange.start, ch)) {
                     replace(after, after, closing.toString())
                     selection = TextRange(after)
                 }
