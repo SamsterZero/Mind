@@ -31,7 +31,7 @@ Long-term database targets (not commitments to implement every engine immediatel
 ## Overview
 
 - **Current Milestone:** Phase 4 — Productivity & SQL Intelligence (Query history/saved queries, CSV/JSON import & export, pluggable SQL language intelligence, Index Explorer/Management, ER Diagrams, SQL Beautify, and SQL Uglify/Minify implemented)
-- **Immediate Next Milestone:** Phase 5 — Relational Database Expansion (plus pending on-device verification from Phases 1–2)
+- **Immediate Next Milestone:** Phase 4.5 — SQLite Feature Completion (before Phase 5 — Relational Database Expansion)
 - **Known Technical Debt:**
   - `TextDocument.fromString` performs an $O(N)$ newline scan on `Dispatchers.Default` per edit; for multi-megabyte scripts, incremental line-offset splicing or a rope/piece-table will be needed.
   - `app/build.gradle.kts` targets Android 10+ (`minSdk = 29`, `targetSdk = 37`); on-device testing on API 29 hardware/emulator remains pending.
@@ -119,6 +119,23 @@ Build a mobile-first workspace around capability-driven drivers, without assumin
 | ER Diagrams (ERD) | Done | P2 | Phase 3 Object explorer & relationship metadata | Capability-gated visual schema diagrams (`DatabaseDiagramProvider`, `ErdDiagramSheet`, `PRAGMA foreign_key_list` in SQLite) showing tables, columns, primary/foreign keys, relationship lines & cardinality, tap navigation to schema objects, and schema-change refresh; omitted or adapted for non-relational/NoSQL engines | Phase 4 |
 | SQL Beautify | Done | P1 | Phase 1 `editor.core` & Phase 4 language intelligence | Pure-Kotlin, dialect-aware token-based formatter (`SqlBeautifyOptions`, no regex replacements) with configurable indentation, line breaks, and keyword casing, preserving comments, string literals, and quoted identifiers; supports undo and selection-only formatting without mutating the query unless explicitly applied | Phase 4 |
 | SQL Uglify / Minify | Done | P2 | Phase 4 language intelligence | Pure-Kotlin, dialect-aware token-based minifier (`SqlUglifyOptions`, no regex replacements) that removes unnecessary whitespace and line breaks while preserving string literals, quoted identifiers, and query semantics, with configurable comment handling (strip vs preserve); supports undo and selection-only formatting without mutating the query unless explicitly applied | Phase 4 |
+
+---
+
+## Phase 4.5 — SQLite Feature Completion
+
+Complete SQLite as a production-grade reference implementation before expanding to additional relational drivers in Phase 5. Focus on first-class UI for common administration, diagnostics, maintenance, and reliable backup/restore while keeping full SQL access through the editor.
+
+| Item | Status | Priority | Dependencies | Acceptance Criteria | Milestone |
+|---|---|---|---|---|---|
+| Foreign-key enforcement by default | Planned | P0 | Phase 2 `SqliteExecutor` | `openOrCreateDatabase` and `openInMemory` enable foreign-key enforcement (`setForeignKeyConstraintsEnabled(true)` / `PRAGMA foreign_keys = ON`) by default; verified with constraint-violation regression tests without requiring manual `PRAGMA` | Phase 4.5 |
+| Trigger explorer & discovery | Planned | P1 | Phase 2 metadata & Phase 3 Object explorer | `DatabaseObjectKind.TRIGGER` exposed in `sqlite_master` discovery, displaying target table, timing/event, and `definitionSql` in `DatabaseExplorerSheet` | Phase 4.5 |
+| Database integrity & foreign-key violation checker | Planned | P1 | `SqliteExecutor` & FK enforcement | Dedicated diagnostics UI running `PRAGMA integrity_check` and `PRAGMA foreign_key_check`, surfacing any corruptions or FK violations clearly | Phase 4.5 |
+| Database backup, restore & external `.db` open/import | Planned | P1 | `DatabaseSelectorDialog` | Open/import external `.db`/`.sqlite` files via Android Storage Access Framework, export/backup active databases, and restore with confirmation | Phase 4.5 |
+| Database maintenance & properties view | Planned | P1 | `SqliteExecutor` | Dedicated UI for `VACUUM`, `ANALYZE`, `REINDEX`, and database properties (SQLite version, page size, encoding, journal mode, `foreign_keys`, file size) | Phase 4.5 |
+| Database attachment management (`ATTACH` / `DETACH`) | Planned | P1 | `SqliteExecutor` | Capability-gated UI for attaching and detaching secondary SQLite database files with alias management alongside SQL `ATTACH`/`DETACH` | Phase 4.5 |
+| Extended schema inspection (`table_xinfo`, `index_xinfo`, constraints & views) | Planned | P1 | Phase 4 Index Explorer | Inspect generated/hidden columns via `PRAGMA table_xinfo`, expression/included index columns via `PRAGMA index_xinfo`, table constraints, and dedicated view management (`P2`) | Phase 4.5 |
+| End-to-end SQLite, Index & Phase 4 device regression | In Progress | P0 | Connected device/emulator | `ErdDiagramInstrumentedTest` verified on Pixel 9a; execute `SqliteExecutorInstrumentedTest`, add dedicated Index Explorer/Management instrumentation tests, and verify CSV/JSON edge cases on physical device | Phase 4.5 |
 
 ---
 
