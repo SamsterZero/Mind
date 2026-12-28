@@ -1,0 +1,115 @@
+package com.mysteriouszero.mind.feature.database.ui
+
+import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
+import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DatabaseSessionTest {
+
+    private class FakeSqlExecutor : SqlExecutor {
+        private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+        override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+        var lastExecutedSql: String? = null
+        var cancelled: Boolean = false
+
+        override suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo {
+            val info = DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath, false)
+            _active.value = info
+            return info
+        }
+
+        override suspend fun openInMemory(name: String): DatabaseConnectionInfo {
+            val info = DatabaseConnectionInfo(":memory:$name", name, ":memory:", true)
+            _active.value = info
+            return info
+        }
+
+        override suspend fun executeScript(
+            sql: String,
+            parameters: Map<String, String>,
+            maxRows: Int,
+            onCancelHook: ((() -> Unit) -> Unit)?,
+        ): QueryExecutionSummary {
+            lastExecutedSql = sql
+            onCancelHook?.invoke { cancelled = true }
+            return QueryExecutionSummary(
+                results = listOf(
+                    QueryResult.Rows(
+                        columns = listOf("id", "name"),
+                        rows = listOf(listOf(CellValue.Integer(1), CellValue.Text("Alice"))),
+                        truncated = false,
+                        durationMs = 2L,
+                    ),
+                ),
+                totalDurationMs = 2L,
+            )
+        }
+
+        override suspend fun close() {
+            _active.value = null
+        }
+    }
+
+    @Test
+    fun `runSql executes selected text when selection is non-empty and exposes results`() {
+        val tempDir = Files.createTempDirectory("mind_db_session").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val fake = FakeSqlExecutor()
+            val session = DatabaseSession(fake, tempDir, scope, autoConnectDefault = true)
+
+            assertEquals("mind_playground.db", session.activeConnection.value?.displayName)
+
+            val script = "SELECT 1; SELECT id, name FROM users;"
+            session.runSql(script, selectionStart = 10, selectionEnd = script.length)
+
+            assertEquals("SELECT id, name FROM users;", fake.lastExecutedSql)
+            assertTrue(session.isResultsVisible.value)
+            assertFalse(session.isExecuting.value)
+            val rows = session.executionSummary.value?.primaryResult as QueryResult.Rows
+            assertEquals(listOf("id", "name"), rows.columns)
+            assertEquals("Alice", rows.rows[0][1].displayText())
+
+            session.dismissResults()
+            assertFalse(session.isResultsVisible.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `openInMemory switches active connection and cancelExecution invokes hook`() {
+        val tempDir = Files.createTempDirectory("mind_db_mem").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val fake = FakeSqlExecutor()
+            val session = DatabaseSession(fake, tempDir, scope, autoConnectDefault = false)
+
+            session.openInMemory()
+            assertTrue(session.activeConnection.value?.isInMemory == true)
+
+            session.cancelExecution()
+            assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+}
