@@ -1,4 +1,3 @@
-
 package com.mysteriouszero.mind.feature.editor.ui
 
 import androidx.compose.foundation.Canvas
@@ -13,14 +12,15 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
+import com.mysteriouszero.mind.editor.core.TextDocument
 
 @Composable
 fun LineNumberGutter(
-    text: String,
+    document: TextDocument,
     textLayout: TextLayoutResult?,
     scrollOffset: Int,
     color: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
 
@@ -28,44 +28,40 @@ fun LineNumberGutter(
         color = color,
         fontFamily = FontFamily.Monospace,
         fontSize = 14.sp,
-        lineHeight = 22.sp
+        lineHeight = 22.sp,
     )
 
     Canvas(modifier = modifier) {
         val layout = textLayout ?: return@Canvas
-
         var lastDrawnLineNumber = 0
 
-        for (line in 0 until layout.lineCount) {
-            val lineStart = layout.getLineStart(line)
+        for (visualLine in 0 until layout.lineCount) {
+            val topY = layout.getLineTop(visualLine) - scrollOffset
+            val bottomY = layout.getLineBottom(visualLine) - scrollOffset
+            if (bottomY < 0f) continue
+            if (topY > size.height) break
 
-            val lineNumber = text
-                .take(lineStart)
-                .count { it == '\n' } + 1
+            val lineStart = layout.getLineStart(visualLine)
+            val lineNumber = document.offsetToPosition(lineStart).line + 1
 
             // Avoid repeating numbers on wrapped visual lines.
             if (lineNumber == lastDrawnLineNumber) continue
-
             lastDrawnLineNumber = lineNumber
 
             val numberLayout = textMeasurer.measure(
                 text = AnnotatedString(lineNumber.toString()),
-                style = numberStyle
+                style = numberStyle,
             )
 
-            val baseline = layout.getLineBaseline(line) - scrollOffset
+            val baseline = layout.getLineBaseline(visualLine) - scrollOffset
             val top = baseline - numberLayout.firstBaseline
-
-            if (top + numberLayout.size.height < 0 ||
-                top > size.height
-            ) continue
 
             drawText(
                 textLayoutResult = numberLayout,
                 topLeft = Offset(
                     x = size.width - numberLayout.size.width,
-                    y = top
-                )
+                    y = top,
+                ),
             )
         }
     }
