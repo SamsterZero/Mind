@@ -1,6 +1,8 @@
 package com.mysteriouszero.mind.feature.editor.ui
 
+import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -92,6 +94,7 @@ import com.mysteriouszero.mind.feature.database.ui.ErdDiagramSheet
 import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
 import com.mysteriouszero.mind.feature.database.ui.QueryLibrarySheet
 import com.mysteriouszero.mind.feature.database.ui.QueryResultsPanel
+import com.mysteriouszero.mind.feature.database.ui.WelcomeScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -104,6 +107,7 @@ fun SqlWorkspace(
     editorViewModel: EditorViewModel = viewModel(),
     databaseViewModel: DatabaseViewModel = viewModel(),
     isImeVisible: Boolean = WindowInsets.isImeVisible,
+    showWelcomeInitially: Boolean = true,
 ) {
     val isRestoring by editorViewModel.isRestoring.collectAsState()
     val benchmarkState by editorViewModel.benchmarkTextFieldState.collectAsState()
@@ -127,7 +131,8 @@ fun SqlWorkspace(
     val beautifyOptions by editorViewModel.beautifyOptions.collectAsState()
     val uglifyOptions by editorViewModel.uglifyOptions.collectAsState()
     val activeConnection by databaseViewModel.activeConnection.collectAsState()
-    val availableDatabases by databaseViewModel.availableDatabases.collectAsState()
+    val recentConnections by databaseViewModel.recentConnections.collectAsState()
+    val connectionError by databaseViewModel.connectionError.collectAsState()
     val isExecuting by databaseViewModel.isExecuting.collectAsState()
     val isResultsVisible by databaseViewModel.isResultsVisible.collectAsState()
     val executionSummary by databaseViewModel.executionSummary.collectAsState()
@@ -153,6 +158,8 @@ fun SqlWorkspace(
     var showErd by remember { mutableStateOf(false) }
     var showQueryLibrary by remember { mutableStateOf(false) }
     var showFormatOptions by remember { mutableStateOf(false) }
+    var showWelcome by remember { mutableStateOf(showWelcomeInitially) }
+    var pendingNewDbFileName by remember { mutableStateOf("database.db") }
     var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
     var pendingExportPayload by remember { mutableStateOf<String?>(null) }
     var pendingImportRequest by remember { mutableStateOf<PendingImportRequest?>(null) }
@@ -169,6 +176,27 @@ fun SqlWorkspace(
             views = views,
             columnsByObject = schemaColumnsByObject,
         )
+    }
+
+    val createDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-sqlite3"),
+    ) { uri: Uri? ->
+        val fallbackName = pendingNewDbFileName
+        if (uri != null) {
+            val resolvedName = resolveDisplayName(context, uri) ?: fallbackName
+            databaseViewModel.createDatabaseFile(uri, resolvedName)
+            showWelcome = false
+        }
+    }
+
+    val openDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val resolvedName = resolveDisplayName(context, uri) ?: "database.db"
+            databaseViewModel.openDatabaseFile(uri, resolvedName)
+            showWelcome = false
+        }
     }
 
     val createCsvLauncher = rememberLauncherForActivityResult(
@@ -248,12 +276,43 @@ fun SqlWorkspace(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 editorViewModel.flushDraft()
+                databaseViewModel.syncActiveDatabaseToFile()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
+    }
+
+    LaunchedEffect(activeConnection) {
+        if (activeConnection != null) {
+            showWelcome = false
+        }
+    }
+
+    if (showWelcome && activeConnection == null) {
+        WelcomeScreen(
+            recentConnections = recentConnections,
+            connectionError = connectionError,
+            onCreateNewDatabase = { suggestedName ->
+                pendingNewDbFileName = suggestedName
+                createDbLauncher.launch(suggestedName)
+            },
+            onOpenDatabaseFile = { openDbLauncher.launch(arrayOf("*/*")) },
+            onOpenInMemory = {
+                databaseViewModel.openInMemory()
+                showWelcome = false
+            },
+            onOpenRecent = { recent ->
+                databaseViewModel.openRecentConnection(recent)
+                showWelcome = false
+            },
+            onRemoveRecent = databaseViewModel::removeRecentConnection,
+            onContinueWithoutDb = { showWelcome = false },
+            onDismissError = databaseViewModel::clearConnectionError,
+        )
+        return
     }
 
     Scaffold(
@@ -283,7 +342,6 @@ fun SqlWorkspace(
                             }
                             Surface(
                                 onClick = {
-                                    databaseViewModel.refreshDatabaseList()
                                     showDbSelector = true
                                 },
                                 shape = MaterialTheme.shapes.small,
@@ -554,10 +612,19 @@ fun SqlWorkspace(
                 engine = databaseViewModel.engine,
                 capabilities = databaseViewModel.capabilities,
                 activeConnection = activeConnection,
-                availableDatabases = availableDatabases,
-                onSelectDatabase = databaseViewModel::openDatabase,
+                recentConnections = recentConnections,
+                onCreateDatabaseFile = { suggestedName ->
+                    pendingNewDbFileName = suggestedName
+                    createDbLauncher.launch(suggestedName)
+                },
+                onOpenDatabaseFile = { openDbLauncher.launch(arrayOf("*/*")) },
+                onSelectRecent = databaseViewModel::openRecentConnection,
+                onRemoveRecent = databaseViewModel::removeRecentConnection,
                 onSelectInMemory = databaseViewModel::openInMemory,
-                onDeleteDatabase = databaseViewModel::deleteDatabase,
+                onDisconnect = {
+                    databaseViewModel.disconnect()
+                    showWelcome = true
+                },
                 onDismiss = { showDbSelector = false },
             )
         }
@@ -932,6 +999,19 @@ private fun EditorTabBar(
             )
         }
     }
+}
+
+private fun resolveDisplayName(context: Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
 }
 
 private data class PendingImportRequest(

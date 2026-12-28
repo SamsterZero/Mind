@@ -95,11 +95,16 @@ data class QueryExecutionSummary(
  */
 interface SqlExecutor : DatabaseExecutor {
     override suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo = when (config) {
-        is ConnectionConfig.LocalFile -> openOrCreateDatabase(config.file)
+        is ConnectionConfig.LocalFile -> openOrCreateDatabase(config.file, config.displayNameOverride)
         is ConnectionConfig.InMemory -> openInMemory(config.name)
     }
 
     suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo
+
+    suspend fun openOrCreateDatabase(
+        file: File,
+        displayNameOverride: String? = null,
+    ): DatabaseConnectionInfo = openOrCreateDatabase(file)
 
     suspend fun openInMemory(name: String = ":memory:"): DatabaseConnectionInfo
 

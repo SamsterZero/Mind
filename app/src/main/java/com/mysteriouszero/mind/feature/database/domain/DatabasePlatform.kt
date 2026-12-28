@@ -39,6 +39,7 @@ sealed interface ConnectionConfig {
     data class LocalFile(
         override val engineId: String,
         val file: File,
+        val displayNameOverride: String? = null,
     ) : ConnectionConfig
 
     data class InMemory(

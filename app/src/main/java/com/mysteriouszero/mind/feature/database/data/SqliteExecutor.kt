@@ -75,7 +75,13 @@ class SqliteExecutor(
     private val _activeConnection = MutableStateFlow<DatabaseConnectionInfo?>(null)
     override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _activeConnection.asStateFlow()
 
-    override suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo = withContext(ioDispatcher) {
+    override suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo =
+        openOrCreateDatabase(file, displayNameOverride = null)
+
+    override suspend fun openOrCreateDatabase(
+        file: File,
+        displayNameOverride: String?,
+    ): DatabaseConnectionInfo = withContext(ioDispatcher) {
         dbMutex.withLock {
             database?.close()
             file.parentFile?.mkdirs()
@@ -83,12 +89,28 @@ class SqliteExecutor(
             database = db
             val info = DatabaseConnectionInfo(
                 id = file.absolutePath,
-                displayName = file.name,
+                displayName = displayNameOverride?.takeIf { it.isNotBlank() } ?: file.name,
                 path = file.absolutePath,
                 isInMemory = false,
             )
             _activeConnection.value = info
             info
+        }
+    }
+
+    suspend fun checkpointAndReadBytes(): Result<ByteArray> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            val path = db.path
+            if (path.isNullOrBlank() || path == ":memory:") {
+                return@withLock Result.failure(IllegalStateException("In-memory databases cannot be exported as files."))
+            }
+            runCatching {
+                runCatching {
+                    db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+                }
+                File(path).readBytes()
+            }
         }
     }
 

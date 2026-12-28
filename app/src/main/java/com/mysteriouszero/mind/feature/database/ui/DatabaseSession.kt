@@ -55,7 +55,8 @@ class DatabaseSession(
     private val scope: CoroutineScope,
     private val queryLibraryRepository: QueryLibraryRepository? = null,
     private val erdLayoutRepository: ErdLayoutRepository? = null,
-    autoConnectDefault: Boolean = true,
+    autoConnectDefault: Boolean = false,
+    private val onDatabaseMutated: (() -> Unit)? = null,
 ) {
     val activeConnection: StateFlow<DatabaseConnectionInfo?> = executor.activeConnection
     val engine: DatabaseEngine = executor.engine
@@ -153,6 +154,52 @@ class DatabaseSession(
             file.isFile && (file.name.endsWith(".db") || file.name.endsWith(".sqlite"))
         }?.map { it.name }?.sorted().orEmpty()
         _availableDatabases.value = files
+    }
+
+    fun openLocalFile(
+        file: File,
+        displayNameOverride: String? = null,
+    ) {
+        cancelExecution()
+        _selectedObjectDetails.value = null
+        _browsingPage.value = null
+        _schemaError.value = null
+        _dataOperationError.value = null
+        scope.launch {
+            try {
+                executor.open(
+                    ConnectionConfig.LocalFile(
+                        engineId = engine.id,
+                        file = file,
+                        displayNameOverride = displayNameOverride,
+                    ),
+                )
+                refreshSchemaInternal()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _schemaError.value = e.message ?: "Failed to open database '${displayNameOverride ?: file.name}'."
+            }
+        }
+    }
+
+    suspend fun openLocalFileBlocking(
+        file: File,
+        displayNameOverride: String? = null,
+    ) {
+        cancelExecution()
+        _selectedObjectDetails.value = null
+        _browsingPage.value = null
+        _schemaError.value = null
+        _dataOperationError.value = null
+        executor.open(
+            ConnectionConfig.LocalFile(
+                engineId = engine.id,
+                file = file,
+                displayNameOverride = displayNameOverride,
+            ),
+        )
+        refreshSchemaInternal()
     }
 
     fun openDatabase(rawName: String) {
@@ -335,6 +382,7 @@ class DatabaseSession(
                     val currentPage = _browsingPage.value?.page ?: 0
                     _browsingPage.value = provider.browseObject(obj, page = currentPage)
                     refreshSchemaInternal()
+                    onDatabaseMutated?.invoke()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -376,6 +424,7 @@ class DatabaseSession(
                     val currentPage = _browsingPage.value?.page ?: 0
                     _browsingPage.value = provider.browseObject(obj, page = currentPage)
                     refreshSchemaInternal()
+                    onDatabaseMutated?.invoke()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -471,6 +520,9 @@ class DatabaseSession(
                     _executionSummary.value = summary
                     recordQueryHistory(sqlToRun, summary)
                     refreshSchemaInternal()
+                    if (!summary.hasError) {
+                        onDatabaseMutated?.invoke()
+                    }
                 }
             } finally {
                 if (gen == executionGeneration.get()) {
@@ -683,7 +735,10 @@ class DatabaseSession(
             try {
                 val res = manager.createIndex(request)
                 res.onFailure { _schemaError.value = it.message ?: "Failed to create index." }
-                res.onSuccess { refreshSchemaInternal() }
+                res.onSuccess {
+                    refreshSchemaInternal()
+                    onDatabaseMutated?.invoke()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -703,7 +758,10 @@ class DatabaseSession(
             try {
                 val res = manager.dropIndex(indexName, ifExists = true)
                 res.onFailure { _schemaError.value = it.message ?: "Failed to drop index." }
-                res.onSuccess { refreshSchemaInternal() }
+                res.onSuccess {
+                    refreshSchemaInternal()
+                    onDatabaseMutated?.invoke()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -738,6 +796,19 @@ class DatabaseSession(
         scope.launch {
             _queryHistory.value = repo.recordHistory(entry)
         }
+    }
+
+    suspend fun disconnect() {
+        cancelExecution()
+        _selectedObjectDetails.value = null
+        _browsingPage.value = null
+        _schemaObjects.value = emptyList()
+        _indexes.value = emptyList()
+        _schemaDiagram.value = null
+        _erdSavedPositions.value = emptyMap()
+        _schemaError.value = null
+        _dataOperationError.value = null
+        executor.close()
     }
 
     suspend fun close() {
