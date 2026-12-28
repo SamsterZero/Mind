@@ -139,7 +139,6 @@ fun ErdDiagramSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        sheetGesturesEnabled = false,
     ) {
         Column(
             modifier = Modifier

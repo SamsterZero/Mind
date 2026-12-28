@@ -208,6 +208,17 @@ class ErdDiagramInstrumentedTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("users").assertIsDisplayed()
             assertEquals(persistedUsers, savedPositions.getValue("TABLE:users"))
+
+            // 7. Dragging down on the sheet header dismisses the ERD sheet
+            composeRule.onNodeWithText("ER Diagram").performTouchInput {
+                swipe(
+                    start = center,
+                    end = center + Offset(0f, 600f),
+                    durationMillis = 250L,
+                )
+            }
+            composeRule.waitForIdle()
+            assertEquals(false, isSheetOpen)
         } finally {
             executor.close()
         }
