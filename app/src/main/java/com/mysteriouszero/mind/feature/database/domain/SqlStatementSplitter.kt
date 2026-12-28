@@ -199,6 +199,65 @@ object SqlStatementSplitter {
         return BoundSql(out.toString(), args)
     }
 
+    /**
+     * Extracts ordered, distinct bind parameter keys (`?1`, `:name`, `@name`, `$name`)
+     * from [sql], skipping strings, quoted/bracketed identifiers, and comments.
+     */
+    fun extractParameterNames(sql: CharSequence): List<String> {
+        val names = LinkedHashSet<String>()
+        var positionalIndex = 1
+        var i = 0
+        val len = sql.length
+
+        while (i < len) {
+            val c = sql[i]
+            when {
+                c == '\'' || c == '"' || c == '`' -> i = skipQuoted(sql, i, c)
+                c == '[' -> {
+                    i++
+                    while (i < len && sql[i] != ']') i++
+                    if (i < len) i++
+                }
+                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                    i += 2
+                    while (i < len && sql[i] != '\n') i++
+                }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    i += 2
+                    while (i < len) {
+                        if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
+                            i += 2
+                            break
+                        }
+                        i++
+                    }
+                }
+                c == '?' -> {
+                    i++
+                    val numStart = i
+                    while (i < len && sql[i].isDigit()) i++
+                    val idx = if (i > numStart) {
+                        val parsed = sql.subSequence(numStart, i).toString().toIntOrNull() ?: positionalIndex
+                        if (parsed >= positionalIndex) positionalIndex = parsed + 1
+                        parsed
+                    } else {
+                        positionalIndex++
+                    }
+                    names.add("?$idx")
+                }
+                (c == ':' || c == '@' || c == '$') && i + 1 < len && (sql[i + 1].isLetter() || sql[i + 1] == '_') -> {
+                    val prefix = c
+                    i++
+                    val nameStart = i
+                    while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                    names.add("$prefix${sql.subSequence(nameStart, i)}")
+                }
+                else -> i++
+            }
+        }
+        return names.toList()
+    }
+
     private fun skipQuoted(source: CharSequence, startIndex: Int, quote: Char): Int {
         val len = source.length
         var i = startIndex + 1

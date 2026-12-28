@@ -79,7 +79,14 @@ data class QueryExecutionSummary(
  * Clean boundary between the SQL editor and database execution engines.
  */
 interface SqlExecutor {
+    val engine: DatabaseEngine
+    val capabilities: DatabaseCapabilities
     val activeConnection: StateFlow<DatabaseConnectionInfo?>
+
+    suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo = when (config) {
+        is ConnectionConfig.LocalFile -> openOrCreateDatabase(config.file)
+        is ConnectionConfig.InMemory -> openInMemory(config.name)
+    }
 
     suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo
 

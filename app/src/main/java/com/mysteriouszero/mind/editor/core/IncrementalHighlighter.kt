@@ -54,11 +54,21 @@ class HighlightSnapshot(
  * without re-scanning the old text, re-lexes from `startLine`, and stops as soon as
  * the outgoing [LexerLineState] converges with the previous cache.
  */
-class IncrementalHighlighter {
+class IncrementalHighlighter(
+    private var lexer: LineLexer = SqlLexer,
+) {
     private val cachedLines = ArrayList<LexedLine>()
     private var lastDocument: TextDocument? = null
 
     val lineCount: Int get() = cachedLines.size
+
+    fun setLexer(newLexer: LineLexer, document: TextDocument? = null): HighlightUpdateStats? {
+        if (lexer.languageId == newLexer.languageId) return null
+        lexer = newLexer
+        cachedLines.clear()
+        lastDocument = null
+        return document?.let { rebuildAll(it) }
+    }
 
     fun tokensForLine(line: Int): List<SqlToken> {
         if (line !in cachedLines.indices) return emptyList()
@@ -156,7 +166,7 @@ class IncrementalHighlighter {
         var line = startLine.coerceAtLeast(0)
         while (line < newLineCount) {
             val prevCached = cachedLines[line]
-            val lexed = SqlLexer.lexLine(document.lineText(line), state)
+            val lexed = lexer.lexLine(document.lineText(line), state)
             cachedLines[line] = lexed
             linesRelexed++
 
@@ -206,7 +216,7 @@ class IncrementalHighlighter {
         cachedLines.ensureCapacity(document.lineCount)
         var state = LexerLineState.NORMAL
         for (line in 0 until document.lineCount) {
-            val lexed = SqlLexer.lexLine(document.lineText(line), state)
+            val lexed = lexer.lexLine(document.lineText(line), state)
             cachedLines.add(lexed)
             state = lexed.endState
         }

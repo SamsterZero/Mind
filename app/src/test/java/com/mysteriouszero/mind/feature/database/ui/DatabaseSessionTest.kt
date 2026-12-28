@@ -1,7 +1,10 @@
 package com.mysteriouszero.mind.feature.database.ui
 
+import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
@@ -24,6 +27,8 @@ import org.junit.Test
 class DatabaseSessionTest {
 
     private class FakeSqlExecutor : SqlExecutor {
+        override val engine: DatabaseEngine = SqliteDriver.engine
+        override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
         private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
         override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
 
@@ -123,6 +128,8 @@ class DatabaseSessionTest {
             val firstGate = CompletableDeferred<Unit>()
             var callCount = 0
             val executor = object : SqlExecutor {
+                override val engine: DatabaseEngine = SqliteDriver.engine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
                 private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
                 override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
 
@@ -177,6 +184,8 @@ class DatabaseSessionTest {
             var hookCancelled = false
             var executorClosed = false
             val executor = object : SqlExecutor {
+                override val engine: DatabaseEngine = SqliteDriver.engine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
                 private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
                 override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
 
@@ -211,6 +220,27 @@ class DatabaseSessionTest {
             assertTrue(hookCancelled)
             assertTrue(executorClosed)
             assertFalse(session.isExecuting.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `runSql prompts for parameters and executes upon submitParameters`() {
+        val tempDir = Files.createTempDirectory("mind_db_params").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val fake = FakeSqlExecutor()
+            val session = DatabaseSession(fake, tempDir, scope, autoConnectDefault = false)
+
+            session.runSql("SELECT * FROM users WHERE id = :id;", 0, 0)
+            val pending = session.pendingParameters.value
+            assertEquals(listOf(":id"), pending?.parameterNames)
+
+            session.submitParameters(mapOf(":id" to SqlParameterValue.Integer(7L)))
+            assertEquals(null, session.pendingParameters.value)
+            assertTrue(session.isResultsVisible.value)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

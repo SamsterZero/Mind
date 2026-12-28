@@ -15,7 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "com.mysteriouszero.mind"
-        minSdk = 37
+        minSdk = 29
         targetSdk = 37
 
         versionCode = 1

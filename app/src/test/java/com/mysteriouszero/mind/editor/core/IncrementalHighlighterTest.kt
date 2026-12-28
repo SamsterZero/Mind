@@ -80,4 +80,22 @@ class IncrementalHighlighterTest {
         assertEquals(30_001, editStats.totalLines)
         assertTrue("1.7MB incremental update took too long: $elapsedMs ms", elapsedMs < 50.0)
     }
+
+    @Test
+    fun `incremental highlighter supports pluggable custom LineLexer`() {
+        val customLexer = object : LineLexer {
+            override val languageId: String = "custom-kv"
+            override fun lexLine(line: CharSequence, initialState: LexerLineState): LexedLine =
+                LexedLine(
+                    initialState,
+                    LexerLineState.NORMAL,
+                    listOf(SqlToken(0, line.length, SqlTokenType.FUNCTION)),
+                )
+        }
+        val highlighter = IncrementalHighlighter(customLexer)
+        val doc = TextDocument.fromString("GET user:1")
+        val stats = highlighter.update(doc)
+        assertEquals(1, stats.linesRelexed)
+        assertEquals(listOf(SqlTokenType.FUNCTION), highlighter.tokensForLine(0).map { it.type })
+    }
 }

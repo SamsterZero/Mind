@@ -3,9 +3,11 @@ package com.mysteriouszero.mind.feature.database.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.mysteriouszero.mind.feature.database.data.SqliteExecutor
+import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +15,10 @@ import kotlinx.coroutines.runBlocking
 
 class DatabaseViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val sqliteExecutor = SqliteExecutor()
+    private val driverRegistry = DatabaseDriverRegistry().apply {
+        register(SqliteDriver)
+    }
+    private val sqliteExecutor = driverRegistry.get("sqlite")!!.createExecutor()
     private val session = DatabaseSession(
         sqlExecutor = sqliteExecutor,
         databasesDir = File(application.filesDir, "databases"),
@@ -25,9 +30,13 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     val isExecuting: StateFlow<Boolean> get() = session.isExecuting
     val isResultsVisible: StateFlow<Boolean> get() = session.isResultsVisible
     val executionSummary: StateFlow<QueryExecutionSummary?> get() = session.executionSummary
+    val pendingParameters: StateFlow<DatabaseSession.PendingParameterRequest?> get() = session.pendingParameters
 
     fun runSql(fullText: CharSequence, selectionStart: Int, selectionEnd: Int) =
         session.runSql(fullText, selectionStart, selectionEnd)
+
+    fun submitParameters(values: Map<String, SqlParameterValue>) = session.submitParameters(values)
+    fun dismissParameterPrompt() = session.dismissParameterPrompt()
 
     fun cancelExecution() = session.cancelExecution()
     fun dismissResults() = session.dismissResults()

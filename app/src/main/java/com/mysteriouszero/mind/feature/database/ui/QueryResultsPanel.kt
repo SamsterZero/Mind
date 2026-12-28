@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +45,7 @@ import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 
 @Composable
 fun QueryResultsPanel(
@@ -312,6 +314,78 @@ fun DatabaseSelectorDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close")
+            }
+        },
+    )
+}
+
+@Composable
+fun ParameterInputDialog(
+    parameterNames: List<String>,
+    onRun: (Map<String, SqlParameterValue>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val textValues = remember(parameterNames) {
+        mutableStateOf(parameterNames.associateWith { "" })
+    }
+    val nullFlags = remember(parameterNames) {
+        mutableStateOf(parameterNames.associateWith { false })
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Query Parameters") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (param in parameterNames) {
+                    val isNull = nullFlags.value[param] == true
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = if (isNull) "NULL" else textValues.value[param].orEmpty(),
+                            onValueChange = { updated ->
+                                textValues.value = textValues.value + (param to updated)
+                            },
+                            label = { Text(param) },
+                            enabled = !isNull,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = isNull,
+                                onCheckedChange = { checked ->
+                                    nullFlags.value = nullFlags.value + (param to checked)
+                                },
+                            )
+                            Text("NULL", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val bound = parameterNames.associateWith { name ->
+                    if (nullFlags.value[name] == true) {
+                        SqlParameterValue.Null
+                    } else {
+                        val raw = textValues.value[name].orEmpty()
+                        raw.toLongOrNull()?.let { SqlParameterValue.Integer(it) }
+                            ?: raw.toDoubleOrNull()?.let { SqlParameterValue.Real(it) }
+                            ?: SqlParameterValue.Text(raw)
+                    }
+                }
+                onRun(bound)
+            }) {
+                Text("Run")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
             }
         },
     )

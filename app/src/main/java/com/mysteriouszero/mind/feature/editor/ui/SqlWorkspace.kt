@@ -53,6 +53,7 @@ import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
 import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
+import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
 import com.mysteriouszero.mind.feature.database.ui.QueryResultsPanel
 import kotlinx.coroutines.flow.StateFlow
 
@@ -81,6 +82,7 @@ fun SqlWorkspace(
     val isExecuting by databaseViewModel.isExecuting.collectAsState()
     val isResultsVisible by databaseViewModel.isResultsVisible.collectAsState()
     val executionSummary by databaseViewModel.executionSummary.collectAsState()
+    val pendingParameters by databaseViewModel.pendingParameters.collectAsState()
     var showDbSelector by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -315,6 +317,14 @@ fun SqlWorkspace(
                 onSelectDatabase = databaseViewModel::openDatabase,
                 onSelectInMemory = databaseViewModel::openInMemory,
                 onDismiss = { showDbSelector = false },
+            )
+        }
+
+        pendingParameters?.let { pending ->
+            ParameterInputDialog(
+                parameterNames = pending.parameterNames,
+                onRun = databaseViewModel::submitParameters,
+                onDismiss = databaseViewModel::dismissParameterPrompt,
             )
         }
     }

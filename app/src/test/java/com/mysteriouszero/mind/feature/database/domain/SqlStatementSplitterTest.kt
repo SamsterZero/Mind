@@ -94,4 +94,10 @@ class SqlStatementSplitterTest {
             SqlStatementSplitter.bindParameters("SELECT :missing;", emptyMap())
         }
     }
+
+    @Test
+    fun `extractParameterNames finds distinct placeholders outside strings and comments`() {
+        val sql = "SELECT ':ignored', /* ?99 */ :id, ?1, ?, :id, @role FROM t;"
+        assertEquals(listOf(":id", "?1", "?2", "@role"), SqlStatementSplitter.extractParameterNames(sql))
+    }
 }

@@ -4,6 +4,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
+import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -34,8 +35,16 @@ class DatabaseSession(
     private val _isResultsVisible = MutableStateFlow(false)
     val isResultsVisible: StateFlow<Boolean> = _isResultsVisible.asStateFlow()
 
+    data class PendingParameterRequest(
+        val sql: String,
+        val parameterNames: List<String>,
+    )
+
     private val _executionSummary = MutableStateFlow<QueryExecutionSummary?>(null)
     val executionSummary: StateFlow<QueryExecutionSummary?> = _executionSummary.asStateFlow()
+
+    private val _pendingParameters = MutableStateFlow<PendingParameterRequest?>(null)
+    val pendingParameters: StateFlow<PendingParameterRequest?> = _pendingParameters.asStateFlow()
 
     private var activeJob: Job? = null
     private val executionGeneration = AtomicLong(0L)
@@ -87,6 +96,35 @@ class DatabaseSession(
         } else {
             fullText.toString()
         }
+
+        if (parameters.isEmpty() && sqlExecutor.capabilities.supportsParameters) {
+            val requiredParams = SqlStatementSplitter.extractParameterNames(sqlToRun)
+            if (requiredParams.isNotEmpty()) {
+                _pendingParameters.value = PendingParameterRequest(
+                    sql = sqlToRun,
+                    parameterNames = requiredParams,
+                )
+                return
+            }
+        }
+
+        executePreparedSql(sqlToRun, parameters)
+    }
+
+    fun submitParameters(values: Map<String, SqlParameterValue>) {
+        val pending = _pendingParameters.value ?: return
+        _pendingParameters.value = null
+        executePreparedSql(pending.sql, values)
+    }
+
+    fun dismissParameterPrompt() {
+        _pendingParameters.value = null
+    }
+
+    private fun executePreparedSql(
+        sqlToRun: String,
+        parameters: Map<String, SqlParameterValue>,
+    ) {
 
         cancelHook?.invoke()
         activeJob?.cancel()

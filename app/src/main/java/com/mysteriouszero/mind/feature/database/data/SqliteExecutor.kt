@@ -8,7 +8,14 @@ import android.database.sqlite.SQLiteProgram
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
+import com.mysteriouszero.mind.feature.database.domain.DatabaseCategory
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDriver
+import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
@@ -33,7 +40,10 @@ import kotlinx.coroutines.withContext
  */
 class SqliteExecutor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : SqlExecutor {
+) : SqlExecutor, DatabaseMetadataProvider {
+
+    override val engine: DatabaseEngine = SqliteDriver.engine
+    override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
 
     private val dbMutex = Mutex()
     private var database: SQLiteDatabase? = null
@@ -304,6 +314,27 @@ class SqliteExecutor(
             kw == "BEGIN" || kw == "COMMIT" || kw == "ROLLBACK" || kw == "SAVEPOINT"
         }
 
+    override suspend fun listObjects(): List<DatabaseObject> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock emptyList()
+            val objects = ArrayList<DatabaseObject>()
+            db.rawQuery(
+                "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(0) ?: continue
+                    val kind = when (cursor.getString(1)?.lowercase()) {
+                        "view" -> DatabaseObjectKind.VIEW
+                        else -> DatabaseObjectKind.TABLE
+                    }
+                    objects.add(DatabaseObject(name = name, kind = kind))
+                }
+            }
+            objects
+        }
+    }
+
     override suspend fun close() = withContext(ioDispatcher) {
         dbMutex.withLock {
             database?.close()
@@ -311,4 +342,23 @@ class SqliteExecutor(
             _activeConnection.value = null
         }
     }
+}
+
+object SqliteDriver : DatabaseDriver {
+    override val engine = DatabaseEngine(
+        id = "sqlite",
+        displayName = "SQLite",
+        category = DatabaseCategory.RELATIONAL,
+        defaultQueryLanguage = "sql-sqlite",
+    )
+
+    override val capabilities = DatabaseCapabilities(
+        queryLanguages = setOf("sql-sqlite"),
+        supportsTransactions = true,
+        supportsParameters = true,
+        supportsCancellation = true,
+        supportsSchemaInspection = true,
+    )
+
+    override fun createExecutor(): SqlExecutor = SqliteExecutor()
 }
