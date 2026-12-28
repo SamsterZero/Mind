@@ -54,8 +54,8 @@ Mind is an editor-centric native Android SQL client built with Kotlin and Jetpac
 | SQLite database file open/create & connection interface | Done | P0 | Phase 1 editor | `SqlExecutor` interface + `SqliteExecutor` open/create `.db` files and `:memory:` DBs; `DatabaseSelectorDialog` wired | Phase 2 |
 | Statement execution, cancellation & transaction handling | Done | P0 | SQLite integration | `SqlStatementSplitter` + `SqliteExecutor` execute scripts on `Dispatchers.IO` with `CancellationSignal` and explicit transactions | Phase 2 |
 | Parameterized query support | In Progress | P1 | SQLite integration | `SqlStatementSplitter.bindParameters` tested for `?`, `?1`, `:name`, `@name`, `$name`; UI parameter input dialog deferred | Phase 2 |
-| Query results table, execution timing & error reporting | Done | P0 | Statement execution | `QueryResultsPanel` shows scrollable table, distinct `NULL` styling, execution duration, and SQLite error offset | Phase 2 |
-| On-device `SqliteExecutor` integration verification | In Progress | P0 | Connected device/emulator | Verify end-to-end `SQLiteDatabase` queries, cancellation, and transactions on Android hardware/emulator | Phase 2 |
+| Query results table, execution timing & error reporting | Done | P0 | Statement execution | `QueryResultsPanel` navigates multi-statement results, shows distinct `NULL` styling, execution duration, and statement start offset | Phase 2 |
+| On-device `SqliteExecutor` integration verification | In Progress | P0 | Connected device/emulator | `SqliteExecutorInstrumentedTest` written & compiled; execution on Android device/emulator still pending | Phase 2 |
 
 ---
 
