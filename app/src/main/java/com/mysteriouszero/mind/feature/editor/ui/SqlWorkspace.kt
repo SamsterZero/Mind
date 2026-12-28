@@ -1,5 +1,6 @@
 package com.mysteriouszero.mind.feature.editor.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,12 +8,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,12 +30,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mysteriouszero.mind.editor.core.EditorCommand
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.TextPosition
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +51,14 @@ fun SqlWorkspace(
     val benchmarkState by editorViewModel.benchmarkTextFieldState.collectAsState()
     val editorState = benchmarkState ?: editorViewModel.textFieldState
     val highlightSnapshotState = editorViewModel.highlightSnapshot.collectAsState()
+    val preferences by editorViewModel.preferences.collectAsState()
+    val isFindVisible by editorViewModel.isFindVisible.collectAsState()
+    val isReplaceVisible by editorViewModel.isReplaceVisible.collectAsState()
+    val findQuery by editorViewModel.findQuery.collectAsState()
+    val replaceQuery by editorViewModel.replaceQuery.collectAsState()
+    val matchCase by editorViewModel.matchCase.collectAsState()
+    val searchMatchesState = editorViewModel.searchMatches.collectAsState()
+    val activeMatchIndexState = editorViewModel.activeMatchIndex.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, editorViewModel) {
@@ -64,7 +81,22 @@ fun SqlWorkspace(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Mind")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Mind")
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                tonalElevation = 2.dp,
+                            ) {
+                                Text(
+                                    text = if (benchmarkState != null) "benchmark_5k.sql" else "query.sql",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                         EditorStatusSubtitle(
                             cursorPositionFlow = editorViewModel.cursorPosition,
                             highlightSnapshotState = highlightSnapshotState,
@@ -72,6 +104,14 @@ fun SqlWorkspace(
                     }
                 },
                 actions = {
+                    IconButton(onClick = {
+                        if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Find and replace",
+                        )
+                    }
                     IconButton(onClick = onRunQuery) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
@@ -87,6 +127,7 @@ fun SqlWorkspace(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -102,18 +143,19 @@ fun SqlWorkspace(
                     ) {
                         Text("Redo")
                     }
-                    TextButton(
-                        onClick = {
-                            editorState.edit {
-                                replace(selection.min, selection.max, "    ")
-                            }
-                        },
-                    ) {
+                    TextButton(onClick = { editorViewModel.indentSelection() }) {
                         Text("Tab")
                     }
-                    TextButton(
-                        onClick = { editorViewModel.toggleBenchmark5kLines() },
-                    ) {
+                    TextButton(onClick = { editorViewModel.outdentSelection() }) {
+                        Text("Shift-Tab")
+                    }
+                    TextButton(onClick = { editorViewModel.toggleLineComment() }) {
+                        Text("Comment")
+                    }
+                    TextButton(onClick = { editorViewModel.selectCurrentLine() }) {
+                        Text("Line")
+                    }
+                    TextButton(onClick = { editorViewModel.toggleBenchmark5kLines() }) {
                         Text(if (benchmarkState != null) "Exit 5k" else "5k Lines")
                     }
                 }
@@ -125,11 +167,151 @@ fun SqlWorkspace(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            if (isFindVisible) {
+                FindReplaceBar(
+                    findQuery = findQuery,
+                    replaceQuery = replaceQuery,
+                    matchCase = matchCase,
+                    isReplaceVisible = isReplaceVisible,
+                    matchCount = searchMatchesState.value.size,
+                    activeIndex = activeMatchIndexState.value,
+                    onFindQueryChange = editorViewModel::updateFindQuery,
+                    onReplaceQueryChange = editorViewModel::updateReplaceQuery,
+                    onToggleMatchCase = editorViewModel::toggleMatchCase,
+                    onToggleReplace = editorViewModel::toggleReplaceVisible,
+                    onFindPrevious = editorViewModel::findPrevious,
+                    onFindNext = editorViewModel::findNext,
+                    onReplaceCurrent = editorViewModel::replaceCurrent,
+                    onReplaceAll = editorViewModel::replaceAll,
+                    onClose = editorViewModel::closeFind,
+                )
+            }
+
             SqlEditor(
                 state = editorState,
                 highlightSnapshot = highlightSnapshotState,
+                preferences = preferences,
+                searchMatches = searchMatchesState,
+                activeMatchIndex = activeMatchIndexState,
+                onCommand = { cmd ->
+                    when (cmd) {
+                        EditorCommand.INDENT -> {
+                            editorViewModel.indentSelection()
+                            true
+                        }
+                        EditorCommand.OUTDENT -> {
+                            editorViewModel.outdentSelection()
+                            true
+                        }
+                        EditorCommand.TOGGLE_LINE_COMMENT -> {
+                            editorViewModel.toggleLineComment()
+                            true
+                        }
+                        EditorCommand.DUPLICATE_LINE -> {
+                            editorViewModel.duplicateCurrentLine()
+                            true
+                        }
+                        EditorCommand.SELECT_LINE -> {
+                            editorViewModel.selectCurrentLine()
+                            true
+                        }
+                        EditorCommand.FIND -> {
+                            editorViewModel.openFind(showReplace = false)
+                            true
+                        }
+                        EditorCommand.REPLACE -> {
+                            editorViewModel.openFind(showReplace = true)
+                            true
+                        }
+                        else -> false
+                    }
+                },
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+@Composable
+private fun FindReplaceBar(
+    findQuery: String,
+    replaceQuery: String,
+    matchCase: Boolean,
+    isReplaceVisible: Boolean,
+    matchCount: Int,
+    activeIndex: Int,
+    onFindQueryChange: (String) -> Unit,
+    onReplaceQueryChange: (String) -> Unit,
+    onToggleMatchCase: () -> Unit,
+    onToggleReplace: () -> Unit,
+    onFindPrevious: () -> Unit,
+    onFindNext: () -> Unit,
+    onReplaceCurrent: () -> Unit,
+    onReplaceAll: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(tonalElevation = 3.dp) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedTextField(
+                    value = findQuery,
+                    onValueChange = onFindQueryChange,
+                    placeholder = { Text("Find") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (matchCount == 0) "0/0" else "${activeIndex + 1}/$matchCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                TextButton(onClick = onToggleMatchCase) {
+                    Text(if (matchCase) "Aa*" else "Aa")
+                }
+                IconButton(onClick = onFindPrevious, enabled = matchCount > 0) {
+                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous match")
+                }
+                IconButton(onClick = onFindNext, enabled = matchCount > 0) {
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next match")
+                }
+                TextButton(onClick = onToggleReplace) {
+                    Text(if (isReplaceVisible) "Hide" else "Replace")
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close find")
+                }
+            }
+
+            if (isReplaceVisible) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    OutlinedTextField(
+                        value = replaceQuery,
+                        onValueChange = onReplaceQueryChange,
+                        placeholder = { Text("Replace with") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onReplaceCurrent, enabled = matchCount > 0) {
+                        Text("Replace")
+                    }
+                    TextButton(onClick = onReplaceAll, enabled = matchCount > 0) {
+                        Text("All")
+                    }
+                }
+            }
         }
     }
 }
