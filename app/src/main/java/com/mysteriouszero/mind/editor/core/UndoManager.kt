@@ -45,8 +45,63 @@ class UndoManager(
             }
             undoStack.addLast(entry)
         }
-        coalescingBroken = false
+        coalescingBroken = !allowCoalesce
     }
+
+    /**
+     * Rebases or invalidates undo/redo entries after an unrecorded [TextEdit] so that
+     * subsequent undo/redo operations do not use stale offsets or overwrite unrecorded changes.
+     */
+    fun rebaseAfterUnrecordedEdit(edit: TextEdit) {
+        val delta = edit.insertedLength - edit.deletedLength
+        coalescingBroken = true
+
+        rebaseStack(undoStack, delta, edit.start, edit.end, useInverseRange = true)
+        rebaseStack(redoStack, delta, edit.start, edit.end, useInverseRange = false)
+    }
+
+    private fun rebaseStack(
+        stack: ArrayDeque<UndoEntry>,
+        delta: Int,
+        editStart: Int,
+        editEnd: Int,
+        useInverseRange: Boolean,
+    ) {
+        if (stack.isEmpty()) return
+        val updated = ArrayList<UndoEntry>(stack.size)
+        for (entry in stack) {
+            val activeRange = if (useInverseRange) entry.inverseEdit else entry.edit
+            when {
+                editEnd <= activeRange.start -> {
+                    updated.add(entry.shiftBy(delta))
+                }
+                editStart >= activeRange.end -> {
+                    updated.add(entry)
+                }
+                else -> {
+                    // Unrecorded edit overlaps this entry's range; drop it to preserve the unrecorded change.
+                }
+            }
+        }
+        stack.clear()
+        for (entry in updated) {
+            stack.addLast(entry)
+        }
+    }
+
+    private fun UndoEntry.shiftBy(delta: Int): UndoEntry = UndoEntry(
+        edit = edit.copy(start = edit.start + delta, end = edit.end + delta),
+        inverseEdit = inverseEdit.copy(start = inverseEdit.start + delta, end = inverseEdit.end + delta),
+        selectionBefore = TextSelection(
+            anchor = selectionBefore.anchor + delta,
+            active = selectionBefore.active + delta,
+        ),
+        selectionAfter = TextSelection(
+            anchor = selectionAfter.anchor + delta,
+            active = selectionAfter.active + delta,
+        ),
+        timestampMs = timestampMs,
+    )
 
     fun undo(): UndoEntry? {
         val entry = undoStack.removeLastOrNull() ?: return null

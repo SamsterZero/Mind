@@ -45,7 +45,9 @@ class EditorController(
         val oldDoc = document
         val deletedText = oldDoc.text.substring(safeStart, safeEnd)
         if (deletedText == replacement) {
-            if (newSelection != null) selection = newSelection.clamped(document.length)
+            val targetSelection = (newSelection ?: TextSelection(safeStart + replacement.length))
+                .clamped(document.length)
+            setSelection(targetSelection)
             return
         }
 
@@ -81,6 +83,8 @@ class EditorController(
                 ),
                 allowCoalesce = allowCoalesce,
             )
+        } else {
+            undoManager.rebaseAfterUnrecordedEdit(edit)
         }
     }
 
@@ -97,8 +101,19 @@ class EditorController(
             replaceText(selection.start, selection.end, "")
             return
         }
-        if (selection.start == 0) return
-        replaceText(selection.start - 1, selection.start, "")
+        val pos = selection.start
+        if (pos == 0) return
+        val text = document.text
+        val deleteStart = if (
+            pos >= 2 &&
+            text[pos - 1].isLowSurrogate() &&
+            text[pos - 2].isHighSurrogate()
+        ) {
+            pos - 2
+        } else {
+            pos - 1
+        }
+        replaceText(deleteStart, pos, "")
     }
 
     fun undo(): Boolean {
@@ -145,14 +160,27 @@ class EditorController(
         )
     }
 
+    private fun selectedLineRange(): IntRange {
+        val startLine = document.offsetToPosition(selection.start).line
+        if (selection.isCollapsed) return startLine..startLine
+        val endPos = document.offsetToPosition(selection.end)
+        val endLine = if (endPos.column == 0 && endPos.line > startLine) {
+            endPos.line - 1
+        } else {
+            endPos.line
+        }
+        return startLine..endLine
+    }
+
     private fun indentSelectedLines(): Boolean {
         val indent = " ".repeat(tabSize)
         if (selection.isCollapsed) {
             insertAtCursor(indent)
             return true
         }
-        val startLine = document.offsetToPosition(selection.start).line
-        val endLine = document.offsetToPosition(selection.end).line
+        val lineRange = selectedLineRange()
+        val startLine = lineRange.first
+        val endLine = lineRange.last
         val blockStart = document.lineStartOffset(startLine)
         val blockEnd = document.lineEndOffset(endLine, includeNewline = false)
         val lines = (startLine..endLine).map { indent + document.lineText(it) }
@@ -168,8 +196,9 @@ class EditorController(
     }
 
     private fun outdentSelectedLines(): Boolean {
-        val startLine = document.offsetToPosition(selection.start).line
-        val endLine = document.offsetToPosition(selection.end).line
+        val lineRange = selectedLineRange()
+        val startLine = lineRange.first
+        val endLine = lineRange.last
         val blockStart = document.lineStartOffset(startLine)
         val blockEnd = document.lineEndOffset(endLine, includeNewline = false)
 
@@ -200,8 +229,9 @@ class EditorController(
     }
 
     private fun toggleLineComment(): Boolean {
-        val startLine = document.offsetToPosition(selection.start).line
-        val endLine = document.offsetToPosition(selection.end).line
+        val lineRange = selectedLineRange()
+        val startLine = lineRange.first
+        val endLine = lineRange.last
         val blockStart = document.lineStartOffset(startLine)
         val blockEnd = document.lineEndOffset(endLine, includeNewline = false)
 

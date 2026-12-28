@@ -39,7 +39,8 @@ fun SqlWorkspace(
     onRunQuery: () -> Unit = {},
     editorViewModel: EditorViewModel = viewModel(),
 ) {
-    val editorState = editorViewModel.textFieldState
+    val benchmarkState by editorViewModel.benchmarkTextFieldState.collectAsState()
+    val editorState = benchmarkState ?: editorViewModel.textFieldState
     val highlightSnapshotState = editorViewModel.highlightSnapshot.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -111,9 +112,9 @@ fun SqlWorkspace(
                         Text("Tab")
                     }
                     TextButton(
-                        onClick = { editorViewModel.loadSample5kLines() },
+                        onClick = { editorViewModel.toggleBenchmark5kLines() },
                     ) {
-                        Text("5k Lines")
+                        Text(if (benchmarkState != null) "Exit 5k" else "5k Lines")
                     }
                 }
             }

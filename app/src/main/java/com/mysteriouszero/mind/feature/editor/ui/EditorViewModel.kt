@@ -30,8 +30,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Holds [TextFieldState] in memory across configuration changes (no Bundle/Saveable serialization)
- * and persists document contents to [DocumentDraftRepository] on [Dispatchers.IO].
- * Runs [TextDocument] indexing and [IncrementalHighlighter] updates off the main thread.
+ * and persists the user's active document to [DocumentDraftRepository] on [Dispatchers.IO].
+ * Benchmark buffers are kept completely isolated from the user's document, undo history, and draft storage.
  */
 @OptIn(FlowPreview::class)
 class EditorViewModel(
@@ -42,9 +42,13 @@ class EditorViewModel(
         draftsDir = File(application.filesDir, "drafts"),
     )
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
-    private val highlighter = IncrementalHighlighter()
+    private val userHighlighter = IncrementalHighlighter()
+    private val benchmarkHighlighter = IncrementalHighlighter()
 
     val textFieldState: TextFieldState = TextFieldState(initialText = INITIAL_SQL)
+
+    private val _benchmarkTextFieldState = MutableStateFlow<TextFieldState?>(null)
+    val benchmarkTextFieldState: StateFlow<TextFieldState?> = _benchmarkTextFieldState.asStateFlow()
 
     private val _highlightSnapshot = MutableStateFlow(HighlightSnapshot.Empty)
     val highlightSnapshot: StateFlow<HighlightSnapshot> = _highlightSnapshot.asStateFlow()
@@ -80,9 +84,14 @@ class EditorViewModel(
 
     private fun observeTextForHighlighting() {
         viewModelScope.launch {
-            snapshotFlow { textFieldState.text.toString() }
+            snapshotFlow {
+                val bench = _benchmarkTextFieldState.value
+                val active = bench ?: textFieldState
+                (bench != null) to active.text.toString()
+            }
                 .distinctUntilChanged()
-                .map { text ->
+                .map { (isBenchmark, text) ->
+                    val highlighter = if (isBenchmark) benchmarkHighlighter else userHighlighter
                     val doc = TextDocument.fromString(text)
                     val stats = highlighter.update(doc)
                     highlighter.snapshot(doc, stats)
@@ -115,7 +124,10 @@ class EditorViewModel(
 
     private fun observeSelectionForCursor() {
         viewModelScope.launch {
-            snapshotFlow { textFieldState.selection.end }
+            snapshotFlow {
+                val active = _benchmarkTextFieldState.value ?: textFieldState
+                active.selection.end
+            }
                 .distinctUntilChanged()
                 .collect { offset ->
                     val doc = _highlightSnapshot.value.document
@@ -139,15 +151,22 @@ class EditorViewModel(
         }
     }
 
-    fun loadSample5kLines() {
-        val sample = withContextSafeSample(5000)
-        textFieldState.edit {
-            replace(0, length, sample)
+    fun toggleBenchmark5kLines() {
+        if (_benchmarkTextFieldState.value != null) {
+            _benchmarkTextFieldState.value = null
+            return
+        }
+        viewModelScope.launch {
+            val sample = withContext(defaultDispatcher) {
+                generateLargeSampleSql(5000)
+            }
+            // Isolated TextFieldState starts with empty undo history and is never persisted.
+            _benchmarkTextFieldState.value = TextFieldState(initialText = sample)
         }
     }
 
-    private fun withContextSafeSample(lines: Int): String = buildString(lines * 56) {
-        appendLine("-- Generated $lines-line SQLite benchmark query")
+    private fun generateLargeSampleSql(lines: Int): String = buildString(lines * 56) {
+        appendLine("-- Generated $lines-line SQLite benchmark query (isolated buffer)")
         for (i in 1..lines) {
             append("SELECT id, name, ROUND(score * 1.5, 2) FROM users WHERE id = ")
             append(i)

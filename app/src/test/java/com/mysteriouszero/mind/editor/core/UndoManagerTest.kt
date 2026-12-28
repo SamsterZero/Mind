@@ -44,4 +44,20 @@ class UndoManagerTest {
         assertTrue(controller.undo())
         assertEquals("SELECT", controller.document.text)
     }
+
+    @Test
+    fun `allowCoalesce false acts as a barrier for subsequent edits`() {
+        var now = 1000L
+        val controller = EditorController(clockMs = { now })
+
+        controller.replaceText(0, 0, "A", allowCoalesce = false)
+        now += 50
+        controller.insertAtCursor("B")
+
+        assertEquals("AB", controller.document.text)
+        assertTrue(controller.undo())
+        assertEquals("A", controller.document.text)
+        assertTrue(controller.undo())
+        assertEquals("", controller.document.text)
+    }
 }
