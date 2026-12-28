@@ -6,14 +6,14 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 
 ## Implemented Capabilities
 
-- **Custom SQL Editor (`BasicTextField` + `TextFieldState`)** with native Android IME / Gboard support and explicit restoration lock (`isRestoring`)
+- **Custom SQL Editor (`BasicTextField` + `TextFieldState`)** with **JetBrains Mono** query typography, native Android IME / Gboard support, and explicit restoration lock (`isRestoring`)
 - **Incremental Line-Stateful SQL Lexer** (`Dispatchers.Default`) with monotonic revision guards and viewport-scoped syntax highlighting
 - **Zero-Allocation Line Number Gutter** using pre-measured digit glyphs
 - **Find & Replace Bar** with case-sensitive toggle, wrap-around match navigation, `replaceCurrent`, and `replaceAll`
 - **Smart Editing:** auto-indentation on newline, context-aware bracket/quote auto-pairing & skip-over, word/line selection, indent/outdent, indentation-preserving `-- ` line commenting, and line duplication
 - **Hardware Keyboard Shortcuts** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, `Ctrl/Cmd+F`, `Ctrl/Cmd+H`, `Ctrl/Cmd+L`, `Ctrl/Cmd+/`, `Ctrl/Cmd+D`, `Tab`, `Shift+Tab`)
 - **Thread-Safe File-Backed Persistence:** `Mutex`-serialized draft, cursor selection, and `EditorPreferences` recovery across rotation and process death without Activity `Bundle` bloat
-- **SQLite Execution & Results:** `SqlExecutor` / `SqliteExecutor` with `CancellationSignal`, multi-statement transaction wrapping, `SqlStatementSplitter`, `DatabaseSelectorDialog` (`.db` files & `:memory:`), and collapsible `QueryResultsPanel` with distinct `NULL` rendering and timing
+- **SQLite Execution & Results:** `SqlExecutor` / `SqliteExecutor` with `CancellationSignal`, multi-statement transaction wrapping & rollback, `SqlStatementSplitter` (comments, escaped quotes, `[brackets]`, `?1`/`:name` params), `DatabaseSelectorDialog` (`.db` files & `:memory:`), and collapsible `QueryResultsPanel` with multi-statement navigation, distinct `NULL` rendering, timing, and statement-offset errors
 
 ## Tech Stack
 
