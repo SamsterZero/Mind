@@ -162,20 +162,6 @@ fun SqlWorkspace(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
-                            Surface(
-                                onClick = {
-                                    databaseViewModel.refreshDatabaseList()
-                                    showDbSelector = true
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                tonalElevation = 2.dp,
-                            ) {
-                                Text(
-                                    text = activeConnection?.displayName ?: "No DB",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
                         }
                         EditorStatusSubtitle(
                             cursorPositionFlow = editorViewModel.cursorPosition,
