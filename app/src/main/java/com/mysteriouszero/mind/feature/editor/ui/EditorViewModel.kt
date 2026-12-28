@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysteriouszero.mind.editor.core.BracketMatch
+import com.mysteriouszero.mind.editor.core.CompletionItem
+import com.mysteriouszero.mind.editor.core.EditorDiagnostic
 import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.SearchMatch
@@ -39,6 +42,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val matchCase: StateFlow<Boolean> get() = session.matchCase
     val searchMatches: StateFlow<List<SearchMatch>> get() = session.searchMatches
     val activeMatchIndex: StateFlow<Int> get() = session.activeMatchIndex
+    val completionItems: StateFlow<List<CompletionItem>> get() = session.completionItems
+    val diagnostics: StateFlow<List<EditorDiagnostic>> get() = session.diagnostics
+    val bracketMatch: StateFlow<BracketMatch?> get() = session.bracketMatch
 
     fun updatePreferences(newPreferences: EditorPreferences) = session.updatePreferences(newPreferences)
     fun openFind(showReplace: Boolean = false) = session.openFind(showReplace)
@@ -67,6 +73,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun saveAndClosePendingTab() = session.saveAndClosePendingTab()
     fun dismissCloseTabPrompt() = session.dismissCloseTabPrompt()
     fun insertTextAtCursor(snippet: String) = session.insertTextAtCursor(snippet)
+    fun updateSchemaCompletion(
+        tables: List<String>,
+        views: List<String>,
+        columnsByObject: Map<String, List<String>>,
+    ) = session.updateSchemaCompletion(tables, views, columnsByObject)
+    fun applyCompletion(item: CompletionItem) = session.applyCompletion(item)
+    fun dismissCompletions() = session.dismissCompletions()
+    fun formatDocument() = session.formatDocument()
+    fun loadSqlInActiveTab(sql: String) = session.loadSqlInActiveTab(sql)
 
     override fun onCleared() {
         session.flushDraftBlocking()

@@ -3,12 +3,18 @@ package com.mysteriouszero.mind.feature.editor.ui
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
+import com.mysteriouszero.mind.editor.core.BracketMatch
+import com.mysteriouszero.mind.editor.core.CompletionItem
 import com.mysteriouszero.mind.editor.core.EditorBufferOps
+import com.mysteriouszero.mind.editor.core.EditorDiagnostic
 import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.editor.core.FindReplaceEngine
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.IncrementalHighlighter
+import com.mysteriouszero.mind.editor.core.LanguageIntelligenceProvider
+import com.mysteriouszero.mind.editor.core.SchemaCompletionSource
 import com.mysteriouszero.mind.editor.core.SearchMatch
+import com.mysteriouszero.mind.editor.core.SqlLanguageIntelligence
 import com.mysteriouszero.mind.editor.core.TextDocument
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
@@ -51,6 +57,7 @@ class EditorSession(
     private val defaultDispatcher: CoroutineDispatcher,
     private val ioDispatcher: CoroutineDispatcher,
     private val scope: CoroutineScope,
+    private val languageIntelligence: LanguageIntelligenceProvider = SqlLanguageIntelligence(),
 ) {
     private val userHighlighter = IncrementalHighlighter()
     private val benchmarkHighlighter = IncrementalHighlighter()
@@ -113,6 +120,18 @@ class EditorSession(
     private val _activeMatchIndex = MutableStateFlow(-1)
     val activeMatchIndex: StateFlow<Int> = _activeMatchIndex.asStateFlow()
 
+    private val _schemaCompletionSource = MutableStateFlow(SchemaCompletionSource())
+    private val _completionsDismissedAtOffset = MutableStateFlow<Int?>(null)
+
+    private val _completionItems = MutableStateFlow<List<CompletionItem>>(emptyList())
+    val completionItems: StateFlow<List<CompletionItem>> = _completionItems.asStateFlow()
+
+    private val _diagnostics = MutableStateFlow<List<EditorDiagnostic>>(emptyList())
+    val diagnostics: StateFlow<List<EditorDiagnostic>> = _diagnostics.asStateFlow()
+
+    private val _bracketMatch = MutableStateFlow<BracketMatch?>(null)
+    val bracketMatch: StateFlow<BracketMatch?> = _bracketMatch.asStateFlow()
+
     @Volatile
     private var isRestored = false
 
@@ -128,6 +147,7 @@ class EditorSession(
         observeSelectionForCursor()
         observeSearchMatches()
         observeActiveTabDirtyState()
+        observeLanguageIntelligence()
     }
 
     private fun restoreDraftAndPreferences() {
@@ -293,6 +313,120 @@ class EditorSession(
                         FindReplaceEngine.findNextIndex(matches, activeState.selection.min)
                     }
                 }
+        }
+    }
+
+    private fun observeLanguageIntelligence() {
+        scope.launch {
+            val activeTextFlow = combine(_activeTextFieldState, _benchmarkTextFieldState) { activeTab, bench ->
+                bench ?: activeTab
+            }.flatMapLatest { active ->
+                snapshotFlow { active.text }
+            }.distinctUntilChanged()
+
+            activeTextFlow
+                .debounce(250L)
+                .mapLatest { textSeq ->
+                    withContext(defaultDispatcher) {
+                        languageIntelligence.diagnose(textSeq)
+                    }
+                }
+                .collect { diags ->
+                    _diagnostics.value = diags
+                }
+        }
+
+        scope.launch {
+            val cursorStateFlow = combine(_activeTextFieldState, _benchmarkTextFieldState) { activeTab, bench ->
+                bench ?: activeTab
+            }.flatMapLatest { active ->
+                snapshotFlow {
+                    Triple(active.text.toString(), active.selection.start, active.selection.end)
+                }
+            }
+
+            combine(
+                cursorStateFlow,
+                _schemaCompletionSource,
+                _completionsDismissedAtOffset,
+            ) { (text, selStart, selEnd), schema, dismissedOffset ->
+                if (selStart != selEnd) {
+                    Pair<BracketMatch?, List<CompletionItem>>(null, emptyList())
+                } else {
+                    val bracket = languageIntelligence.matchBracket(text, selEnd)
+                    val completions = if (dismissedOffset == selEnd) {
+                        emptyList()
+                    } else {
+                        val ctx = languageIntelligence.extractCompletionContext(text, selEnd)
+                        languageIntelligence.complete(ctx, schema)
+                    }
+                    Pair(bracket, completions)
+                }
+            }.collect { (bracket, completions) ->
+                _bracketMatch.value = bracket
+                _completionItems.value = completions
+            }
+        }
+    }
+
+    fun updateSchemaCompletion(
+        tables: List<String>,
+        views: List<String>,
+        columnsByObject: Map<String, List<String>>,
+    ) {
+        _schemaCompletionSource.value = SchemaCompletionSource(
+            tables = tables,
+            views = views,
+            columnsByObject = columnsByObject,
+        )
+    }
+
+    fun applyCompletion(item: CompletionItem) {
+        if (_isRestoring.value) return
+        val state = activeState
+        val sel = state.selection
+        if (!sel.collapsed) return
+        val ctx = languageIntelligence.extractCompletionContext(state.text, sel.end)
+        val replaceStart = ctx.prefixStartOffset.coerceIn(0, state.text.length)
+        val replaceEnd = sel.end.coerceIn(replaceStart, state.text.length)
+        val cursorOffsetInInsert = if (item.insertText.endsWith("()")) {
+            item.insertText.length - 1
+        } else {
+            item.insertText.length
+        }
+        state.edit {
+            replace(replaceStart, replaceEnd, item.insertText)
+            selection = TextRange(replaceStart + cursorOffsetInInsert)
+        }
+        _completionsDismissedAtOffset.value = replaceStart + cursorOffsetInInsert
+    }
+
+    fun dismissCompletions() {
+        _completionsDismissedAtOffset.value = activeState.selection.end
+        _completionItems.value = emptyList()
+    }
+
+    fun formatDocument() {
+        if (_isRestoring.value) return
+        val state = activeState
+        val prefs = _preferences.value
+        val formatted = languageIntelligence.format(
+            text = state.text,
+            tabSize = prefs.tabSize,
+            useSpaces = prefs.useSpaces,
+        )
+        if (formatted == state.text.toString()) return
+        state.edit {
+            replace(0, length, formatted)
+            selection = TextRange(formatted.length)
+        }
+    }
+
+    fun loadSqlInActiveTab(sql: String) {
+        if (_isRestoring.value) return
+        activeState.edit {
+            replace(0, length, sql)
+            selection = TextRange(sql.length)
         }
     }
 

@@ -51,11 +51,15 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mysteriouszero.mind.editor.core.BracketMatch
 import com.mysteriouszero.mind.editor.core.DefaultKeyBindings
+import com.mysteriouszero.mind.editor.core.DiagnosticSeverity
 import com.mysteriouszero.mind.editor.core.EditorCommand
+import com.mysteriouszero.mind.editor.core.EditorDiagnostic
 import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.editor.core.GutterMetrics
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
@@ -72,6 +76,8 @@ fun SqlEditor(
     preferences: EditorPreferences = EditorPreferences(),
     searchMatches: State<List<SearchMatch>> = remember { mutableStateOf(emptyList()) },
     activeMatchIndex: State<Int> = remember { mutableIntStateOf(-1) },
+    diagnostics: State<List<EditorDiagnostic>> = remember { mutableStateOf(emptyList()) },
+    bracketMatch: State<BracketMatch?> = remember { mutableStateOf(null) },
     onCommand: (EditorCommand) -> Boolean = { false },
     modifier: Modifier = Modifier,
     palette: SqlSyntaxPalette = if (isSystemInDarkTheme()) SqlSyntaxPalette.Dark else SqlSyntaxPalette.Light,
@@ -103,6 +109,10 @@ fun SqlEditor(
     val defaultTextColor = colorScheme.onSurface
     val matchBg = Color(0x44FBBF24)
     val activeMatchBg = Color(0x88F59E0B)
+    val bracketMatchBg = colorScheme.primary.copy(alpha = 0.22f)
+    val bracketMismatchBg = colorScheme.error.copy(alpha = 0.28f)
+    val errorColor = colorScheme.error
+    val warningColor = Color(0xFFF59E0B)
 
     val inputTransformation = remember(preferences) {
         InputTransformation {
@@ -195,6 +205,28 @@ fun SqlEditor(
                     )
                 }
             }
+
+            val bracket = bracketMatch.value
+            if (bracket != null) {
+                val bg = if (bracket.isMatched) bracketMatchBg else bracketMismatchBg
+                if (bracket.openOffset in 0 until length) {
+                    addStyle(
+                        SpanStyle(background = bg, fontWeight = FontWeight.Bold),
+                        bracket.openOffset,
+                        bracket.openOffset + 1,
+                    )
+                }
+                if (bracket.isMatched &&
+                    bracket.closeOffset != bracket.openOffset &&
+                    bracket.closeOffset in 0 until length
+                ) {
+                    addStyle(
+                        SpanStyle(background = bg, fontWeight = FontWeight.Bold),
+                        bracket.closeOffset,
+                        bracket.closeOffset + 1,
+                    )
+                }
+            }
         }
     }
 
@@ -280,6 +312,34 @@ fun SqlEditor(
                                     topLeft = Offset(0f, top),
                                     size = Size(size.width, bottom - top),
                                 )
+                            }
+                            if (layout != null) {
+                                val layoutLen = layout.layoutInput.text.length
+                                for (diag in diagnostics.value) {
+                                    val start = diag.startOffset.coerceIn(0, layoutLen)
+                                    val end = diag.endOffset.coerceIn(start, layoutLen)
+                                    if (start >= layoutLen) continue
+                                    val line = layout.getLineForOffset(start)
+                                    val lineEnd = minOf(end, layout.getLineEnd(line, visibleEnd = true))
+                                    val startBox = layout.getHorizontalPosition(start, usePrimaryDirection = true)
+                                    val endBox = if (lineEnd > start) {
+                                        layout.getHorizontalPosition(lineEnd, usePrimaryDirection = true)
+                                    } else {
+                                        startBox + 8f
+                                    }
+                                    val underlineY = layout.getLineBottom(line) - 2f
+                                    val lineColor = when (diag.severity) {
+                                        DiagnosticSeverity.ERROR -> errorColor
+                                        DiagnosticSeverity.WARNING -> warningColor
+                                        DiagnosticSeverity.INFO -> colorScheme.primary
+                                    }
+                                    drawLine(
+                                        color = lineColor,
+                                        start = Offset(startBox, underlineY),
+                                        end = Offset(maxOf(endBox, startBox + 8f), underlineY),
+                                        strokeWidth = 2.5f,
+                                    )
+                                }
                             }
                         },
                     ) {
