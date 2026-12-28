@@ -100,4 +100,62 @@ class SqlStatementSplitterTest {
         val sql = "SELECT ':ignored', /* ?99 */ :id, ?1, ?, :id, @role FROM t;"
         assertEquals(listOf(":id", "?1", "?2", "@role"), SqlStatementSplitter.extractParameterNames(sql))
     }
+
+    @Test
+    fun `split preserves semicolons inside CREATE TRIGGER bodies including CASE END`() {
+        val script = """
+            CREATE TRIGGER log_insert AFTER INSERT ON items
+            BEGIN
+                INSERT INTO audit(msg) VALUES (CASE WHEN NEW.v > 0 THEN 'pos' ELSE 'neg' END);
+                UPDATE stats SET total = total + 1;
+            END;
+            SELECT * FROM items;
+            DELETE FROM items WHERE id = 1;
+        """.trimIndent()
+
+        val statements = SqlStatementSplitter.split(script)
+        assertEquals(3, statements.size)
+        assertEquals("SELECT * FROM items", statements[1].sql)
+        assertEquals("DELETE FROM items WHERE id = 1", statements[2].sql)
+    }
+
+    @Test
+    fun `classifyExecution distinguishes WITH CTEs and RETURNING clauses`() {
+        assertEquals(
+            StatementExecutionKind.QUERY_WITH_ROWS,
+            SqlStatementSplitter.classifyExecution("-- c\nWITH cte AS (SELECT 1) SELECT * FROM cte"),
+        )
+        assertEquals(
+            StatementExecutionKind.DML_INSERT,
+            SqlStatementSplitter.classifyExecution("/* c */ WITH cte AS (SELECT 1) INSERT INTO t SELECT * FROM cte"),
+        )
+        assertEquals(
+            StatementExecutionKind.DML_UPDATE_OR_DELETE,
+            SqlStatementSplitter.classifyExecution("WITH cte AS (SELECT 1) UPDATE t SET x = 1"),
+        )
+        assertEquals(
+            StatementExecutionKind.DML_UPDATE_OR_DELETE,
+            SqlStatementSplitter.classifyExecution("WITH cte AS (SELECT 1) DELETE FROM t"),
+        )
+        assertEquals(
+            StatementExecutionKind.QUERY_WITH_ROWS,
+            SqlStatementSplitter.classifyExecution("INSERT INTO t VALUES (1) RETURNING id"),
+        )
+        assertEquals(
+            StatementExecutionKind.QUERY_WITH_ROWS,
+            SqlStatementSplitter.classifyExecution("UPDATE t SET x = 2 RETURNING *"),
+        )
+        assertEquals(
+            StatementExecutionKind.QUERY_WITH_ROWS,
+            SqlStatementSplitter.classifyExecution("DELETE FROM t WHERE id = 1 RETURNING id"),
+        )
+    }
+
+    @Test
+    fun `requiresAutocommit identifies VACUUM, PRAGMA, ATTACH, and DETACH`() {
+        assertEquals(true, SqlStatementSplitter.requiresAutocommit("VACUUM;"))
+        assertEquals(true, SqlStatementSplitter.requiresAutocommit("PRAGMA foreign_keys = ON;"))
+        assertEquals(true, SqlStatementSplitter.requiresAutocommit("ATTACH 'x.db' AS aux;"))
+        assertEquals(false, SqlStatementSplitter.requiresAutocommit("INSERT INTO t VALUES (1);"))
+    }
 }

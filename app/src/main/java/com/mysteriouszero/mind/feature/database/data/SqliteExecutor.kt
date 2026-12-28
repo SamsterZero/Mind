@@ -21,6 +21,7 @@ import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
+import com.mysteriouszero.mind.feature.database.domain.StatementExecutionKind
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -128,7 +129,11 @@ class SqliteExecutor(
 
             val results = ArrayList<QueryResult>(statements.size)
             val wasInTransactionBefore = db.inTransaction()
-            val manageTransaction = statements.size > 1 && !containsTransactionControl(statements.map { it.sql })
+            val manageTransaction = statements.size > 1 &&
+                statements.none {
+                    SqlStatementSplitter.isTransactionControl(it.sql) ||
+                        SqlStatementSplitter.requiresAutocommit(it.sql)
+                }
 
             if (manageTransaction) {
                 db.beginTransaction()
@@ -213,7 +218,8 @@ class SqliteExecutor(
         cancelSignal: CancellationSignal,
         startNs: Long,
     ): QueryResult {
-        if (returnsRows(sql)) {
+        val kind = SqlStatementSplitter.classifyExecution(sql)
+        if (kind == StatementExecutionKind.QUERY_WITH_ROWS) {
             val cursor = if (bindArgs.isEmpty()) {
                 db.rawQuery(sql, null, cancelSignal)
             } else {
@@ -257,14 +263,13 @@ class SqliteExecutor(
             val stmt = db.compileStatement(sql)
             try {
                 bindProgramArgs(stmt, bindArgs)
-                val firstWord = SqlStatementSplitter.firstKeywordUpper(sql)
-                return when (firstWord) {
-                    "INSERT" -> {
+                return when (kind) {
+                    StatementExecutionKind.DML_INSERT -> {
                         val count = stmt.executeUpdateDelete().toLong()
                         val ms = (System.nanoTime() - startNs) / 1_000_000L
                         QueryResult.Update(count, "$count row(s) inserted", ms)
                     }
-                    "UPDATE", "DELETE" -> {
+                    StatementExecutionKind.DML_UPDATE_OR_DELETE -> {
                         val count = stmt.executeUpdateDelete().toLong()
                         val ms = (System.nanoTime() - startNs) / 1_000_000L
                         QueryResult.Update(count, "$count row(s) affected", ms)
@@ -302,17 +307,6 @@ class SqliteExecutor(
         Cursor.FIELD_TYPE_BLOB -> CellValue.Blob(cursor.getBlob(columnIndex)?.size ?: 0)
         else -> CellValue.Null
     }
-
-    private fun returnsRows(sql: String): Boolean {
-        val kw = SqlStatementSplitter.firstKeywordUpper(sql)
-        return kw == "SELECT" || kw == "PRAGMA" || kw == "EXPLAIN" || kw == "WITH"
-    }
-
-    private fun containsTransactionControl(statements: List<String>): Boolean =
-        statements.any {
-            val kw = SqlStatementSplitter.firstKeywordUpper(it)
-            kw == "BEGIN" || kw == "COMMIT" || kw == "ROLLBACK" || kw == "SAVEPOINT"
-        }
 
     override suspend fun listObjects(): List<DatabaseObject> = withContext(ioDispatcher) {
         dbMutex.withLock {

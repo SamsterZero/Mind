@@ -7,6 +7,7 @@ import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
+import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +19,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     private val driverRegistry = DatabaseDriverRegistry().apply {
         register(SqliteDriver)
     }
-    private val sqliteExecutor = driverRegistry.get("sqlite")!!.createExecutor()
+    private val sqliteExecutor = driverRegistry.get("sqlite")!!.createExecutor() as SqlExecutor
     private val session = DatabaseSession(
         sqlExecutor = sqliteExecutor,
         databasesDir = File(application.filesDir, "databases"),

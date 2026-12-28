@@ -76,14 +76,10 @@ data class QueryExecutionSummary(
 }
 
 /**
- * Clean boundary between the SQL editor and database execution engines.
+ * SQL-specific execution boundary extending [DatabaseExecutor].
  */
-interface SqlExecutor {
-    val engine: DatabaseEngine
-    val capabilities: DatabaseCapabilities
-    val activeConnection: StateFlow<DatabaseConnectionInfo?>
-
-    suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo = when (config) {
+interface SqlExecutor : DatabaseExecutor {
+    override suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo = when (config) {
         is ConnectionConfig.LocalFile -> openOrCreateDatabase(config.file)
         is ConnectionConfig.InMemory -> openInMemory(config.name)
     }
@@ -98,6 +94,4 @@ interface SqlExecutor {
         maxRows: Int = 1000,
         onCancelHook: ((() -> Unit) -> Unit)? = null,
     ): QueryExecutionSummary
-
-    suspend fun close()
 }

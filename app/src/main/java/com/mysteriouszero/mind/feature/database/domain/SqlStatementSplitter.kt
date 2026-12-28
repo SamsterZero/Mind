@@ -11,10 +11,17 @@ data class BoundSql(
     val bindArgs: List<SqlParameterValue>,
 )
 
+enum class StatementExecutionKind {
+    QUERY_WITH_ROWS,
+    DML_INSERT,
+    DML_UPDATE_OR_DELETE,
+    OTHER,
+}
+
 /**
  * Splits SQL scripts into individual statements while ignoring semicolons inside
- * string literals, quoted identifiers (including escaped quotes), and comments.
- * Also extracts and binds SQLite positional (`?`, `?1`) and named (`:name`, `@name`, `$name`) parameters.
+ * string literals, quoted identifiers (including escaped quotes), comments, and
+ * `CREATE TRIGGER ... BEGIN ... END` bodies. Also classifies statements and extracts/binds parameters.
  */
 object SqlStatementSplitter {
 
@@ -23,6 +30,19 @@ object SqlStatementSplitter {
         val len = source.length
         var i = 0
         var stmtStart = 0
+
+        // Trigger body tracking for the current statement
+        var isTriggerHeaderCheckDone = false
+        var isCreateTrigger = false
+        var triggerBlockDepth = 0
+        var triggerCaseDepth = 0
+
+        fun resetStatementTracking() {
+            isTriggerHeaderCheckDone = false
+            isCreateTrigger = false
+            triggerBlockDepth = 0
+            triggerCaseDepth = 0
+        }
 
         fun emitStatement(rawEnd: Int) {
             var s = stmtStart
@@ -36,6 +56,7 @@ object SqlStatementSplitter {
                 }
             }
             stmtStart = rawEnd + 1
+            resetStatementTracking()
         }
 
         while (i < len) {
@@ -64,8 +85,35 @@ object SqlStatementSplitter {
                     if (i < len) i++
                 }
                 c == ';' -> {
-                    emitStatement(i)
+                    if (triggerBlockDepth == 0) {
+                        emitStatement(i)
+                    }
                     i++
+                }
+                c.isLetter() || c == '_' -> {
+                    val wordStart = i
+                    i++
+                    while (i < len && (source[i].isLetterOrDigit() || source[i] == '_')) i++
+                    val word = source.subSequence(wordStart, i).toString().uppercase()
+
+                    if (!isTriggerHeaderCheckDone) {
+                        isTriggerHeaderCheckDone = true
+                        isCreateTrigger = word == "CREATE" && startsWithCreateTrigger(source, wordStart)
+                    }
+
+                    if (isCreateTrigger) {
+                        when (word) {
+                            "BEGIN" -> triggerBlockDepth++
+                            "CASE" -> if (triggerBlockDepth > 0) triggerCaseDepth++
+                            "END" -> {
+                                if (triggerCaseDepth > 0) {
+                                    triggerCaseDepth--
+                                } else if (triggerBlockDepth > 0) {
+                                    triggerBlockDepth--
+                                }
+                            }
+                        }
+                    }
                 }
                 else -> i++
             }
@@ -77,6 +125,51 @@ object SqlStatementSplitter {
         return result
     }
 
+    private fun startsWithCreateTrigger(source: CharSequence, createStart: Int): Boolean {
+        val len = source.length
+        var i = createStart + 6 // after "CREATE"
+        val second = nextWordUpper(source, i) ?: return false
+        if (second.first == "TRIGGER") return true
+        if (second.first == "TEMP" || second.first == "TEMPORARY") {
+            val third = nextWordUpper(source, second.second) ?: return false
+            return third.first == "TRIGGER"
+        }
+        return false
+    }
+
+    private fun nextWordUpper(source: CharSequence, startIndex: Int): Pair<String, Int>? {
+        val len = source.length
+        var i = startIndex
+        while (i < len) {
+            val c = source[i]
+            when {
+                c.isWhitespace() -> i++
+                c == '-' && i + 1 < len && source[i + 1] == '-' -> {
+                    i += 2
+                    while (i < len && source[i] != '\n') i++
+                }
+                c == '/' && i + 1 < len && source[i + 1] == '*' -> {
+                    i += 2
+                    while (i < len) {
+                        if (source[i] == '*' && i + 1 < len && source[i + 1] == '/') {
+                            i += 2
+                            break
+                        }
+                        i++
+                    }
+                }
+                c.isLetter() || c == '_' -> {
+                    val start = i
+                    i++
+                    while (i < len && (source[i].isLetterOrDigit() || source[i] == '_')) i++
+                    return source.subSequence(start, i).toString().uppercase() to i
+                }
+                else -> return null
+            }
+        }
+        return null
+    }
+
     fun statementAtOffset(statements: List<SqlStatement>, offset: Int): SqlStatement? =
         statements.firstOrNull { offset in it.startOffset..it.endOffset }
 
@@ -84,9 +177,66 @@ object SqlStatementSplitter {
      * Returns the first SQL keyword in [sql] in uppercase, skipping leading whitespace,
      * `--` line comments, and `/* ... */` block comments.
      */
-    fun firstKeywordUpper(sql: CharSequence): String {
-        var i = 0
+    fun firstKeywordUpper(sql: CharSequence): String =
+        nextWordUpper(sql, 0)?.first.orEmpty()
+
+    /**
+     * Classifies a single SQL statement for execution, handling `WITH ... SELECT/INSERT/UPDATE/DELETE`
+     * CTEs and `INSERT/UPDATE/DELETE ... RETURNING` clauses.
+     */
+    fun classifyExecution(sql: CharSequence): StatementExecutionKind {
+        val tokens = topLevelKeywords(sql)
+        if (tokens.isEmpty()) return StatementExecutionKind.OTHER
+
+        val first = tokens.first()
+        if (first == "SELECT" || first == "PRAGMA" || first == "EXPLAIN" || first == "VALUES") {
+            return StatementExecutionKind.QUERY_WITH_ROWS
+        }
+
+        val mainVerb = if (first == "WITH") {
+            tokens.drop(1).firstOrNull {
+                it == "SELECT" || it == "INSERT" || it == "REPLACE" || it == "UPDATE" || it == "DELETE"
+            } ?: "SELECT"
+        } else {
+            first
+        }
+
+        if (mainVerb == "SELECT" || mainVerb == "VALUES") {
+            return StatementExecutionKind.QUERY_WITH_ROWS
+        }
+
+        val hasReturning = "RETURNING" in tokens
+        if (hasReturning && (mainVerb == "INSERT" || mainVerb == "REPLACE" || mainVerb == "UPDATE" || mainVerb == "DELETE")) {
+            return StatementExecutionKind.QUERY_WITH_ROWS
+        }
+
+        return when (mainVerb) {
+            "INSERT", "REPLACE" -> StatementExecutionKind.DML_INSERT
+            "UPDATE", "DELETE" -> StatementExecutionKind.DML_UPDATE_OR_DELETE
+            else -> StatementExecutionKind.OTHER
+        }
+    }
+
+    /**
+     * Returns true if [sql] must execute outside an implicit transaction (e.g. `VACUUM`,
+     * `PRAGMA`, `ATTACH`, `DETACH`).
+     */
+    fun requiresAutocommit(sql: CharSequence): Boolean {
+        val kw = firstKeywordUpper(sql)
+        return kw == "VACUUM" || kw == "PRAGMA" || kw == "ATTACH" || kw == "DETACH"
+    }
+
+    fun isTransactionControl(sql: CharSequence): Boolean {
+        val kw = firstKeywordUpper(sql)
+        return kw == "BEGIN" || kw == "COMMIT" || kw == "END" || kw == "ROLLBACK" ||
+            kw == "SAVEPOINT" || kw == "RELEASE"
+    }
+
+    private fun topLevelKeywords(sql: CharSequence): List<String> {
+        val result = ArrayList<String>()
         val len = sql.length
+        var i = 0
+        var parenDepth = 0
         while (i < len) {
             val c = sql[i]
             when {
@@ -105,12 +255,32 @@ object SqlStatementSplitter {
                         i++
                     }
                 }
-                else -> break
+                c == '\'' || c == '"' || c == '`' -> i = skipQuoted(sql, i, c)
+                c == '[' -> {
+                    i++
+                    while (i < len && sql[i] != ']') i++
+                    if (i < len) i++
+                }
+                c == '(' -> {
+                    parenDepth++
+                    i++
+                }
+                c == ')' -> {
+                    if (parenDepth > 0) parenDepth--
+                    i++
+                }
+                c.isLetter() || c == '_' -> {
+                    val start = i
+                    i++
+                    while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                    if (parenDepth == 0) {
+                        result.add(sql.subSequence(start, i).toString().uppercase())
+                    }
+                }
+                else -> i++
             }
         }
-        val start = i
-        while (i < len && sql[i].isLetter()) i++
-        return sql.subSequence(start, i).toString().uppercase()
+        return result
     }
 
     /**
@@ -277,7 +447,6 @@ object SqlStatementSplitter {
     }
 
     private fun isCommentOnly(sql: String): Boolean = firstKeywordUpper(sql).isEmpty() && run {
-        // Also check for non-letter tokens like numbers/operators/punctuation after comments
         var i = 0
         val len = sql.length
         while (i < len) {

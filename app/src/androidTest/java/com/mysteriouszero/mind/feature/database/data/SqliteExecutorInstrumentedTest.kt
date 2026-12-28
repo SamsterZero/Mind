@@ -148,4 +148,37 @@ class SqliteExecutorInstrumentedTest {
             executor.close()
         }
     }
+
+    @Test
+    fun vacuumPragmaReturningWithCteAndTriggersExecuteCorrectly() = runBlocking {
+        val executor = SqliteExecutor()
+        try {
+            executor.openInMemory("adv_sqlite")
+            val mixed = executor.executeScript(
+                """
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);
+                CREATE TABLE audit(msg TEXT);
+                CREATE TRIGGER tr_t AFTER INSERT ON t
+                BEGIN
+                    INSERT INTO audit VALUES ('ins');
+                    UPDATE audit SET msg = 'ins2';
+                END;
+                INSERT INTO t(id, v) VALUES (1, 'a') RETURNING id, v;
+                VACUUM;
+                """.trimIndent(),
+            )
+            assertTrue(mixed.results.none { it is QueryResult.Error })
+            val returningRows = mixed.results[4] as QueryResult.Rows
+            assertEquals(CellValue.Integer(1L), returningRows.rows[0][0])
+            assertEquals(CellValue.Text("a"), returningRows.rows[0][1])
+
+            val withInsert = executor.executeScript(
+                "WITH cte AS (SELECT 2, 'b') INSERT INTO t(id, v) SELECT * FROM cte;",
+            ).primaryResult as QueryResult.Update
+            assertEquals(1L, withInsert.affectedRows)
+        } finally {
+            executor.close()
+        }
+    }
 }

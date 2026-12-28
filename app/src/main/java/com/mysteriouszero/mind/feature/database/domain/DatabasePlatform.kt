@@ -2,6 +2,7 @@ package com.mysteriouszero.mind.feature.database.domain
 
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.StateFlow
 
 enum class DatabaseCategory {
     RELATIONAL,
@@ -59,10 +60,24 @@ interface DatabaseMetadataProvider {
     suspend fun listObjects(): List<DatabaseObject>
 }
 
+/**
+ * Engine-agnostic database session/executor contract shared by SQL and NoSQL drivers.
+ * SQL-capable drivers extend [SqlExecutor]; future document/KV drivers can implement
+ * dedicated execution interfaces without being forced into SQL execution models.
+ */
+interface DatabaseExecutor {
+    val engine: DatabaseEngine
+    val capabilities: DatabaseCapabilities
+    val activeConnection: StateFlow<DatabaseConnectionInfo?>
+
+    suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo
+    suspend fun close()
+}
+
 interface DatabaseDriver {
     val engine: DatabaseEngine
     val capabilities: DatabaseCapabilities
-    fun createExecutor(): SqlExecutor
+    fun createExecutor(): DatabaseExecutor
 }
 
 /**
