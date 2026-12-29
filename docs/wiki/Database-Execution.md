@@ -1,6 +1,6 @@
-# Database Platform & Productivity (Phases 2–4)
+# Database Platform & Execution (Phases 2–5)
 
-Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecutor` (`com.mysteriouszero.mind.feature.database.domain`), with `SqlExecutor` extending it for SQL-capable engines and `SqliteExecutor` as the first reference driver.
+Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecutor` (`com.mysteriouszero.mind.feature.database.domain`), with `SqlExecutor` extending it for SQL-capable engines, `SqliteExecutor` as the local/in-memory reference driver, and `JdbcRelationalExecutor` powering remote PostgreSQL, MySQL, and MariaDB connections.
 
 ## Platform & Driver Boundary
 
@@ -28,3 +28,17 @@ Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecu
   - **BLOB Encoding**: `CellValue.Blob` values carrying raw bytes are exported losslessly without colliding with ordinary text (`{"$mindType":"blob","base64":"..."}` in JSON; `\B:<base64>` with `\T:` text escaping in CSV) and decoded back to `DataValue.Blob` on import (falling back to metadata placeholders only when a driver omits raw bytes).
 - **Index Explorer & Management**: `DatabaseExplorerSheet` displays per-table indexes (`PRAGMA index_list` / `index_info` in SQLite), supports creating unique/composite/partial indexes (`CreateIndexDialog`), and requires confirmation before dropping indexes.
 - **Interactive ER Diagrams (`ErdLayoutEngine`, `ErdLayoutRepository`, `ErdDiagramSheet`)**: Pure-Kotlin layout, `N:M` junction detection, and crow's-foot orthogonal routing (including self-referencing loops and multi-FK lane separation) paired with per-connection persisted entity positions, draggable cards, pinch/wheel zoom, pan, fit-to-screen, and auto/reset layout controls.
+
+## Relational Driver Expansion (Phase 5)
+
+- **Shared JDBC Relational Executor (`JdbcRelationalExecutor`)**: Implements `SqlExecutor`, `DatabaseMetadataProvider`, `DatabaseDataProvider`, `DatabaseIndexProvider`, `DatabaseIndexManager`, and `DatabaseDiagramProvider` behind `JdbcDialectConfig` for **PostgreSQL** (`PostgresDriver`), **MySQL** (`MysqlDriver`), and **MariaDB** (`MariadbDriver`).
+  - **MySQL & MariaDB Driver Architecture**: Both `MysqlDriver` and `MariadbDriver` use MariaDB Connector/J (`mariadb-java-client:2.7.12`) over the MySQL wire protocol for `minSdk 29` Android compatibility, paired with separate `SqlDialect.MYSQL` / `SqlDialect.MARIADB` statement splitters.
+- **Dialect-Aware SQL Processing (`SqlDialect`)**: `SqlStatementSplitter` supports PostgreSQL dollar-quoted strings (`$$...$$`, `$tag$...$tag$`), `E'...'` escape strings, and `::` casts, as well as MySQL/MariaDB `DELIMITER <token>` directives, `#` line comments, `\'` escapes, and `/*!...*/` executable comments.
+- **TLS & Security (`TlsMode`, `SystemOrCustomCaSslSocketFactory`)**:
+  - `DISABLE`: Plaintext connection.
+  - `PREFER`: Attempts TLS; for MySQL/MariaDB falls back to plaintext only when the server reports TLS is unsupported (never on auth or certificate errors).
+  - `REQUIRE`: Requires TLS without custom CA pinning.
+  - `VERIFY_CA` / `VERIFY_FULL`: Validates certificate chains (and hostname for `VERIFY_FULL`) using either the system truststore or an optional user-supplied X.509 CA PEM (`ConnectionConfig.Remote.caCertificatePem`).
+  - Passwords are never persisted in `RecentConnectionsRepository`.
+- **Multi-Schema Discovery & ERD**: PostgreSQL discovers across all non-system schemas (`TABLE`, `VIEW`, `MATERIALIZED_VIEW` via `pg_matviews`, `SEQUENCE`, `TRIGGER`, `FUNCTION`, `PROCEDURE`) and keys ERD nodes by schema-qualified `stableId` to prevent cross-schema name collisions.
+- **Local Integration Testing**: Run `podman compose -f docker/docker-compose.test.yml up -d` and `MIND_DB_INTEGRATION=true ./gradlew testDebugUnitTest --tests "com.mysteriouszero.mind.feature.database.data.RelationalIntegrationTest"`.
