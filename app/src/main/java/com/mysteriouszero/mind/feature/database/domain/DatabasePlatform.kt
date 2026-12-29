@@ -66,6 +66,7 @@ sealed interface ConnectionConfig {
         val username: String,
         val password: String,
         val tlsMode: TlsMode = TlsMode.PREFER,
+        val caCertificatePem: String? = null,
         val displayNameOverride: String? = null,
     ) : ConnectionConfig
 }
@@ -73,8 +74,12 @@ sealed interface ConnectionConfig {
 enum class DatabaseObjectKind {
     TABLE,
     VIEW,
+    MATERIALIZED_VIEW,
     INDEX,
     TRIGGER,
+    SEQUENCE,
+    FUNCTION,
+    PROCEDURE,
     COLLECTION,
     KEYSPACE,
     OTHER,

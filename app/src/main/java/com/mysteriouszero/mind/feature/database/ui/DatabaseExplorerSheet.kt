@@ -644,7 +644,9 @@ private fun ObjectDetailsPanel(
                 }
             }
             val browsableForExchange = capabilities.supportsDataBrowsing &&
-                (details.obj.kind == DatabaseObjectKind.TABLE || details.obj.kind == DatabaseObjectKind.VIEW)
+                (details.obj.kind == DatabaseObjectKind.TABLE ||
+                    details.obj.kind == DatabaseObjectKind.VIEW ||
+                    details.obj.kind == DatabaseObjectKind.MATERIALIZED_VIEW)
             val mutableForExchange = capabilities.supportsDataMutation &&
                 details.obj.kind == DatabaseObjectKind.TABLE
             if ((browsableForExchange && onExport != null) || (mutableForExchange && onImport != null)) {
@@ -1208,8 +1210,12 @@ private fun parseValueForColumn(raw: String, columnType: String): DataValue {
 private fun kindGroupLabel(kind: DatabaseObjectKind): String = when (kind) {
     DatabaseObjectKind.TABLE -> "Tables"
     DatabaseObjectKind.VIEW -> "Views"
+    DatabaseObjectKind.MATERIALIZED_VIEW -> "Materialized Views"
     DatabaseObjectKind.INDEX -> "Indexes"
     DatabaseObjectKind.TRIGGER -> "Triggers"
+    DatabaseObjectKind.SEQUENCE -> "Sequences"
+    DatabaseObjectKind.FUNCTION -> "Functions"
+    DatabaseObjectKind.PROCEDURE -> "Procedures"
     DatabaseObjectKind.COLLECTION -> "Collections"
     DatabaseObjectKind.KEYSPACE -> "Keyspaces"
     DatabaseObjectKind.OTHER -> "Objects"

@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.data
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
+import com.mysteriouszero.mind.feature.database.domain.DataExchange
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
@@ -20,6 +21,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
+import com.mysteriouszero.mind.feature.database.domain.JsonCodec
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
@@ -28,11 +30,16 @@ import com.mysteriouszero.mind.feature.database.domain.RelationshipCardinality
 import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
 import com.mysteriouszero.mind.feature.database.domain.SchemaRelationship
 import com.mysteriouszero.mind.feature.database.domain.SchemaTableNode
+import com.mysteriouszero.mind.feature.database.domain.SqlDialect
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
 import com.mysteriouszero.mind.feature.database.domain.TlsMode
 import java.io.File
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.sql.Blob
+import java.sql.Clob
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.Driver
@@ -58,6 +65,7 @@ data class JdbcConnectionSpec(
 )
 
 interface JdbcDialectConfig {
+    val sqlDialect: SqlDialect
     val identifierQuote: Char
     val defaultSchema: String?
     val systemSchemas: Set<String>
@@ -67,93 +75,14 @@ interface JdbcDialectConfig {
 
     fun createDriver(): Driver
     fun buildConnectionSpec(config: ConnectionConfig.Remote): JdbcConnectionSpec
+    fun connectWithFallback(driver: Driver, config: ConnectionConfig.Remote): Connection {
+        val spec = buildConnectionSpec(config)
+        return driver.connect(spec.url, spec.properties)
+            ?: throw SQLException("Driver returned null connection for ${config.host}:${config.port}")
+    }
+
     fun listTriggersSql(database: String): String? = null
-}
-
-internal data class RewrittenParameterizedSql(
-    val sql: String,
-    val parameterNames: List<String>,
-)
-
-internal object NamedSqlParameterRewriter {
-    fun rewrite(sql: String): RewrittenParameterizedSql {
-        val out = StringBuilder(sql.length)
-        val names = mutableListOf<String>()
-        var i = 0
-        val n = sql.length
-        while (i < n) {
-            val ch = sql[i]
-            when {
-                ch == '\'' -> {
-                    val end = scanQuoted(sql, i, '\'')
-                    out.append(sql, i, end)
-                    i = end
-                }
-                ch == '"' -> {
-                    val end = scanQuoted(sql, i, '"')
-                    out.append(sql, i, end)
-                    i = end
-                }
-                ch == '`' -> {
-                    val end = scanQuoted(sql, i, '`')
-                    out.append(sql, i, end)
-                    i = end
-                }
-                ch == '-' && i + 1 < n && sql[i + 1] == '-' -> {
-                    val nl = sql.indexOf('\n', i + 2).let { if (it == -1) n else it + 1 }
-                    out.append(sql, i, nl)
-                    i = nl
-                }
-                ch == '/' && i + 1 < n && sql[i + 1] == '*' -> {
-                    val close = sql.indexOf("*/", i + 2).let { if (it == -1) n else it + 2 }
-                    out.append(sql, i, close)
-                    i = close
-                }
-                (ch == ':' || ch == '@' || ch == '$') && i + 1 < n && isParamStart(sql[i + 1]) -> {
-                    // Avoid treating PostgreSQL cast '::type' as a named parameter.
-                    if (ch == ':' && i > 0 && sql[i - 1] == ':') {
-                        out.append(ch)
-                        i++
-                    } else if (ch == ':' && i + 1 < n && sql[i + 1] == ':') {
-                        out.append("::")
-                        i += 2
-                    } else {
-                        var end = i + 2
-                        while (end < n && isParamPart(sql[end])) end++
-                        names += sql.substring(i + 1, end)
-                        out.append('?')
-                        i = end
-                    }
-                }
-                else -> {
-                    out.append(ch)
-                    i++
-                }
-            }
-        }
-        return RewrittenParameterizedSql(out.toString(), names)
-    }
-
-    private fun scanQuoted(sql: String, start: Int, quote: Char): Int {
-        var i = start + 1
-        while (i < sql.length) {
-            if (sql[i] == quote) {
-                if (i + 1 < sql.length && sql[i + 1] == quote) {
-                    i += 2
-                } else {
-                    return i + 1
-                }
-            } else if (quote == '\'' && sql[i] == '\\' && i + 1 < sql.length) {
-                i += 2
-            } else {
-                i++
-            }
-        }
-        return sql.length
-    }
-
-    private fun isParamStart(c: Char): Boolean = c.isLetter() || c == '_'
-    private fun isParamPart(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+    fun listMaterializedViewsSql(): String? = null
 }
 
 /**
@@ -184,6 +113,20 @@ class JdbcRelationalExecutor(
     private val _activeConnection = MutableStateFlow<DatabaseConnectionInfo?>(null)
     override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _activeConnection.asStateFlow()
 
+    suspend fun testConnection(config: ConnectionConfig.Remote): Result<String> = withContext(ioDispatcher) {
+        runCatching {
+            val driver = dialect.createDriver()
+            val conn = dialect.connectWithFallback(driver, config)
+            conn.use { c ->
+                val product = "${c.metaData.databaseProductName} ${c.metaData.databaseProductVersion}"
+                c.createStatement().use { st ->
+                    st.executeQuery("SELECT 1").use { rs -> rs.next() }
+                }
+                product
+            }
+        }
+    }
+
     override suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo = withContext(ioDispatcher) {
         val remote = config as? ConnectionConfig.Remote
             ?: throw UnsupportedOperationException("${engine.displayName} requires a remote server connection.")
@@ -191,10 +134,8 @@ class JdbcRelationalExecutor(
             runCatching { connection?.close() }
             connection = null
 
-            val spec = dialect.buildConnectionSpec(remote)
             val driver = dialect.createDriver()
-            val conn = driver.connect(spec.url, spec.properties)
-                ?: throw SQLException("Driver ${engine.displayName} returned null connection for ${remote.host}:${remote.port}")
+            val conn = dialect.connectWithFallback(driver, remote)
             conn.autoCommit = true
             connection = conn
             currentConfig = remote
@@ -253,7 +194,7 @@ class JdbcRelationalExecutor(
                 totalDurationMs = 0L,
             )
 
-            val statements = SqlStatementSplitter.split(sql)
+            val statements = SqlStatementSplitter.split(sql, dialect.sqlDialect)
             if (statements.isEmpty()) {
                 return@withLock QueryExecutionSummary(emptyList(), 0L)
             }
@@ -269,35 +210,37 @@ class JdbcRelationalExecutor(
 
             for (stmtChunk in statements) {
                 val stmtStart = System.nanoTime()
-                val rewritten = NamedSqlParameterRewriter.rewrite(stmtChunk.sql)
-                val result = try {
-                    if (rewritten.parameterNames.isEmpty()) {
+                val paramNames = SqlStatementSplitter.extractParameterNames(stmtChunk.sql, dialect.sqlDialect)
+                try {
+                    if (paramNames.isEmpty()) {
                         conn.createStatement().use { stmt ->
                             activeStatement.set(stmt)
-                            val hasResultSet = stmt.execute(rewritten.sql)
-                            extractStatementResult(stmt, hasResultSet, maxRows, stmtStart)
+                            val firstHasRows = stmt.execute(stmtChunk.sql)
+                            results += extractAllStatementResults(stmt, firstHasRows, maxRows, stmtStart)
                         }
                     } else {
-                        conn.prepareStatement(rewritten.sql).use { pstmt ->
+                        val bound = SqlStatementSplitter.bindParameters(stmtChunk.sql, parameters, dialect.sqlDialect)
+                        conn.prepareStatement(bound.sql).use { pstmt ->
                             activeStatement.set(pstmt)
-                            bindParameters(pstmt, rewritten.parameterNames, parameters)
-                            val hasResultSet = pstmt.execute()
-                            extractStatementResult(pstmt, hasResultSet, maxRows, stmtStart)
+                            bindOrderedValues(pstmt, bound.bindArgs)
+                            val firstHasRows = pstmt.execute()
+                            results += extractAllStatementResults(pstmt, firstHasRows, maxRows, stmtStart)
                         }
                     }
-                } catch (e: SQLException) {
-                    QueryResult.Error(
-                        message = e.message ?: "SQL execution failed",
+                } catch (e: Exception) {
+                    val sqlStateSuffix = (e as? SQLException)?.sqlState?.takeIf { it.isNotBlank() }
+                        ?.let { " [SQLState $it]" }
+                        .orEmpty()
+                    results += QueryResult.Error(
+                        message = (e.message ?: "SQL execution failed") + sqlStateSuffix,
                         statementSql = stmtChunk.sql,
                         statementStartOffset = stmtChunk.startOffset,
                         durationMs = elapsedMs(stmtStart),
                     )
+                    break
                 } finally {
                     activeStatement.set(null)
                 }
-
-                results += result
-                if (result is QueryResult.Error) break
             }
 
             QueryExecutionSummary(
@@ -314,18 +257,43 @@ class JdbcRelationalExecutor(
             val catalog = conn.catalog?.takeIf { it.isNotBlank() }
             val objects = mutableListOf<DatabaseObject>()
 
-            meta.getTables(catalog, dialect.defaultSchema, "%", arrayOf("TABLE", "VIEW")).use { rs ->
+            meta.getTables(
+                catalog,
+                dialect.defaultSchema,
+                "%",
+                arrayOf("TABLE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE"),
+            ).use { rs ->
                 while (rs.next()) {
                     val schema = rs.getString("TABLE_SCHEM")?.takeIf { it.isNotBlank() }
                     if (schema != null && schema.lowercase() in dialect.systemSchemas) continue
                     val name = rs.getString("TABLE_NAME") ?: continue
                     val tableType = rs.getString("TABLE_TYPE")?.uppercase() ?: "TABLE"
-                    val kind = if (tableType.contains("VIEW")) {
-                        DatabaseObjectKind.VIEW
-                    } else {
-                        DatabaseObjectKind.TABLE
+                    val kind = when {
+                        tableType.contains("MATERIALIZED") -> DatabaseObjectKind.MATERIALIZED_VIEW
+                        tableType.contains("VIEW") -> DatabaseObjectKind.VIEW
+                        tableType.contains("SEQUENCE") -> DatabaseObjectKind.SEQUENCE
+                        else -> DatabaseObjectKind.TABLE
                     }
                     objects += DatabaseObject(name = name, kind = kind, schema = schema)
+                }
+            }
+
+            val matViewSql = dialect.listMaterializedViewsSql()
+            if (matViewSql != null) {
+                runCatching {
+                    conn.createStatement().use { stmt ->
+                        stmt.executeQuery(matViewSql).use { rs ->
+                            while (rs.next()) {
+                                val schema = rs.getString(1)?.takeIf { it.isNotBlank() }
+                                val name = rs.getString(2) ?: continue
+                                objects += DatabaseObject(
+                                    name = name,
+                                    kind = DatabaseObjectKind.MATERIALIZED_VIEW,
+                                    schema = schema,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -348,7 +316,36 @@ class JdbcRelationalExecutor(
                 }
             }
 
-            objects.sortedWith(compareBy({ it.kind.ordinal }, { it.schema ?: "" }, { it.name.lowercase() }))
+            runCatching {
+                meta.getProcedures(catalog, dialect.defaultSchema, "%").use { rs ->
+                    while (rs.next()) {
+                        val schema = rs.getString("PROCEDURE_SCHEM")?.takeIf { it.isNotBlank() }
+                        if (schema != null && schema.lowercase() in dialect.systemSchemas) continue
+                        val name = rs.getString("PROCEDURE_NAME") ?: continue
+                        val procType = rs.getShort("PROCEDURE_TYPE").toInt()
+                        val kind = if (procType == DatabaseMetaData.procedureReturnsResult.toInt()) {
+                            DatabaseObjectKind.FUNCTION
+                        } else {
+                            DatabaseObjectKind.PROCEDURE
+                        }
+                        objects += DatabaseObject(name = name, kind = kind, schema = schema)
+                    }
+                }
+            }
+
+            runCatching {
+                meta.getFunctions(catalog, dialect.defaultSchema, "%").use { rs ->
+                    while (rs.next()) {
+                        val schema = rs.getString("FUNCTION_SCHEM")?.takeIf { it.isNotBlank() }
+                        if (schema != null && schema.lowercase() in dialect.systemSchemas) continue
+                        val name = rs.getString("FUNCTION_NAME") ?: continue
+                        objects += DatabaseObject(name = name, kind = DatabaseObjectKind.FUNCTION, schema = schema)
+                    }
+                }
+            }
+
+            objects.distinctBy { it.stableId }
+                .sortedWith(compareBy({ it.kind.ordinal }, { it.schema ?: "" }, { it.name.lowercase() }))
         }
     }
 
@@ -369,7 +366,10 @@ class JdbcRelationalExecutor(
             }
 
             val fields = mutableListOf<DatabaseObjectField>()
-            if (obj.kind == DatabaseObjectKind.TABLE || obj.kind == DatabaseObjectKind.VIEW) {
+            if (obj.kind == DatabaseObjectKind.TABLE ||
+                obj.kind == DatabaseObjectKind.VIEW ||
+                obj.kind == DatabaseObjectKind.MATERIALIZED_VIEW
+            ) {
                 meta.getColumns(catalog, schema, obj.name, "%").use { rs ->
                     while (rs.next()) {
                         val colName = rs.getString("COLUMN_NAME") ?: continue
@@ -405,19 +405,16 @@ class JdbcRelationalExecutor(
             val conn = connection ?: return@withLock emptyList()
             val meta = conn.metaData
             val catalog = conn.catalog?.takeIf { it.isNotBlank() }
-            val tables = if (tableName != null) {
-                listOf(DatabaseObject(tableName, DatabaseObjectKind.TABLE, dialect.defaultSchema))
-            } else {
-                val list = mutableListOf<DatabaseObject>()
-                meta.getTables(catalog, dialect.defaultSchema, "%", arrayOf("TABLE")).use { rs ->
-                    while (rs.next()) {
-                        val schema = rs.getString("TABLE_SCHEM")?.takeIf { it.isNotBlank() }
-                        if (schema != null && schema.lowercase() in dialect.systemSchemas) continue
-                        val name = rs.getString("TABLE_NAME") ?: continue
-                        list += DatabaseObject(name, DatabaseObjectKind.TABLE, schema)
+            val tables = mutableListOf<DatabaseObject>()
+            meta.getTables(catalog, dialect.defaultSchema, "%", arrayOf("TABLE")).use { rs ->
+                while (rs.next()) {
+                    val schema = rs.getString("TABLE_SCHEM")?.takeIf { it.isNotBlank() }
+                    if (schema != null && schema.lowercase() in dialect.systemSchemas) continue
+                    val name = rs.getString("TABLE_NAME") ?: continue
+                    if (tableName == null || name.equals(tableName, ignoreCase = true)) {
+                        tables += DatabaseObject(name, DatabaseObjectKind.TABLE, schema)
                     }
                 }
-                list
             }
 
             val result = mutableListOf<DatabaseIndexInfo>()
@@ -438,10 +435,11 @@ class JdbcRelationalExecutor(
                         }
                     }
                 }
+                val qualifiedTable = if (!table.schema.isNullOrBlank()) "${table.schema}.${table.name}" else table.name
                 for ((idxName, cols) in grouped) {
                     result += DatabaseIndexInfo(
                         name = idxName,
-                        tableName = table.name,
+                        tableName = qualifiedTable,
                         columns = cols.sortedBy { it.first }.map { it.second },
                         isUnique = uniqueMap[idxName] == true,
                     )
@@ -466,8 +464,9 @@ class JdbcRelationalExecutor(
                 } else {
                     ""
                 }
+                val quotedTable = quoteQualifiedTableName(request.tableName)
                 val sql = "CREATE ${uniqueSql}INDEX $ifNotExistsSql${quoteIdent(request.indexName)} " +
-                    "ON ${quoteIdent(request.tableName)} ($colsSql)$whereSql"
+                    "ON $quotedTable ($colsSql)$whereSql"
                 conn.createStatement().use { it.execute(sql) }
                 Unit
             }
@@ -486,7 +485,7 @@ class JdbcRelationalExecutor(
                 val sql = if (dialect.dropIndexRequiresTable) {
                     val table = ownerTable
                         ?: throw IllegalArgumentException("Could not determine table for index '$indexName'.")
-                    "DROP INDEX ${quoteIdent(indexName)} ON ${quoteIdent(table)}"
+                    "DROP INDEX ${quoteIdent(indexName)} ON ${quoteQualifiedTableName(table)}"
                 } else {
                     val ifExistsSql = if (ifExists) "IF EXISTS " else ""
                     "DROP INDEX $ifExistsSql${quoteIdent(indexName)}"
@@ -514,8 +513,8 @@ class JdbcRelationalExecutor(
             }
 
             val nodes = mutableListOf<SchemaTableNode>()
-            val fieldsByTable = mutableMapOf<String, List<DatabaseObjectField>>()
-            val uniqueColSetsByTable = mutableMapOf<String, Set<Set<String>>>()
+            val fieldsByEntityId = mutableMapOf<String, List<DatabaseObjectField>>()
+            val uniqueColSetsByEntityId = mutableMapOf<String, Set<Set<String>>>()
 
             for (tbl in tableObjs) {
                 val schema = tbl.schema ?: dialect.defaultSchema
@@ -538,7 +537,8 @@ class JdbcRelationalExecutor(
                         )
                     }
                 }
-                fieldsByTable[tbl.name] = fields
+                val entityId = tbl.stableId
+                fieldsByEntityId[entityId] = fields
                 val uniqueSets = mutableSetOf<Set<String>>()
                 if (pks.isNotEmpty()) uniqueSets += pks
                 val idxCols = mutableMapOf<String, MutableSet<String>>()
@@ -552,16 +552,16 @@ class JdbcRelationalExecutor(
                     }
                 }
                 uniqueSets += idxCols.values
-                uniqueColSetsByTable[tbl.name] = uniqueSets
-                nodes += SchemaTableNode(obj = tbl, fields = fields, entityId = tbl.stableId)
+                uniqueColSetsByEntityId[entityId] = uniqueSets
+                nodes += SchemaTableNode(obj = tbl, fields = fields, entityId = entityId)
             }
 
-            val entityIdByTable = nodes.associate { it.obj.name to it.entityId }
             val relationships = mutableListOf<SchemaRelationship>()
 
             for (tbl in tableObjs) {
                 val schema = tbl.schema ?: dialect.defaultSchema
                 data class FkAcc(
+                    val pkSchema: String?,
                     val pkTable: String,
                     val pairs: MutableList<Triple<Int, String, String>> = mutableListOf(),
                     val updateRule: Short = 0,
@@ -573,12 +573,14 @@ class JdbcRelationalExecutor(
                         while (rs.next()) {
                             val fkName = rs.getString("FK_NAME")
                                 ?: "${tbl.name}_${rs.getString("PKTABLE_NAME")}_${rs.getString("FKCOLUMN_NAME")}"
+                            val pkSchema = rs.getString("PKTABLE_SCHEM")?.takeIf { it.isNotBlank() }
                             val pkTable = rs.getString("PKTABLE_NAME") ?: continue
                             val fkCol = rs.getString("FKCOLUMN_NAME") ?: continue
                             val pkCol = rs.getString("PKCOLUMN_NAME") ?: continue
                             val seq = rs.getShort("KEY_SEQ").toInt()
                             val acc = grouped.getOrPut(fkName) {
                                 FkAcc(
+                                    pkSchema = pkSchema,
                                     pkTable = pkTable,
                                     updateRule = rs.getShort("UPDATE_RULE"),
                                     deleteRule = rs.getShort("DELETE_RULE"),
@@ -589,19 +591,21 @@ class JdbcRelationalExecutor(
                     }
                 }
 
+                val fromEntityId = tbl.stableId
                 for ((fkName, acc) in grouped) {
                     val sorted = acc.pairs.sortedBy { it.first }
                     val fromCols = sorted.map { it.second }
                     val toCols = sorted.map { it.third }
                     val fromSet = fromCols.toSet()
-                    val isOneToOne = uniqueColSetsByTable[tbl.name]?.any { it == fromSet } == true
-                    val isOptional = fieldsByTable[tbl.name]
+                    val isOneToOne = uniqueColSetsByEntityId[fromEntityId]?.any { it == fromSet } == true
+                    val isOptional = fieldsByEntityId[fromEntityId]
                         ?.filter { it.name in fromSet }
                         ?.any { it.nullable } == true
+                    val targetObj = DatabaseObject(acc.pkTable, DatabaseObjectKind.TABLE, acc.pkSchema)
                     relationships += SchemaRelationship(
                         id = "${tbl.stableId}:$fkName",
-                        fromEntityId = entityIdByTable[tbl.name] ?: "${DatabaseObjectKind.TABLE.name}:${tbl.name}",
-                        toEntityId = entityIdByTable[acc.pkTable] ?: "${DatabaseObjectKind.TABLE.name}:${acc.pkTable}",
+                        fromEntityId = fromEntityId,
+                        toEntityId = targetObj.stableId,
                         fromTable = tbl.name,
                         fromColumns = fromCols,
                         toTable = acc.pkTable,
@@ -766,7 +770,7 @@ class JdbcRelationalExecutor(
                 val setSql = entries.joinToString(", ") { "${quoteIdent(it.key)} = ?" }
                 val whereSql = pk.columns.keys.joinToString(" AND ") { "${quoteIdent(it)} = ?" }
                 val sql = "UPDATE ${qualifiedName(obj)} SET $setSql WHERE $whereSql"
-                conn.prepareStatement(sql).use { pstmt ->
+                val affected = conn.prepareStatement(sql).use { pstmt ->
                     var idx = 1
                     for ((_, v) in entries) {
                         bindDataValue(pstmt, idx++, v)
@@ -775,6 +779,9 @@ class JdbcRelationalExecutor(
                         bindCellValue(pstmt, idx++, v)
                     }
                     pstmt.executeUpdate()
+                }
+                if (affected == 0) {
+                    throw IllegalStateException("No matching row updated (record may have been modified or deleted).")
                 }
                 Unit
             }
@@ -792,12 +799,15 @@ class JdbcRelationalExecutor(
             runCatching {
                 val whereSql = pk.columns.keys.joinToString(" AND ") { "${quoteIdent(it)} = ?" }
                 val sql = "DELETE FROM ${qualifiedName(obj)} WHERE $whereSql"
-                conn.prepareStatement(sql).use { pstmt ->
+                val affected = conn.prepareStatement(sql).use { pstmt ->
                     var idx = 1
                     for ((_, v) in pk.columns) {
                         bindCellValue(pstmt, idx++, v)
                     }
                     pstmt.executeUpdate()
+                }
+                if (affected == 0) {
+                    throw IllegalStateException("No matching row deleted (record may have been modified or deleted).")
                 }
                 Unit
             }
@@ -807,7 +817,11 @@ class JdbcRelationalExecutor(
     private fun executeInsert(conn: Connection, obj: DatabaseObject, values: Map<String, DataValue>) {
         val entries = values.entries.filter { it.value !is DataValue.Missing }
         val sql = if (entries.isEmpty()) {
-            "INSERT INTO ${qualifiedName(obj)} DEFAULT VALUES"
+            if (dialect.sqlDialect == SqlDialect.POSTGRESQL) {
+                "INSERT INTO ${qualifiedName(obj)} DEFAULT VALUES"
+            } else {
+                "INSERT INTO ${qualifiedName(obj)} () VALUES ()"
+            }
         } else {
             val cols = entries.joinToString(", ") { quoteIdent(it.key) }
             val placeholders = entries.joinToString(", ") { "?" }
@@ -821,51 +835,64 @@ class JdbcRelationalExecutor(
         }
     }
 
-    private fun extractStatementResult(
+    private fun extractAllStatementResults(
         stmt: Statement,
-        hasResultSet: Boolean,
+        firstHasResultSet: Boolean,
         maxRows: Int,
         stmtStartNanos: Long,
-    ): QueryResult {
-        return if (hasResultSet) {
-            stmt.resultSet.use { rs ->
-                val meta = rs.metaData
-                val colCount = meta.columnCount
-                val columns = (1..colCount).map { meta.getColumnLabel(it) }
-                val rows = mutableListOf<List<CellValue>>()
-                var truncated = false
-                while (rs.next()) {
-                    if (rows.size >= maxRows) {
-                        truncated = true
-                        break
+    ): List<QueryResult> {
+        val out = mutableListOf<QueryResult>()
+        var hasResultSet = firstHasResultSet
+        while (true) {
+            if (hasResultSet) {
+                stmt.resultSet.use { rs ->
+                    val meta = rs.metaData
+                    val colCount = meta.columnCount
+                    val columns = (1..colCount).map { meta.getColumnLabel(it) }
+                    val rows = mutableListOf<List<CellValue>>()
+                    var truncated = false
+                    while (rs.next()) {
+                        if (rows.size >= maxRows) {
+                            truncated = true
+                            break
+                        }
+                        rows += (1..colCount).map { idx -> readCellValue(rs, idx) }
                     }
-                    rows += (1..colCount).map { idx -> readCellValue(rs, idx) }
+                    out += QueryResult.Rows(
+                        columns = columns,
+                        rows = rows,
+                        truncated = truncated,
+                        durationMs = elapsedMs(stmtStartNanos),
+                    )
                 }
-                QueryResult.Rows(
-                    columns = columns,
-                    rows = rows,
-                    truncated = truncated,
+            } else {
+                val updateCount = stmt.updateCount
+                if (updateCount == -1) {
+                    if (out.isEmpty()) {
+                        out += QueryResult.Update(
+                            affectedRows = 0L,
+                            message = "OK",
+                            durationMs = elapsedMs(stmtStartNanos),
+                        )
+                    }
+                    break
+                }
+                out += QueryResult.Update(
+                    affectedRows = updateCount.toLong(),
+                    message = "$updateCount row(s) affected",
                     durationMs = elapsedMs(stmtStartNanos),
                 )
             }
-        } else {
-            val affected = stmt.updateCount.toLong().coerceAtLeast(0L)
-            QueryResult.Update(
-                affectedRows = affected,
-                message = "$affected row(s) affected",
-                durationMs = elapsedMs(stmtStartNanos),
-            )
+            hasResultSet = stmt.moreResults
         }
+        return out
     }
 
-    private fun bindParameters(
+    private fun bindOrderedValues(
         pstmt: PreparedStatement,
-        orderedNames: List<String>,
-        values: Map<String, SqlParameterValue>,
+        values: List<SqlParameterValue>,
     ) {
-        orderedNames.forEachIndexed { idx, name ->
-            val value = values[name]
-                ?: throw SQLException("Missing value for parameter ':$name'")
+        values.forEachIndexed { idx, value ->
             val pos = idx + 1
             when (value) {
                 SqlParameterValue.Null -> pstmt.setNull(pos, Types.NULL)
@@ -885,7 +912,8 @@ class JdbcRelationalExecutor(
             is DataValue.Real -> pstmt.setDouble(pos, value.value)
             is DataValue.Text -> pstmt.setString(pos, value.value)
             is DataValue.Blob -> pstmt.setBytes(pos, value.value)
-            is DataValue.ArrayValue, is DataValue.DocumentValue -> pstmt.setString(pos, value.toString())
+            is DataValue.ArrayValue, is DataValue.DocumentValue ->
+                pstmt.setString(pos, DataExchange.dataValueToJson(value))
         }
     }
 
@@ -906,13 +934,40 @@ class JdbcRelationalExecutor(
         val raw = rs.getObject(colIndex) ?: return CellValue.Null
         return when (raw) {
             is ByteArray -> CellValue.Blob(raw.size, raw)
+            is Blob -> {
+                val len = raw.length().toInt().coerceAtLeast(0)
+                val bytes = if (len > 0) raw.getBytes(1L, len) else ByteArray(0)
+                CellValue.Blob(bytes.size, bytes)
+            }
+            is Clob -> {
+                val len = raw.length().toInt().coerceAtLeast(0)
+                val text = if (len > 0) raw.getSubString(1L, len) else ""
+                CellValue.Text(text)
+            }
             is Boolean -> CellValue.Integer(if (raw) 1L else 0L)
             is Byte -> CellValue.Integer(raw.toLong())
             is Short -> CellValue.Integer(raw.toLong())
             is Int -> CellValue.Integer(raw.toLong())
             is Long -> CellValue.Integer(raw)
+            is BigInteger -> {
+                if (raw >= BigInteger.valueOf(Long.MIN_VALUE) && raw <= BigInteger.valueOf(Long.MAX_VALUE)) {
+                    CellValue.Integer(raw.toLong())
+                } else {
+                    CellValue.Text(raw.toString())
+                }
+            }
             is Float -> CellValue.Real(raw.toDouble())
             is Double -> CellValue.Real(raw)
+            is BigDecimal -> CellValue.Text(raw.toPlainString())
+            is java.sql.Array -> {
+                val arr = runCatching { raw.array }.getOrNull()
+                val json = if (arr is kotlin.Array<*>) {
+                    JsonCodec.stringify(arr.toList(), pretty = false)
+                } else {
+                    raw.toString()
+                }
+                CellValue.Text(json)
+            }
             else -> CellValue.Text(raw.toString())
         }
     }
@@ -920,6 +975,15 @@ class JdbcRelationalExecutor(
     private fun quoteIdent(identifier: String): String {
         val q = dialect.identifierQuote
         return "$q${identifier.replace(q.toString(), "$q$q")}$q"
+    }
+
+    private fun quoteQualifiedTableName(tableName: String): String {
+        val dot = tableName.indexOf('.')
+        return if (dot > 0 && dot < tableName.length - 1) {
+            "${quoteIdent(tableName.substring(0, dot))}.${quoteIdent(tableName.substring(dot + 1))}"
+        } else {
+            quoteIdent(tableName)
+        }
     }
 
     private fun qualifiedName(obj: DatabaseObject): String =

@@ -45,6 +45,23 @@ object DataExchange {
     private const val JSON_TYPE_KEY = "\$mindType"
     private const val JSON_TYPE_BLOB = "blob"
 
+    fun dataValueToJson(value: DataValue): String =
+        JsonCodec.stringify(dataValueToJsonAny(value), pretty = false)
+
+    fun dataValueToJsonAny(value: DataValue): Any? = when (value) {
+        DataValue.Missing, DataValue.Null -> null
+        is DataValue.BooleanValue -> value.value
+        is DataValue.Integer -> value.value
+        is DataValue.Real -> value.value
+        is DataValue.Text -> value.value
+        is DataValue.Blob -> mapOf(
+            JSON_TYPE_KEY to JSON_TYPE_BLOB,
+            "base64" to Base64.getEncoder().encodeToString(value.value),
+        )
+        is DataValue.ArrayValue -> value.elements.map { dataValueToJsonAny(it) }
+        is DataValue.DocumentValue -> value.fields.mapValues { (_, v) -> dataValueToJsonAny(v) }
+    }
+
     fun exportToCsv(
         columns: List<String>,
         rows: List<List<CellValue>>,

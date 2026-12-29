@@ -1,5 +1,24 @@
 package com.mysteriouszero.mind.feature.database.domain
 
+enum class SqlDialect {
+    SQLITE,
+    POSTGRESQL,
+    MYSQL,
+    MARIADB,
+    ;
+
+    val isMysqlFamily: Boolean get() = this == MYSQL || this == MARIADB
+
+    companion object {
+        fun fromEngineId(engineId: String): SqlDialect = when (engineId.lowercase()) {
+            "postgres", "postgresql" -> POSTGRESQL
+            "mysql" -> MYSQL
+            "mariadb" -> MARIADB
+            else -> SQLITE
+        }
+    }
+}
+
 data class SqlStatement(
     val sql: String,
     val startOffset: Int,
@@ -19,19 +38,25 @@ enum class StatementExecutionKind {
 }
 
 /**
- * Splits SQL scripts into individual statements while ignoring semicolons inside
- * string literals, quoted identifiers (including escaped quotes), comments, and
- * `CREATE TRIGGER ... BEGIN ... END` bodies. Also classifies statements and extracts/binds parameters.
+ * Splits SQL scripts into individual statements while honoring dialect-specific syntax:
+ * - **SQLite:** string literals, `[bracket]`/quoted identifiers, comments, and `CREATE TRIGGER ... BEGIN ... END`.
+ * - **PostgreSQL:** `$$...$$` / `$tag$...$tag$` dollar-quoted strings, `E'...'` escape strings, `::` casts.
+ * - **MySQL / MariaDB:** `DELIMITER <token>` directives, `#` line comments, `\'` string escapes,
+ *   backtick identifiers, and `/*!...*/` executable comments.
  */
 object SqlStatementSplitter {
 
-    fun split(source: CharSequence): List<SqlStatement> {
+    fun split(
+        source: CharSequence,
+        dialect: SqlDialect = SqlDialect.SQLITE,
+    ): List<SqlStatement> {
         val result = ArrayList<SqlStatement>()
         val len = source.length
         var i = 0
         var stmtStart = 0
+        var activeDelimiter = ";"
 
-        // Trigger body tracking for the current statement
+        // SQLite trigger body tracking for the current statement
         var isTriggerHeaderCheckDone = false
         var isCreateTrigger = false
         var triggerBlockDepth = 0
@@ -44,49 +69,75 @@ object SqlStatementSplitter {
             triggerCaseDepth = 0
         }
 
-        fun emitStatement(rawEnd: Int) {
+        fun emitStatement(rawEnd: Int, delimiterLength: Int) {
             var s = stmtStart
             var e = rawEnd
             while (s < e && source[s].isWhitespace()) s++
             while (e > s && source[e - 1].isWhitespace()) e--
             if (e > s) {
                 val sql = source.subSequence(s, e).toString()
-                if (!isCommentOnly(sql)) {
+                if (!isCommentOnly(sql, dialect)) {
                     result.add(SqlStatement(sql = sql, startOffset = s, endOffset = e))
                 }
             }
-            stmtStart = rawEnd + 1
+            stmtStart = rawEnd + delimiterLength
             resetStatementTracking()
         }
 
         while (i < len) {
+            if (dialect.isMysqlFamily && isAtLineStart(source, i, stmtStart)) {
+                val directive = matchDelimiterDirective(source, i)
+                if (directive != null) {
+                    emitStatement(i, 0)
+                    activeDelimiter = directive.first
+                    i = directive.second
+                    stmtStart = i
+                    continue
+                }
+            }
+
+            if (activeDelimiter != ";" && matchesAt(source, i, activeDelimiter)) {
+                emitStatement(i, activeDelimiter.length)
+                i += activeDelimiter.length
+                continue
+            }
+
             val c = source[i]
             when {
                 c == '-' && i + 1 < len && source[i + 1] == '-' -> {
                     i += 2
                     while (i < len && source[i] != '\n') i++
                 }
+                dialect.isMysqlFamily && c == '#' -> {
+                    i++
+                    while (i < len && source[i] != '\n') i++
+                }
                 c == '/' && i + 1 < len && source[i + 1] == '*' -> {
-                    i += 2
-                    while (i < len) {
-                        if (source[i] == '*' && i + 1 < len && source[i + 1] == '/') {
-                            i += 2
-                            break
-                        }
+                    i = skipBlockComment(source, i)
+                }
+                dialect == SqlDialect.POSTGRESQL && (c == 'E' || c == 'e') && i + 1 < len && source[i + 1] == '\'' -> {
+                    i = skipQuoted(source, i + 1, '\'', allowBackslashEscape = true)
+                }
+                dialect == SqlDialect.POSTGRESQL && c == '$' -> {
+                    val tagEnd = matchDollarTag(source, i)
+                    if (tagEnd != -1) {
+                        i = skipDollarQuoted(source, i, tagEnd)
+                    } else {
                         i++
                     }
                 }
                 c == '\'' || c == '"' || c == '`' -> {
-                    i = skipQuoted(source, i, c)
+                    val allowBackslash = dialect.isMysqlFamily && (c == '\'' || c == '"')
+                    i = skipQuoted(source, i, c, allowBackslashEscape = allowBackslash)
                 }
-                c == '[' -> {
+                dialect == SqlDialect.SQLITE && c == '[' -> {
                     i++
                     while (i < len && source[i] != ']') i++
                     if (i < len) i++
                 }
-                c == ';' -> {
-                    if (triggerBlockDepth == 0) {
-                        emitStatement(i)
+                activeDelimiter == ";" && c == ';' -> {
+                    if (dialect != SqlDialect.SQLITE || triggerBlockDepth == 0) {
+                        emitStatement(i, 1)
                     }
                     i++
                 }
@@ -94,22 +145,22 @@ object SqlStatementSplitter {
                     val wordStart = i
                     i++
                     while (i < len && (source[i].isLetterOrDigit() || source[i] == '_')) i++
-                    val word = source.subSequence(wordStart, i).toString().uppercase()
-
-                    if (!isTriggerHeaderCheckDone) {
-                        isTriggerHeaderCheckDone = true
-                        isCreateTrigger = word == "CREATE" && startsWithCreateTrigger(source, wordStart)
-                    }
-
-                    if (isCreateTrigger) {
-                        when (word) {
-                            "BEGIN" -> triggerBlockDepth++
-                            "CASE" -> if (triggerBlockDepth > 0) triggerCaseDepth++
-                            "END" -> {
-                                if (triggerCaseDepth > 0) {
-                                    triggerCaseDepth--
-                                } else if (triggerBlockDepth > 0) {
-                                    triggerBlockDepth--
+                    if (dialect == SqlDialect.SQLITE) {
+                        val word = source.subSequence(wordStart, i).toString().uppercase()
+                        if (!isTriggerHeaderCheckDone) {
+                            isTriggerHeaderCheckDone = true
+                            isCreateTrigger = word == "CREATE" && startsWithCreateTrigger(source, wordStart)
+                        }
+                        if (isCreateTrigger) {
+                            when (word) {
+                                "BEGIN" -> triggerBlockDepth++
+                                "CASE" -> if (triggerBlockDepth > 0) triggerCaseDepth++
+                                "END" -> {
+                                    if (triggerCaseDepth > 0) {
+                                        triggerCaseDepth--
+                                    } else if (triggerBlockDepth > 0) {
+                                        triggerBlockDepth--
+                                    }
                                 }
                             }
                         }
@@ -120,14 +171,99 @@ object SqlStatementSplitter {
         }
 
         if (stmtStart < len) {
-            emitStatement(len)
+            emitStatement(len, 0)
         }
         return result
     }
 
-    private fun startsWithCreateTrigger(source: CharSequence, createStart: Int): Boolean {
+    private fun isAtLineStart(source: CharSequence, index: Int, stmtStart: Int): Boolean {
+        var j = index - 1
+        while (j >= stmtStart) {
+            val ch = source[j]
+            if (ch == '\n') return true
+            if (!ch.isWhitespace()) return false
+            j--
+        }
+        return index == stmtStart || j < 0 || source[j] == '\n'
+    }
+
+    /**
+     * Matches `DELIMITER <token>` at [start] (with optional leading horizontal whitespace).
+     * Returns `(newDelimiter, nextIndexAfterLine)` or `null`.
+     */
+    private fun matchDelimiterDirective(source: CharSequence, start: Int): Pair<String, Int>? {
         val len = source.length
-        var i = createStart + 6 // after "CREATE"
+        var i = start
+        while (i < len && (source[i] == ' ' || source[i] == '\t')) i++
+        val kwEnd = i + 9
+        if (kwEnd > len) return null
+        if (!source.subSequence(i, kwEnd).toString().equals("DELIMITER", ignoreCase = true)) return null
+        if (kwEnd >= len || (source[kwEnd] != ' ' && source[kwEnd] != '\t')) return null
+
+        var tokStart = kwEnd
+        while (tokStart < len && (source[tokStart] == ' ' || source[tokStart] == '\t')) tokStart++
+        if (tokStart >= len || source[tokStart] == '\n' || source[tokStart] == '\r') return null
+
+        var tokEnd = tokStart
+        while (tokEnd < len && !source[tokEnd].isWhitespace()) tokEnd++
+        val token = source.subSequence(tokStart, tokEnd).toString()
+
+        var lineEnd = tokEnd
+        while (lineEnd < len && source[lineEnd] != '\n') lineEnd++
+        if (lineEnd < len && source[lineEnd] == '\n') lineEnd++
+        return token to lineEnd
+    }
+
+    private fun matchesAt(source: CharSequence, index: Int, token: String): Boolean {
+        if (index + token.length > source.length) return false
+        for (k in token.indices) {
+            if (source[index + k] != token[k]) return false
+        }
+        return true
+    }
+
+    /**
+     * If [start] begins a valid PostgreSQL dollar-quote tag (`$$` or `$tag$`), returns
+     * the index immediately after the closing `$` of the opening tag; otherwise `-1`.
+     */
+    private fun matchDollarTag(source: CharSequence, start: Int): Int {
+        val len = source.length
+        if (start >= len || source[start] != '$') return -1
+        var i = start + 1
+        if (i < len && source[i] == '$') return i + 1
+        if (i >= len || !(source[i].isLetter() || source[i] == '_')) return -1
+        i++
+        while (i < len && (source[i].isLetterOrDigit() || source[i] == '_')) i++
+        return if (i < len && source[i] == '$') i + 1 else -1
+    }
+
+    private fun skipDollarQuoted(source: CharSequence, tagStart: Int, afterOpenTag: Int): Int {
+        val tag = source.subSequence(tagStart, afterOpenTag).toString()
+        var i = afterOpenTag
+        val len = source.length
+        while (i <= len - tag.length) {
+            if (matchesAt(source, i, tag)) {
+                return i + tag.length
+            }
+            i++
+        }
+        return len
+    }
+
+    private fun skipBlockComment(source: CharSequence, start: Int): Int {
+        val len = source.length
+        var i = start + 2
+        while (i < len) {
+            if (source[i] == '*' && i + 1 < len && source[i + 1] == '/') {
+                return i + 2
+            }
+            i++
+        }
+        return len
+    }
+
+    private fun startsWithCreateTrigger(source: CharSequence, createStart: Int): Boolean {
+        val i = createStart + 6 // after "CREATE"
         val second = nextWordUpper(source, i) ?: return false
         if (second.first == "TRIGGER") return true
         if (second.first == "TEMP" || second.first == "TEMPORARY") {
@@ -149,14 +285,7 @@ object SqlStatementSplitter {
                     while (i < len && source[i] != '\n') i++
                 }
                 c == '/' && i + 1 < len && source[i + 1] == '*' -> {
-                    i += 2
-                    while (i < len) {
-                        if (source[i] == '*' && i + 1 < len && source[i + 1] == '/') {
-                            i += 2
-                            break
-                        }
-                        i++
-                    }
+                    i = skipBlockComment(source, i)
                 }
                 c.isLetter() || c == '_' -> {
                     val start = i
@@ -189,7 +318,9 @@ object SqlStatementSplitter {
         if (tokens.isEmpty()) return StatementExecutionKind.OTHER
 
         val first = tokens.first()
-        if (first == "SELECT" || first == "PRAGMA" || first == "EXPLAIN" || first == "VALUES") {
+        if (first == "SELECT" || first == "PRAGMA" || first == "EXPLAIN" || first == "VALUES" ||
+            first == "SHOW" || first == "DESCRIBE" || first == "DESC"
+        ) {
             return StatementExecutionKind.QUERY_WITH_ROWS
         }
 
@@ -229,7 +360,7 @@ object SqlStatementSplitter {
     fun isTransactionControl(sql: CharSequence): Boolean {
         val kw = firstKeywordUpper(sql)
         return kw == "BEGIN" || kw == "COMMIT" || kw == "END" || kw == "ROLLBACK" ||
-            kw == "SAVEPOINT" || kw == "RELEASE"
+            kw == "SAVEPOINT" || kw == "RELEASE" || kw == "START"
     }
 
     private fun topLevelKeywords(sql: CharSequence): List<String> {
@@ -246,16 +377,9 @@ object SqlStatementSplitter {
                     while (i < len && sql[i] != '\n') i++
                 }
                 c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
-                    i += 2
-                    while (i < len) {
-                        if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
-                            i += 2
-                            break
-                        }
-                        i++
-                    }
+                    i = skipBlockComment(sql, i)
                 }
-                c == '\'' || c == '"' || c == '`' -> i = skipQuoted(sql, i, c)
+                c == '\'' || c == '"' || c == '`' -> i = skipQuoted(sql, i, c, allowBackslashEscape = false)
                 c == '[' -> {
                     i++
                     while (i < len && sql[i] != ']') i++
@@ -286,11 +410,15 @@ object SqlStatementSplitter {
     /**
      * Converts named (`:name`, `@name`, `$name`) and positional (`?`, `?1`, `?2`) bind parameters
      * into `?` placeholders with an ordered [SqlParameterValue] list, skipping strings, quoted
-     * identifiers, line comments, and block comments.
+     * identifiers, dollar-quoted strings, PostgreSQL `::` casts, and comments.
      *
      * Throws [IllegalArgumentException] if a referenced parameter is missing from [parameters].
      */
-    fun bindParameters(sql: String, parameters: Map<String, SqlParameterValue>): BoundSql {
+    fun bindParameters(
+        sql: String,
+        parameters: Map<String, SqlParameterValue>,
+        dialect: SqlDialect = SqlDialect.SQLITE,
+    ): BoundSql {
         val out = StringBuilder(sql.length)
         val args = ArrayList<SqlParameterValue>()
         var positionalIndex = 1
@@ -300,12 +428,39 @@ object SqlStatementSplitter {
         while (i < len) {
             val c = sql[i]
             when {
-                c == '\'' || c == '"' || c == '`' -> {
-                    val end = skipQuoted(sql, i, c)
+                dialect == SqlDialect.POSTGRESQL && (c == 'E' || c == 'e') && i + 1 < len && sql[i + 1] == '\'' -> {
+                    val end = skipQuoted(sql, i + 1, '\'', allowBackslashEscape = true)
                     out.append(sql, i, end)
                     i = end
                 }
-                c == '[' -> {
+                dialect == SqlDialect.POSTGRESQL && c == '$' -> {
+                    val tagEnd = matchDollarTag(sql, i)
+                    if (tagEnd != -1) {
+                        val end = skipDollarQuoted(sql, i, tagEnd)
+                        out.append(sql, i, end)
+                        i = end
+                    } else if (i + 1 < len && (sql[i + 1].isLetter() || sql[i + 1] == '_')) {
+                        i++
+                        val nameStart = i
+                        while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                        val name = sql.substring(nameStart, i)
+                        val fullName = "\$$name"
+                        val value = parameters[fullName] ?: parameters[name]
+                            ?: throw IllegalArgumentException("Missing bind parameter: $fullName")
+                        out.append('?')
+                        args.add(value)
+                    } else {
+                        out.append(c)
+                        i++
+                    }
+                }
+                c == '\'' || c == '"' || c == '`' -> {
+                    val allowBackslash = dialect.isMysqlFamily && (c == '\'' || c == '"')
+                    val end = skipQuoted(sql, i, c, allowBackslashEscape = allowBackslash)
+                    out.append(sql, i, end)
+                    i = end
+                }
+                dialect == SqlDialect.SQLITE && c == '[' -> {
                     val start = i
                     i++
                     while (i < len && sql[i] != ']') i++
@@ -317,17 +472,20 @@ object SqlStatementSplitter {
                     while (i < len && sql[i] != '\n') i++
                     out.append(sql, start, i)
                 }
-                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                dialect.isMysqlFamily && c == '#' -> {
                     val start = i
-                    i += 2
-                    while (i < len) {
-                        if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
-                            i += 2
-                            break
-                        }
-                        i++
-                    }
+                    while (i < len && sql[i] != '\n') i++
                     out.append(sql, start, i)
+                }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    val end = skipBlockComment(sql, i)
+                    out.append(sql, i, end)
+                    i = end
+                }
+                c == ':' && i + 1 < len && sql[i + 1] == ':' -> {
+                    // PostgreSQL type cast operator (e.g. value::jsonb)
+                    out.append("::")
+                    i += 2
                 }
                 c == '?' -> {
                     i++
@@ -371,9 +529,13 @@ object SqlStatementSplitter {
 
     /**
      * Extracts ordered, distinct bind parameter keys (`?1`, `:name`, `@name`, `$name`)
-     * from [sql], skipping strings, quoted/bracketed identifiers, and comments.
+     * from [sql], skipping strings, quoted/bracketed identifiers, dollar-quoted strings,
+     * PostgreSQL `::` casts, and comments.
      */
-    fun extractParameterNames(sql: CharSequence): List<String> {
+    fun extractParameterNames(
+        sql: CharSequence,
+        dialect: SqlDialect = SqlDialect.SQLITE,
+    ): List<String> {
         val names = LinkedHashSet<String>()
         var positionalIndex = 1
         var i = 0
@@ -382,8 +544,27 @@ object SqlStatementSplitter {
         while (i < len) {
             val c = sql[i]
             when {
-                c == '\'' || c == '"' || c == '`' -> i = skipQuoted(sql, i, c)
-                c == '[' -> {
+                dialect == SqlDialect.POSTGRESQL && (c == 'E' || c == 'e') && i + 1 < len && sql[i + 1] == '\'' -> {
+                    i = skipQuoted(sql, i + 1, '\'', allowBackslashEscape = true)
+                }
+                dialect == SqlDialect.POSTGRESQL && c == '$' -> {
+                    val tagEnd = matchDollarTag(sql, i)
+                    if (tagEnd != -1) {
+                        i = skipDollarQuoted(sql, i, tagEnd)
+                    } else if (i + 1 < len && (sql[i + 1].isLetter() || sql[i + 1] == '_')) {
+                        i++
+                        val nameStart = i
+                        while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                        names.add("\$${sql.subSequence(nameStart, i)}")
+                    } else {
+                        i++
+                    }
+                }
+                c == '\'' || c == '"' || c == '`' -> {
+                    val allowBackslash = dialect.isMysqlFamily && (c == '\'' || c == '"')
+                    i = skipQuoted(sql, i, c, allowBackslashEscape = allowBackslash)
+                }
+                dialect == SqlDialect.SQLITE && c == '[' -> {
                     i++
                     while (i < len && sql[i] != ']') i++
                     if (i < len) i++
@@ -392,15 +573,15 @@ object SqlStatementSplitter {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
                 }
+                dialect.isMysqlFamily && c == '#' -> {
+                    i++
+                    while (i < len && sql[i] != '\n') i++
+                }
                 c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    i = skipBlockComment(sql, i)
+                }
+                c == ':' && i + 1 < len && sql[i + 1] == ':' -> {
                     i += 2
-                    while (i < len) {
-                        if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
-                            i += 2
-                            break
-                        }
-                        i++
-                    }
                 }
                 c == '?' -> {
                     i++
@@ -428,11 +609,19 @@ object SqlStatementSplitter {
         return names.toList()
     }
 
-    private fun skipQuoted(source: CharSequence, startIndex: Int, quote: Char): Int {
+    private fun skipQuoted(
+        source: CharSequence,
+        startIndex: Int,
+        quote: Char,
+        allowBackslashEscape: Boolean,
+    ): Int {
         val len = source.length
         var i = startIndex + 1
         while (i < len) {
-            if (source[i] == quote) {
+            val ch = source[i]
+            if (allowBackslashEscape && ch == '\\' && i + 1 < len) {
+                i += 2
+            } else if (ch == quote) {
                 if (i + 1 < len && source[i + 1] == quote) {
                     i += 2
                 } else {
@@ -446,7 +635,7 @@ object SqlStatementSplitter {
         return i
     }
 
-    private fun isCommentOnly(sql: String): Boolean = firstKeywordUpper(sql).isEmpty() && run {
+    private fun isCommentOnly(sql: String, dialect: SqlDialect): Boolean {
         var i = 0
         val len = sql.length
         while (i < len) {
@@ -457,19 +646,20 @@ object SqlStatementSplitter {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
                 }
-                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
-                    i += 2
-                    while (i < len) {
-                        if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
-                            i += 2
-                            break
-                        }
-                        i++
-                    }
+                dialect.isMysqlFamily && c == '#' -> {
+                    i++
+                    while (i < len && sql[i] != '\n') i++
                 }
-                else -> return@run false
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    // MySQL/MariaDB executable comments /*! ... */ contain SQL and are NOT comment-only.
+                    if (dialect.isMysqlFamily && i + 2 < len && sql[i + 2] == '!') {
+                        return false
+                    }
+                    i = skipBlockComment(sql, i)
+                }
+                else -> return false
             }
         }
-        true
+        return true
     }
 }

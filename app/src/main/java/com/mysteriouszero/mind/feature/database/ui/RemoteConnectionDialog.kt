@@ -51,8 +51,11 @@ fun RemoteConnectionDialog(
     engines: List<DatabaseEngine>,
     initialRecent: RecentConnection? = null,
     isConnecting: Boolean = false,
+    isTesting: Boolean = false,
+    testResult: Result<String>? = null,
     connectionError: String? = null,
     onCreateSqliteDatabase: ((suggestedFileName: String) -> Unit)? = null,
+    onTestConnection: ((ConnectionConfig.Remote) -> Unit)? = null,
     onConnect: (ConnectionConfig.Remote) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -82,6 +85,7 @@ fun RemoteConnectionDialog(
         } ?: TlsMode.PREFER
         mutableStateOf(parsed)
     }
+    var caCertificatePem by remember { mutableStateOf("") }
 
     val isSqliteSelected = selectedEngineId == "sqlite" && showSqliteOption
     val parsedPort = portText.toIntOrNull()
@@ -236,7 +240,8 @@ fun RemoteConnectionDialog(
                     listOf(
                         TlsMode.PREFER to "Prefer",
                         TlsMode.REQUIRE to "Require",
-                        TlsMode.VERIFY_FULL to "Verify",
+                        TlsMode.VERIFY_CA to "Verify CA",
+                        TlsMode.VERIFY_FULL to "Verify Full",
                         TlsMode.DISABLE to "Off",
                     ).forEach { (mode, label) ->
                         FilterChip(
@@ -244,9 +249,22 @@ fun RemoteConnectionDialog(
                             onClick = { tlsMode = mode },
                             shape = CircleShape,
                             label = { Text(label) },
-                            enabled = !isConnecting,
+                            enabled = !isConnecting && !isTesting,
                         )
                     }
+                }
+
+                if (tlsMode == TlsMode.VERIFY_CA || tlsMode == TlsMode.VERIFY_FULL) {
+                    OutlinedTextField(
+                        value = caCertificatePem,
+                        onValueChange = { caCertificatePem = it },
+                        label = { Text("CA Certificate PEM (optional)") },
+                        placeholder = { Text("-----BEGIN CERTIFICATE-----") },
+                        minLines = 2,
+                        maxLines = 4,
+                        enabled = !isConnecting && !isTesting,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 OutlinedTextField(
@@ -254,9 +272,25 @@ fun RemoteConnectionDialog(
                     onValueChange = { displayName = it },
                     label = { Text("Label (optional)") },
                     singleLine = true,
-                    enabled = !isConnecting,
+                    enabled = !isConnecting && !isTesting,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                }
+
+                if (testResult != null) {
+                    val text = testResult.fold(
+                        onSuccess = { version -> "Connected: $version" },
+                        onFailure = { err -> "Test failed: ${err.message ?: "Unknown error"}" },
+                    )
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (testResult.isSuccess) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
                 }
 
                 if (connectionError != null) {
@@ -290,35 +324,61 @@ fun RemoteConnectionDialog(
                                 port = port,
                                 database = database.trim(),
                                 username = username.trim(),
+                            password = password,
+                            tlsMode = tlsMode,
+                            caCertificatePem = caCertificatePem.trim().ifBlank { null },
+                            displayNameOverride = displayName.trim().ifBlank { null },
+                        ),
+                    )
+                }
+            },
+        ) {
+            if (isConnecting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                when {
+                    isSqliteSelected -> "Choose location"
+                    isConnecting -> "Connecting..."
+                    else -> "Connect"
+                },
+            )
+        }
+    },
+    dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!isSqliteSelected && onTestConnection != null) {
+                TextButton(
+                    enabled = canConnect && !isTesting,
+                    onClick = {
+                        val port = parsedPort ?: return@TextButton
+                        onTestConnection(
+                            ConnectionConfig.Remote(
+                                engineId = selectedEngineId,
+                                host = host.trim(),
+                                port = port,
+                                database = database.trim(),
+                                username = username.trim(),
                                 password = password,
                                 tlsMode = tlsMode,
+                                caCertificatePem = caCertificatePem.trim().ifBlank { null },
                                 displayNameOverride = displayName.trim().ifBlank { null },
                             ),
                         )
-                    }
-                },
-            ) {
-                if (isConnecting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    when {
-                        isSqliteSelected -> "Choose location"
-                        isConnecting -> "Connecting..."
-                        else -> "Connect"
                     },
-                )
+                ) {
+                    Text(if (isTesting) "Testing..." else "Test")
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isConnecting) {
+            TextButton(onClick = onDismiss, enabled = !isConnecting && !isTesting) {
                 Text("Cancel")
             }
-        },
+        }
+    },
     )
 }
 

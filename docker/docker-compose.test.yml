@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${MIND_PG_USER:-mind}
+      POSTGRES_PASSWORD: ${MIND_PG_PASS:-mindpass}
+      POSTGRES_DB: ${MIND_PG_DB:-mindtest}
+    ports:
+      - "${MIND_PG_PORT:-15432}:5432"
+
+  mysql:
+    image: mysql:8.1
+    command: --log-bin-trust-function-creators=1
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MIND_MYSQL_PASS:-mindpass}
+      MYSQL_DATABASE: ${MIND_MYSQL_DB:-mindtest}
+      MYSQL_USER: ${MIND_MYSQL_USER:-mind}
+      MYSQL_PASSWORD: ${MIND_MYSQL_PASS:-mindpass}
+    ports:
+      - "${MIND_MYSQL_PORT:-13306}:3306"
+
+  mariadb:
+    image: mariadb:11
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MIND_MARIADB_PASS:-mindpass}
+      MARIADB_DATABASE: ${MIND_MARIADB_DB:-mindtest}
+      MARIADB_USER: ${MIND_MARIADB_USER:-mind}
+      MARIADB_PASSWORD: ${MIND_MARIADB_PASS:-mindpass}
+    ports:
+      - "${MIND_MARIADB_PORT:-13307}:3306"

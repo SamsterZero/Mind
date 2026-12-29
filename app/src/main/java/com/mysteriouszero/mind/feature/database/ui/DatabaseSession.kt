@@ -36,6 +36,7 @@ import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
 import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
+import com.mysteriouszero.mind.feature.database.domain.SqlDialect
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
@@ -515,7 +516,8 @@ class DatabaseSession(
         }
 
         if (parameters.isEmpty() && executor.capabilities.supportsParameters) {
-            val requiredParams = SqlStatementSplitter.extractParameterNames(sqlToRun)
+            val dialect = SqlDialect.fromEngineId(engine.id)
+            val requiredParams = SqlStatementSplitter.extractParameterNames(sqlToRun, dialect)
             if (requiredParams.isNotEmpty()) {
                 _pendingParameters.value = PendingParameterRequest(
                     sql = sqlToRun,

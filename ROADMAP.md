@@ -30,8 +30,8 @@ Long-term database targets (not commitments to implement every engine immediatel
 
 ## Overview
 
-- **Current Milestone:** Phase 4.5 — SQLite Feature Completion (Default FK enforcement, trigger discovery, `table_xinfo`/`index_xinfo`, diagnostics, maintenance, backup/restore, and attachment management implemented)
-- **Immediate Next Milestone:** Phase 5 — Relational Database Expansion (plus pending on-device `SqlEditorTest` / `SqliteExecutorInstrumentedTest` runs)
+- **Current Milestone:** Phase 5 — Relational Database Expansion (PostgreSQL, MySQL, and MariaDB drivers verified against live servers; SQL Server & Oracle remain P2 planned targets)
+- **Immediate Next Milestone:** Phase 6 — NoSQL & Alternative Query Experiences (plus live TLS CA verification tests & SQL Server/Oracle P2 drivers)
 - **Known Technical Debt:**
   - `TextDocument.fromString` performs an $O(N)$ newline scan on `Dispatchers.Default` per edit; for multi-megabyte scripts, incremental line-offset splicing or a rope/piece-table will be needed.
   - `app/build.gradle.kts` targets Android 10+ (`minSdk = 29`, `targetSdk = 37`); on-device testing on API 29 hardware/emulator remains pending.
@@ -145,8 +145,8 @@ Validate that adding relational drivers requires no unnecessary modifications to
 
 | Item | Status | Priority | Dependencies | Acceptance Criteria | Milestone |
 |---|---|---|---|---|---|
-| PostgreSQL driver | Planned | P1 | Phase 2 platform & Phase 3 workspace | Remote TLS/auth connection, query execution, cancellation, and metadata browsing via shared contracts | Phase 5 |
-| MySQL & MariaDB drivers | Planned | P1 | Phase 2 platform & PostgreSQL validation | Connection, execution, and schema inspection via shared contracts | Phase 5 |
+| PostgreSQL driver | Done | P1 | Phase 2 platform & Phase 3 workspace | Remote TLS/auth connection (including custom CA PEM), query execution, cancellation, multi-schema discovery, ERD, CRUD, indexes, JSONB/arrays, and dollar-quoting verified against PostgreSQL 17 | Phase 5 |
+| MySQL & MariaDB drivers | Done | P1 | Phase 2 platform & PostgreSQL validation | Connection, TLS, execution, `DELIMITER` scripts, schema/trigger inspection, CRUD, indexes, and transactions verified against MySQL 8.1 and MariaDB 11 via MariaDB Connector/J | Phase 5 |
 | SQL Server & Oracle drivers (later targets) | Planned | P2 | Phase 2 platform | Engine-specific auth, dialect, and execution integration via shared contracts | Phase 5 |
 
 ---

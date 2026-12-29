@@ -2,8 +2,13 @@ package com.mysteriouszero.mind.feature.database.data
 
 import com.mysteriouszero.mind.editor.core.SqlDialectProfile
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
+import com.mysteriouszero.mind.feature.database.domain.DataExchange
+import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
+import com.mysteriouszero.mind.feature.database.domain.SqlDialect
+import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
+import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
 import com.mysteriouszero.mind.feature.database.domain.TlsMode
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
@@ -86,21 +91,80 @@ class RelationalDriversTest {
     }
 
     @Test
-    fun namedSqlParameterRewriterPreservesPostgresCastsLiteralsAndComments() {
-        val sql = """
+    fun postgresDollarQuotingAndCastParameterBinding() {
+        val script = """
+            CREATE FUNCTION fn() RETURNS text AS ${'$'}${'$'}
+            BEGIN
+                RETURN 'a;b :not_a_param';
+            END;
+            ${'$'}${'$'} LANGUAGE plpgsql;
+
+            CREATE FUNCTION fn2() RETURNS text AS ${'$'}tag${'$'}
+            SELECT 'inner; :skip';
+            ${'$'}tag${'$'} LANGUAGE sql;
+
             -- :ignored_in_comment
-            SELECT id::text, ':literal' AS txt, "col:name"
+            SELECT id::text, ':literal' AS txt, "col:name", E'it\'s :escaped'
             FROM users
-            WHERE org_id = :orgId AND role = @role /* :block_ignored */ LIMIT ${'$'}maxRows
+            WHERE org_id = :orgId AND role = @role /* :block_ignored */ LIMIT ${'$'}maxRows;
         """.trimIndent()
 
-        val rewritten = NamedSqlParameterRewriter.rewrite(sql)
-        assertEquals(listOf("orgId", "role", "maxRows"), rewritten.parameterNames)
-        assertTrue(rewritten.sql.contains("id::text"))
-        assertTrue(rewritten.sql.contains("':literal'"))
-        assertTrue(rewritten.sql.contains("\"col:name\""))
-        assertTrue(rewritten.sql.contains("org_id = ? AND role = ?"))
-        assertTrue(rewritten.sql.contains("LIMIT ?"))
+        val statements = SqlStatementSplitter.split(script, SqlDialect.POSTGRESQL)
+        assertEquals(3, statements.size)
+        assertTrue(statements[0].sql.contains("RETURN 'a;b :not_a_param';"))
+        assertTrue(statements[1].sql.contains("SELECT 'inner; :skip';"))
+
+        val bound = SqlStatementSplitter.bindParameters(
+            sql = statements[2].sql,
+            parameters = mapOf(
+                ":orgId" to SqlParameterValue.Integer(42),
+                "@role" to SqlParameterValue.Text("admin"),
+                "${'$'}maxRows" to SqlParameterValue.Integer(10),
+            ),
+            dialect = SqlDialect.POSTGRESQL,
+        )
+        assertEquals(3, bound.bindArgs.size)
+        assertTrue(bound.sql.contains("id::text"))
+        assertTrue(bound.sql.contains("':literal'"))
+        assertTrue(bound.sql.contains("\"col:name\""))
+        assertTrue(bound.sql.contains("E'it\\'s :escaped'"))
+        assertTrue(bound.sql.contains("org_id = ? AND role = ?"))
+        assertTrue(bound.sql.contains("LIMIT ?"))
+    }
+
+    @Test
+    fun mysqlDelimiterAndBackslashEscapesSplitCleanly() {
+        val script = """
+            # MySQL hash comment with ; semicolon
+            /*!40101 SET NAMES utf8mb4 */;
+            DELIMITER //
+            CREATE PROCEDURE p_test(IN x INT)
+            BEGIN
+                INSERT INTO log(msg) VALUES ('a\'b;c');
+                SELECT x;
+            END//
+            DELIMITER ;
+            SELECT 1;
+        """.trimIndent()
+
+        val statements = SqlStatementSplitter.split(script, SqlDialect.MYSQL)
+        assertEquals(3, statements.size)
+        assertTrue(statements[0].sql.contains("/*!40101 SET NAMES utf8mb4 */"))
+        assertTrue(statements[1].sql.startsWith("CREATE PROCEDURE p_test"))
+        assertTrue(statements[1].sql.contains("VALUES ('a\\'b;c');"))
+        assertEquals("SELECT 1", statements[2].sql)
+    }
+
+    @Test
+    fun dataValueArrayAndDocumentSerializeToValidJson() {
+        val doc = DataValue.DocumentValue(
+            mapOf(
+                "name" to DataValue.Text("mind"),
+                "tags" to DataValue.ArrayValue(listOf(DataValue.Text("pg"), DataValue.Integer(17))),
+            ),
+        )
+        val json = DataExchange.dataValueToJson(doc)
+        assertEquals("""{"name":"mind","tags":["pg",17]}""", json)
     }
 
     @Test

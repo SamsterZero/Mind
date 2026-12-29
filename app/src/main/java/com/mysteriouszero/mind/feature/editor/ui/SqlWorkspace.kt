@@ -137,6 +137,8 @@ fun SqlWorkspace(
     val recentConnections by databaseViewModel.recentConnections.collectAsState()
     val connectionError by databaseViewModel.connectionError.collectAsState()
     val isConnectingRemote by databaseViewModel.isConnectingRemote.collectAsState()
+    val isTestingRemoteConnection by databaseViewModel.isTestingRemoteConnection.collectAsState()
+    val remoteTestResult by databaseViewModel.remoteTestResult.collectAsState()
     val pendingRemoteReconnect by databaseViewModel.pendingRemoteReconnect.collectAsState()
     val isExecuting by databaseViewModel.isExecuting.collectAsState()
     val isResultsVisible by databaseViewModel.isResultsVisible.collectAsState()
@@ -361,10 +363,15 @@ fun SqlWorkspace(
             engines = databaseViewModel.remoteEngines,
             initialRecent = pendingRemoteReconnect,
             isConnecting = isConnectingRemote,
+            isTesting = isTestingRemoteConnection,
+            testResult = remoteTestResult,
             connectionError = connectionError,
             onCreateSqliteDatabase = { suggestedName ->
                 pendingNewDbFileName = suggestedName
                 createDbLauncher.launch(suggestedName)
+            },
+            onTestConnection = { config ->
+                databaseViewModel.testRemoteConnection(config)
             },
             onConnect = { config ->
                 databaseViewModel.connectRemote(config) {
@@ -375,6 +382,7 @@ fun SqlWorkspace(
             onDismiss = {
                 showRemoteDialog = false
                 databaseViewModel.clearPendingRemoteReconnect()
+                databaseViewModel.clearRemoteTestResult()
                 databaseViewModel.clearConnectionError()
             },
         )

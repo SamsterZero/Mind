@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysteriouszero.mind.feature.database.data.ErdLayoutRepository
+import com.mysteriouszero.mind.feature.database.data.JdbcRelationalExecutor
 import com.mysteriouszero.mind.feature.database.data.MariadbDriver
 import com.mysteriouszero.mind.feature.database.data.MysqlDriver
 import com.mysteriouszero.mind.feature.database.data.PostgresDriver
@@ -78,6 +79,12 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
 
     private val _isConnectingRemote = MutableStateFlow(false)
     val isConnectingRemote: StateFlow<Boolean> = _isConnectingRemote.asStateFlow()
+
+    private val _isTestingRemoteConnection = MutableStateFlow(false)
+    val isTestingRemoteConnection: StateFlow<Boolean> = _isTestingRemoteConnection.asStateFlow()
+
+    private val _remoteTestResult = MutableStateFlow<Result<String>?>(null)
+    val remoteTestResult: StateFlow<Result<String>?> = _remoteTestResult.asStateFlow()
 
     private val _pendingRemoteReconnect = MutableStateFlow<RecentConnection?>(null)
     val pendingRemoteReconnect: StateFlow<RecentConnection?> = _pendingRemoteReconnect.asStateFlow()
@@ -218,6 +225,29 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
 
     fun clearPendingRemoteReconnect() {
         _pendingRemoteReconnect.value = null
+    }
+
+    fun clearRemoteTestResult() {
+        _remoteTestResult.value = null
+    }
+
+    fun testRemoteConnection(config: ConnectionConfig.Remote) {
+        val driver = driverRegistry.get(config.engineId)
+        if (driver == null) {
+            _remoteTestResult.value = Result.failure(IllegalArgumentException("Unsupported engine '${config.engineId}'."))
+            return
+        }
+        _remoteTestResult.value = null
+        _isTestingRemoteConnection.value = true
+        viewModelScope.launch {
+            val candidate = driver.createExecutor() as? JdbcRelationalExecutor
+            _remoteTestResult.value = if (candidate == null) {
+                Result.failure(IllegalStateException("${driver.engine.displayName} does not support connection testing."))
+            } else {
+                candidate.testConnection(config)
+            }
+            _isTestingRemoteConnection.value = false
+        }
     }
 
     fun connectRemote(

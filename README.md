@@ -2,7 +2,7 @@
 
 An editor-centric native Android SQL client built with Kotlin and Jetpack Compose.
 
-**Current Status:** Phase 4 — Productivity & SQL Intelligence (Query history & saved queries, CSV/JSON import & export, pluggable SQL language intelligence, Index Explorer/Management, interactive ER Diagrams, SQL Beautify, and SQL Uglify/Minify). See [ROADMAP.md](ROADMAP.md) for milestones, dependencies, and upcoming work.
+**Current Status:** Phase 5 — Relational Database Expansion (PostgreSQL, MySQL, and MariaDB remote drivers with TLS/custom CA support, dialect-aware SQL splitting/parameter binding, multi-schema discovery, ERD, CRUD, and index management alongside SQLite). See [ROADMAP.md](ROADMAP.md) for milestones, dependencies, and upcoming work.
 
 ## Implemented Capabilities
 
@@ -14,8 +14,12 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 - **Hardware Keyboard Shortcuts** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, `Ctrl/Cmd+F`, `Ctrl/Cmd+H`, `Ctrl/Cmd+L`, `Ctrl/Cmd+/`, `Ctrl/Cmd+D`, `Tab`, `Shift+Tab`)
 - **Multi-Tab Workspace & Unsaved-Change Protection:** Create, rename, save, and close query tabs with dirty indicators and atomic file-backed session recovery (`DocumentDraftRepository` + `EditorSession`)
 - **Pluggable SQL Language Intelligence:** Dialect-aware keyword, function, table, view, and column autocomplete (`AutocompleteSuggestionStrip`), comment/string/bracket-identifier-aware bracket matching, debounced syntax diagnostics, configurable **SQL Beautify** (`SqlBeautifyOptions` with keyword casing, indentation, and clause/comma breaks), and token-based **SQL Uglify / Minify** (`SqlUglifyOptions` with configurable comment handling) supporting undo and selection-only formatting (`LanguageIntelligenceProvider` / `SqlLanguageIntelligence`)
-- **Welcome Hub & User-Owned Database Files:** Animated launch splash (`MindSplashScreen` / API 31+ system `SplashScreen` exit transition) leading into `WelcomeScreen` with **Connect** (create new `.db` file in Files via SAF), **Open** (open existing `.db` file via SAF), **In-Memory Scratchpad (`:memory:`)**, and **Recent Connections** (`RecentConnectionsRepository`); no default or internal DBs are exposed
-- **SQLite Execution & Results:** `SqlExecutor` / `SqliteExecutor` with `CancellationSignal`, multi-statement transaction wrapping & rollback, `SqlStatementSplitter` (comments, escaped quotes, `[brackets]`, `?1`/`:name` params), `DatabaseSelectorDialog`, and collapsible `QueryResultsPanel` with multi-statement navigation, distinct `NULL` rendering, timing, and statement-offset errors
+- **Welcome Hub & User-Owned Database Files:** Animated launch splash (`MindSplashScreen` / API 31+ system `SplashScreen` exit transition) leading into `WelcomeScreen` with unified **Connect** (SQLite file creation or remote PostgreSQL/MySQL/MariaDB server with TLS & Test Connection), **Open** (existing `.db` file via SAF), **In-Memory Scratchpad (`:memory:`)**, and **Recent Connections** (`RecentConnectionsRepository`); no default or internal DBs are exposed
+- **Multi-Engine Relational Support (`SqlExecutor` / `JdbcRelationalExecutor`):**
+  - **SQLite (`SqliteExecutor`):** Fully supported local/in-memory engine with `CancellationSignal`, multi-statement transactions, `CREATE TRIGGER` splitting, `PRAGMA` diagnostics, `VACUUM`/`ANALYZE`, backup/restore, and `ATTACH`/`DETACH`.
+  - **PostgreSQL (`PostgresDriver`):** Supported remote engine (verified against PostgreSQL 17) with multi-schema discovery (tables, views, materialized views, sequences, triggers, functions), `$$...$$`/`$tag$...$tag$` dollar-quoting, `::` casts, `JSONB`/arrays, composite PK/FK ERD, CRUD, indexes, and TLS (`DISABLE`, `PREFER`, `REQUIRE`, `VERIFY_CA`, `VERIFY_FULL` with optional custom CA PEM).
+  - **MySQL & MariaDB (`MysqlDriver`, `MariadbDriver`):** Supported remote engines (verified against MySQL 8.1 and MariaDB 11 via MariaDB Connector/J wire-protocol compatibility) with `DELIMITER` procedural/trigger script splitting, `#` comments, `JSON`, composite PKs, foreign keys/ERD, CRUD, index management, and TLS (`DISABLE`, `PREFER` with SSL-unsupported fallback, `REQUIRE`, `VERIFY_CA`, `VERIFY_FULL` with optional custom CA PEM).
+  - **SQL Server & Oracle:** Planned (Phase 5 P2).
 - **Capability-Driven Object Explorer, Index Management & Data CRUD:** `DatabaseExplorerSheet` for inspecting tables, views, and indexes (`DatabaseIndexProvider`), creating/dropping indexes with confirmation (`DatabaseIndexManager`), generating `SELECT` queries, and browsing/inserting/updating/deleting rows where supported
 - **Interactive ER Diagrams (ERD):** Capability-gated `ErdDiagramSheet` (`DatabaseDiagramProvider` + pure-Kotlin `ErdLayoutEngine` + `ErdLayoutRepository`) with crow's-foot notation (`1:1`, `1:N`, `N:M` junction detection, optional vs mandatory participation, self-referencing loops), draggable entities with per-connection persisted positions, pinch/wheel zoom, pan, fit-to-screen, and auto/reset layout
 - **Query History & Saved Queries:** Searchable `QueryLibrarySheet` with per-connection filtering, automatic execution history (`QueryLibraryRepository`), and reusable saved query bookmarks
@@ -37,6 +41,10 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 
 # Run JVM unit tests (includes 1.7 MB incremental lexing, concurrency & ViewModel session tests)
 ./gradlew testDebugUnitTest
+
+# Run live PostgreSQL / MySQL / MariaDB integration tests (requires docker/podman compose)
+podman compose -f docker/docker-compose.test.yml up -d
+MIND_DB_INTEGRATION=true ./gradlew testDebugUnitTest --tests "com.mysteriouszero.mind.feature.database.data.RelationalIntegrationTest"
 
 # Compile Android instrumentation tests
 ./gradlew compileDebugAndroidTestKotlin
