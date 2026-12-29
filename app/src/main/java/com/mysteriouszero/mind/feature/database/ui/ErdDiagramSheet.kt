@@ -93,6 +93,41 @@ fun ErdDiagramSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        ErdDiagramView(
+            connectionName = connectionName,
+            diagram = diagram,
+            isLoading = isLoading,
+            savedPositions = savedPositions,
+            onSavePositions = onSavePositions,
+            onResetLayout = onResetLayout,
+            onRefresh = onRefresh,
+            onNavigateToTable = onNavigateToTable,
+            onClose = onDismiss,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(580.dp)
+                .padding(bottom = 8.dp),
+        )
+    }
+}
+
+@Composable
+fun ErdDiagramView(
+    connectionName: String,
+    diagram: SchemaDiagram?,
+    isLoading: Boolean,
+    savedPositions: Map<String, ErdPoint> = emptyMap(),
+    onSavePositions: (Map<String, ErdPoint>) -> Unit = {},
+    onResetLayout: () -> Unit = {},
+    onRefresh: () -> Unit,
+    onNavigateToTable: (DatabaseObject) -> Unit,
+    onClose: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -136,16 +171,9 @@ fun ErdDiagramSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    Column(
+        modifier = modifier.fillMaxSize(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(580.dp)
-                .padding(bottom = 8.dp),
-        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -262,8 +290,10 @@ fun ErdDiagramSheet(
                     IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh diagram", modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close diagram", modifier = Modifier.size(18.dp))
+                    if (onClose != null) {
+                        IconButton(onClick = onClose, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close diagram", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -284,7 +314,7 @@ fun ErdDiagramSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                return@ModalBottomSheet
+                return
             }
 
             val junctions = remember(diagram) { ErdLayoutEngine.detectJunctionEntities(diagram) }
@@ -594,7 +624,6 @@ fun ErdDiagramSheet(
                     }
                 }
             }
-        }
     }
 }
 
