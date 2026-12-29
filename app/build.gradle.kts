@@ -62,6 +62,10 @@ dependencies {
     // Navigation
     implementation(libs.androidx.navigation.compose)
 
+    // Relational database drivers (PostgreSQL, MySQL/MariaDB)
+    implementation(libs.postgres.jdbc)
+    implementation(libs.mariadb.jdbc)
+
     // Unit testing
     testImplementation(libs.junit)
 
