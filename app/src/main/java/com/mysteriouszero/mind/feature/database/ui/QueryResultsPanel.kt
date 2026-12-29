@@ -19,8 +19,11 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,11 +47,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.feature.database.domain.RecentConnection
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 
 @Composable
@@ -57,6 +62,7 @@ fun QueryResultsPanel(
     summary: QueryExecutionSummary?,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
+    onExportResult: ((QueryResult.Rows, DataExchangeFormat) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val results = summary?.results.orEmpty()
@@ -133,6 +139,35 @@ fun QueryResultsPanel(
                     if (isExecuting) {
                         TextButton(onClick = onCancel) {
                             Text("Cancel")
+                        }
+                    } else if (currentResult is QueryResult.Rows && onExportResult != null) {
+                        var exportMenuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { exportMenuOpen = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Export results",
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = exportMenuOpen,
+                                onDismissRequest = { exportMenuOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Export CSV") },
+                                    onClick = {
+                                        exportMenuOpen = false
+                                        onExportResult(currentResult, DataExchangeFormat.CSV)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export JSON") },
+                                    onClick = {
+                                        exportMenuOpen = false
+                                        onExportResult(currentResult, DataExchangeFormat.JSON)
+                                    },
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onDismiss) {
@@ -265,20 +300,22 @@ fun DatabaseSelectorDialog(
     engine: DatabaseEngine? = null,
     capabilities: DatabaseCapabilities? = null,
     activeConnection: DatabaseConnectionInfo?,
-    availableDatabases: List<String>,
-    onSelectDatabase: (String) -> Unit,
+    recentConnections: List<RecentConnection>,
+    onCreateDatabaseFile: (suggestedFileName: String) -> Unit,
+    onOpenDatabaseFile: () -> Unit,
+    onSelectRecent: (RecentConnection) -> Unit,
+    onRemoveRecent: (String) -> Unit,
     onSelectInMemory: () -> Unit,
-    onDeleteDatabase: ((String) -> Unit)? = null,
+    onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var newDbName by remember { mutableStateOf("") }
-    var pendingDeleteDb by remember { mutableStateOf<String?>(null) }
+    var showCreateNameDialog by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(engine?.let { "${it.displayName} Connection" } ?: "Database Connection") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Active: ${activeConnection?.displayName ?: "None"}",
                     style = MaterialTheme.typography.labelMedium,
@@ -300,67 +337,71 @@ fun DatabaseSelectorDialog(
                     }
                 }
                 HorizontalDivider()
+                TextButton(onClick = { showCreateNameDialog = true }) {
+                    Text("Create new .db file...")
+                }
+                TextButton(onClick = {
+                    onDismiss()
+                    onOpenDatabaseFile()
+                }) {
+                    Text("Open existing .db file...")
+                }
                 TextButton(onClick = {
                     onSelectInMemory()
                     onDismiss()
                 }) {
-                    Text("Use :memory: database")
+                    Text("Use :memory: scratchpad")
                 }
-                for (dbName in availableDatabases) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                onSelectDatabase(dbName)
-                                onDismiss()
-                            },
-                            modifier = Modifier.weight(1f),
+                if (recentConnections.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = "Recent",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    for (recent in recentConnections.take(5)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = dbName,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        if (onDeleteDatabase != null) {
+                            TextButton(
+                                onClick = {
+                                    onSelectRecent(recent)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = recent.displayName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                             IconButton(
-                                onClick = { pendingDeleteDb = dbName },
-                                modifier = Modifier.size(32.dp),
+                                onClick = { onRemoveRecent(recent.id) },
+                                modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Delete,
-                                    contentDescription = "Delete $dbName",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.error,
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove ${recent.displayName}",
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = newDbName,
-                    onValueChange = { newDbName = it },
-                    label = { Text("New or existing .db name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    if (newDbName.isNotBlank()) {
-                        onSelectDatabase(newDbName)
-                        onDismiss()
-                    }
-                },
-                enabled = newDbName.isNotBlank(),
-            ) {
-                Text("Open / Create")
+            if (activeConnection != null) {
+                TextButton(onClick = {
+                    onDisconnect()
+                    onDismiss()
+                }) {
+                    Text("Disconnect", color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         dismissButton = {
@@ -370,24 +411,14 @@ fun DatabaseSelectorDialog(
         },
     )
 
-    pendingDeleteDb?.let { dbToDelete ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteDb = null },
-            title = { Text("Delete database?") },
-            text = { Text("Delete '$dbToDelete' permanently? This cannot be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingDeleteDb = null
-                    onDeleteDatabase?.invoke(dbToDelete)
-                }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
+    if (showCreateNameDialog) {
+        CreateDatabaseNameDialog(
+            onConfirm = { fileName ->
+                showCreateNameDialog = false
+                onDismiss()
+                onCreateDatabaseFile(fileName)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteDb = null }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { showCreateNameDialog = false },
         )
     }
 }

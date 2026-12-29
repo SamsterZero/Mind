@@ -1,6 +1,14 @@
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+/build
+/captures
+.externalNativeBuild
+.cxx
+
+# IDE & OS
 *.iml
-.gradle
-/local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -8,8 +16,20 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+Thumbs.db
+
+# Local config, secrets & signing
 local.properties
+keystore.properties
+*.jks
+*.keystore
+.env
+.env.*
+
+# Build artifacts, logs & profiler dumps
+*.apk
+*.ap_
+*.aab
+*.dex
+*.hprof
+*.log

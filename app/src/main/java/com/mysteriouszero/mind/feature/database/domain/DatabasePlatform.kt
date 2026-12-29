@@ -27,6 +27,10 @@ data class DatabaseCapabilities(
     val supportsSchemaInspection: Boolean,
     val supportsDataBrowsing: Boolean = false,
     val supportsDataMutation: Boolean = false,
+    val supportsAtomicBatchImport: Boolean = false,
+    val supportsIndexInspection: Boolean = false,
+    val supportsIndexManagement: Boolean = false,
+    val supportsSchemaDiagram: Boolean = false,
 )
 
 sealed interface ConnectionConfig {
@@ -35,6 +39,7 @@ sealed interface ConnectionConfig {
     data class LocalFile(
         override val engineId: String,
         val file: File,
+        val displayNameOverride: String? = null,
     ) : ConnectionConfig
 
     data class InMemory(
@@ -56,7 +61,10 @@ data class DatabaseObject(
     val name: String,
     val kind: DatabaseObjectKind,
     val schema: String? = null,
-)
+) {
+    val stableId: String
+        get() = if (schema.isNullOrBlank()) "${kind.name}:$name" else "$schema.${kind.name}:$name"
+}
 
 data class DatabaseObjectField(
     val name: String,
@@ -76,6 +84,89 @@ data class DatabaseObjectDetails(
 interface DatabaseMetadataProvider {
     suspend fun listObjects(): List<DatabaseObject>
     suspend fun describeObject(obj: DatabaseObject): DatabaseObjectDetails? = null
+}
+
+data class DatabaseIndexInfo(
+    val name: String,
+    val tableName: String,
+    val columns: List<String>,
+    val isUnique: Boolean,
+    val origin: String? = null,
+    val isPartial: Boolean = false,
+    val definitionSql: String? = null,
+)
+
+data class CreateIndexRequest(
+    val indexName: String,
+    val tableName: String,
+    val columns: List<String>,
+    val isUnique: Boolean = false,
+    val ifNotExists: Boolean = true,
+    val whereClause: String? = null,
+)
+
+/**
+ * Optional capability interface for drivers that expose structured index metadata.
+ */
+interface DatabaseIndexProvider {
+    suspend fun listIndexes(tableName: String? = null): List<DatabaseIndexInfo>
+}
+
+/**
+ * Optional capability interface for drivers that support creating and dropping indexes.
+ */
+interface DatabaseIndexManager {
+    suspend fun createIndex(request: CreateIndexRequest): Result<Unit>
+    suspend fun dropIndex(indexName: String, ifExists: Boolean = true): Result<Unit>
+}
+
+enum class RelationshipCardinality {
+    ONE_TO_ONE,
+    ONE_TO_MANY,
+    MANY_TO_MANY,
+}
+
+data class SchemaRelationship(
+    val id: String = "",
+    val fromEntityId: String = "",
+    val toEntityId: String = "",
+    val fromTable: String,
+    val fromColumns: List<String>,
+    val toTable: String,
+    val toColumns: List<String>,
+    val cardinality: RelationshipCardinality = RelationshipCardinality.ONE_TO_MANY,
+    val isFromOptional: Boolean = true,
+    val isToOptional: Boolean = false,
+    val onUpdate: String? = null,
+    val onDelete: String? = null,
+) {
+    val resolvedFromEntityId: String get() = fromEntityId.ifEmpty { "${DatabaseObjectKind.TABLE.name}:$fromTable" }
+    val resolvedToEntityId: String get() = toEntityId.ifEmpty { "${DatabaseObjectKind.TABLE.name}:$toTable" }
+    val resolvedId: String
+        get() = id.ifEmpty {
+            "$resolvedFromEntityId(${fromColumns.joinToString(",")})->$resolvedToEntityId(${toColumns.joinToString(",")})"
+        }
+    val isSelfReferencing: Boolean get() = resolvedFromEntityId == resolvedToEntityId
+}
+
+data class SchemaTableNode(
+    val obj: DatabaseObject,
+    val fields: List<DatabaseObjectField>,
+    val rowCountEstimate: Long? = null,
+    val entityId: String = obj.stableId,
+)
+
+data class SchemaDiagram(
+    val tables: List<SchemaTableNode>,
+    val relationships: List<SchemaRelationship>,
+)
+
+/**
+ * Optional capability interface for relational/schema-graph drivers that expose
+ * tables, keys, and relationships for ER diagram visualization.
+ */
+interface DatabaseDiagramProvider {
+    suspend fun loadSchemaDiagram(): SchemaDiagram
 }
 
 sealed interface DataValue {
@@ -119,6 +210,20 @@ data class ObjectDataPage(
     val isEditable: Boolean,
 )
 
+enum class ImportAtomicityPolicy {
+    /** Wrap all row inserts in a single transaction; roll back everything if any row fails. */
+    ATOMIC,
+    /** Insert row-by-row and keep successful rows even if other rows fail. */
+    PARTIAL_BEST_EFFORT,
+}
+
+data class DataImportResult(
+    val insertedCount: Int,
+    val failedCount: Int,
+    val rolledBack: Boolean = false,
+    val errors: List<String> = emptyList(),
+)
+
 /**
  * Optional capability interface for drivers that support browsing and/or mutating
  * records, documents, or key-value entries directly from the workspace.
@@ -134,6 +239,16 @@ interface DatabaseDataProvider {
         obj: DatabaseObject,
         values: Map<String, DataValue>,
     ): Result<Unit>
+
+    /**
+     * Inserts [rows] into [obj] honoring [atomicity]. Implementations must not silently
+     * fall back to partial inserts when [ImportAtomicityPolicy.ATOMIC] is requested.
+     */
+    suspend fun insertRecords(
+        obj: DatabaseObject,
+        rows: List<Map<String, DataValue>>,
+        atomicity: ImportAtomicityPolicy,
+    ): DataImportResult
 
     suspend fun updateRecord(
         obj: DatabaseObject,

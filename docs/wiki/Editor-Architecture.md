@@ -10,8 +10,10 @@ Zero `android.*` or `androidx.compose.*` dependencies:
 |---|---|
 | `TextDocument` / `TextSelection` | Immutable text snapshot with `lineStarts` index for $O(\log L)$ offset-to-line lookup |
 | `UndoManager` | Bounded undo/redo stack with coalescing, barriers (`allowCoalesce = false`), and unrecorded-edit rebasing |
-| `SqlLexer` | Single-pass, line-stateful SQLite-first tokenizer |
+| `LineLexer` / `SqlLexer` | Pluggable line-stateful lexer interface and SQLite-first tokenizer |
 | `IncrementalHighlighter` | Per-line token cache with $O(\log L)$ diffing and early-exit state convergence |
+| `LanguageIntelligenceProvider` / `SqlLanguageIntelligence` | Pluggable completion, syntax diagnostics, configurable SQL Beautify (`SqlBeautifyOptions`), and token-based SQL Uglify/Minify (`SqlUglifyOptions`) |
+| `BracketMatcher` | Comment- and string-aware matching for `()`, `[]`, and `{}` |
 | `FindReplaceEngine` | Case-sensitive/insensitive search on `CharSequence`, wrap-around next/prev, and replace-all |
 | `SmartEditHelper` | Leading-indent extraction, context-aware bracket/quote pairing, word & line selection |
 | `EditorBufferOps` | Synchronous indent, outdent, indentation-preserving `-- ` comment toggle, duplicate, and line selection |
@@ -23,10 +25,10 @@ Zero `android.*` or `androidx.compose.*` dependencies:
 
 ## 3. Compose UI (`com.mysteriouszero.mind.feature.editor.ui`)
 
-- **`EditorViewModel`**: Treats `TextFieldState` as the single authoritative source of truth for text and selection, runs `TextDocument` + `IncrementalHighlighter` on `Dispatchers.Default` with monotonic `HighlightSnapshot.revision` guards, manages Find & Replace state, and isolates the 5K-line benchmark buffer.
-- **`SqlEditor`**: Wraps `BasicTextField(state)` with **JetBrains Mono** (`JetBrainsMonoFontFamily` in `EditorFont.kt`), smart `InputTransformation` (auto-indent, context-aware bracket/quote pairing), and viewport-scoped `OutputTransformation` (syntax colors + search highlights).
+- **`EditorSession` & `EditorViewModel`**: Treats `TextFieldState` as the single authoritative source of truth for text and selection, manages multi-tab workspace state, runs `TextDocument`, `IncrementalHighlighter`, and `LanguageIntelligenceProvider` diagnostics on `Dispatchers.Default`, manages Find & Replace state, and isolates the 5K-line benchmark buffer.
+- **`SqlEditor`**: Wraps `BasicTextField(state)` with **JetBrains Mono** (`JetBrainsMonoFontFamily` in `EditorFont.kt`), smart `InputTransformation` (auto-indent, context-aware bracket/quote pairing), viewport-scoped `OutputTransformation` (syntax colors, search highlights, bracket match highlights), and diagnostic underlines.
 - **`LineNumberGutter`**: Pre-measures **JetBrains Mono** digits `0..9` once and renders visible line numbers in `Canvas` with zero per-frame `TextMeasurer` allocations.
-- **`SqlWorkspace`**: Hosts the top bar (`query.sql` indicator, cursor/lex stats, Find & Run actions), collapsible `FindReplaceBar`, and horizontally scrollable editing toolbar.
+- **`SqlWorkspace`**: Hosts the top bar (connection chip, cursor/lex stats, Save, Object Explorer, Query Library, Find, and Run actions), scrollable tab bar, collapsible `FindReplaceBar`, autocomplete suggestion strip, and horizontally scrollable IME editing toolbar (including **Beautify**, **Uglify**, and **Format...** options for selection-only or full-document transforms).
 
 ## Deferred / Known Limitations
 

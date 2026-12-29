@@ -21,13 +21,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,14 +61,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.CellValue
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
+import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
+import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
 
@@ -89,9 +100,19 @@ fun DatabaseExplorerSheet(
     onInsertRecord: (DatabaseObject, Map<String, DataValue>) -> Unit,
     onUpdateRecord: (DatabaseObject, RecordKey, Map<String, DataValue>) -> Unit,
     onDeleteRecord: (DatabaseObject, RecordKey) -> Unit,
+    isImportingData: Boolean = false,
+    lastImportResult: DataImportResult? = null,
+    onDismissImportResult: () -> Unit = {},
+    onExportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
+    onImportObject: ((DatabaseObject, DataExchangeFormat, ImportAtomicityPolicy, CsvImportOptions) -> Unit)? = null,
+    indexes: List<DatabaseIndexInfo> = emptyList(),
+    onOpenErd: (() -> Unit)? = null,
+    onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
+    onDropIndex: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var pendingImportDialog by remember { mutableStateOf<Pair<DatabaseObject, DataExchangeFormat>?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -129,10 +150,152 @@ fun DatabaseExplorerSheet(
                     onBrowseObject = { obj -> onBrowseObject(obj, 0) },
                     onInsertName = onInsertName,
                     onGenerateQuery = onGenerateQuery,
+                    isImportingData = isImportingData,
+                    onExportObject = onExportObject,
+                    onImportObject = onImportObject?.let {
+                        { obj, fmt -> pendingImportDialog = obj to fmt }
+                    },
+                    indexes = indexes,
+                    onOpenErd = onOpenErd,
+                    onCreateIndex = onCreateIndex,
+                    onDropIndex = onDropIndex,
                 )
             }
         }
     }
+
+    pendingImportDialog?.let { (targetObj, format) ->
+        ImportOptionsDialog(
+            objectName = targetObj.name,
+            format = format,
+            supportsAtomic = capabilities.supportsAtomicBatchImport,
+            onConfirm = { atomicity, csvOptions ->
+                pendingImportDialog = null
+                onImportObject?.invoke(targetObj, format, atomicity, csvOptions)
+            },
+            onDismiss = { pendingImportDialog = null },
+        )
+    }
+
+    lastImportResult?.let { result ->
+        AlertDialog(
+            onDismissRequest = onDismissImportResult,
+            title = { Text(if (result.rolledBack) "Import rolled back" else "Import complete") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val summary = if (result.rolledBack) {
+                        "Transaction rolled back: 0 row(s) inserted; ${result.failedCount} row(s) discarded."
+                    } else {
+                        "Inserted ${result.insertedCount} row(s), failed ${result.failedCount} row(s)."
+                    }
+                    Text(summary)
+                    if (result.errors.isNotEmpty()) {
+                        Text(
+                            text = result.errors.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissImportResult) {
+                    Text("OK")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ImportOptionsDialog(
+    objectName: String,
+    format: DataExchangeFormat,
+    supportsAtomic: Boolean,
+    onConfirm: (ImportAtomicityPolicy, CsvImportOptions) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var atomic by remember { mutableStateOf(supportsAtomic) }
+    var emptyAsNull by remember { mutableStateOf(false) }
+    var useNullToken by remember { mutableStateOf(false) }
+    var nullToken by remember { mutableStateOf("\\N") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import ${format.label} into $objectName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(enabled = supportsAtomic) { atomic = !atomic },
+                ) {
+                    Checkbox(
+                        checked = atomic,
+                        onCheckedChange = { atomic = it },
+                        enabled = supportsAtomic,
+                    )
+                    Text(
+                        text = if (supportsAtomic) {
+                            "Atomic transaction (roll back all on error)"
+                        } else {
+                            "Atomic transaction (unsupported by driver)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (format == DataExchangeFormat.CSV) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { emptyAsNull = !emptyAsNull },
+                    ) {
+                        Checkbox(checked = emptyAsNull, onCheckedChange = { emptyAsNull = it })
+                        Text(
+                            text = "Treat empty cells as SQL NULL",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { useNullToken = !useNullToken },
+                    ) {
+                        Checkbox(checked = useNullToken, onCheckedChange = { useNullToken = it })
+                        Text(
+                            text = "Convert explicit NULL token",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (useNullToken) {
+                        OutlinedTextField(
+                            value = nullToken,
+                            onValueChange = { nullToken = it },
+                            label = { Text("NULL token") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val policy = if (atomic) ImportAtomicityPolicy.ATOMIC else ImportAtomicityPolicy.PARTIAL_BEST_EFFORT
+                    val csvOpts = CsvImportOptions(
+                        emptyStringAsNull = emptyAsNull,
+                        nullToken = if (useNullToken && nullToken.isNotEmpty()) nullToken else null,
+                    )
+                    onConfirm(policy, csvOpts)
+                },
+            ) {
+                Text("Choose file")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable
@@ -149,6 +312,13 @@ private fun ObjectExplorerContent(
     onBrowseObject: (DatabaseObject) -> Unit,
     onInsertName: (String) -> Unit,
     onGenerateQuery: (DatabaseObject) -> Unit,
+    isImportingData: Boolean = false,
+    onExportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
+    onImportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
+    indexes: List<DatabaseIndexInfo> = emptyList(),
+    onOpenErd: (() -> Unit)? = null,
+    onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
+    onDropIndex: ((String) -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -168,12 +338,19 @@ private fun ObjectExplorerContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        IconButton(onClick = onRefresh) {
-            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh schema")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (capabilities.supportsSchemaDiagram && onOpenErd != null) {
+                IconButton(onClick = onOpenErd) {
+                    Icon(Icons.Rounded.AccountTree, contentDescription = "ER Diagram")
+                }
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh schema")
+            }
         }
     }
 
-    if (isLoading) {
+    if (isLoading || isImportingData) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }
     if (schemaError != null) {
@@ -259,9 +436,14 @@ private fun ObjectExplorerContent(
                             details = selectedDetails,
                             capabilities = capabilities,
                             supportsSql = engine.defaultQueryLanguage.startsWith("sql"),
+                            indexes = indexes,
                             onBrowse = { onBrowseObject(obj) },
                             onInsertName = { onInsertName(obj.name) },
                             onGenerateQuery = { onGenerateQuery(obj) },
+                            onExport = onExportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
+                            onImport = onImportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
+                            onCreateIndex = onCreateIndex,
+                            onDropIndex = onDropIndex,
                         )
                     }
                 }
@@ -276,10 +458,17 @@ private fun ObjectDetailsPanel(
     details: DatabaseObjectDetails,
     capabilities: DatabaseCapabilities,
     supportsSql: Boolean,
+    indexes: List<DatabaseIndexInfo> = emptyList(),
     onBrowse: () -> Unit,
     onInsertName: () -> Unit,
     onGenerateQuery: () -> Unit,
+    onExport: ((DataExchangeFormat) -> Unit)? = null,
+    onImport: ((DataExchangeFormat) -> Unit)? = null,
+    onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
+    onDropIndex: ((String) -> Unit)? = null,
 ) {
+    var showCreateIndexDialog by remember { mutableStateOf(false) }
+    var indexPendingDrop by remember { mutableStateOf<String?>(null) }
     Surface(
         shape = MaterialTheme.shapes.small,
         tonalElevation = 2.dp,
@@ -338,8 +527,315 @@ private fun ObjectDetailsPanel(
                     }
                 }
             }
+            if (details.obj.kind == DatabaseObjectKind.INDEX && capabilities.supportsIndexInspection) {
+                val indexInfo = indexes.firstOrNull { it.name == details.obj.name }
+                if (indexInfo != null) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Text(
+                        text = buildString {
+                            append("Table: ${indexInfo.tableName}")
+                            if (indexInfo.isUnique) append(" • UNIQUE")
+                            if (indexInfo.isPartial) append(" • PARTIAL")
+                            indexInfo.origin?.let { append(" • $it") }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    indexInfo.definitionSql?.let { sql ->
+                        Text(
+                            text = sql,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (capabilities.supportsIndexManagement && onDropIndex != null && indexInfo.origin != "pk") {
+                        OutlinedButton(onClick = { indexPendingDrop = indexInfo.name }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Drop Index")
+                        }
+                    }
+                }
+            }
+            if (details.obj.kind == DatabaseObjectKind.TABLE && capabilities.supportsIndexInspection) {
+                val tableIndexes = indexes.filter { it.tableName == details.obj.name }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Indexes (${tableIndexes.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (capabilities.supportsIndexManagement && onCreateIndex != null) {
+                        TextButton(onClick = { showCreateIndexDialog = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("Create Index")
+                        }
+                    }
+                }
+                for (idx in tableIndexes) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = buildString {
+                                    append(idx.name)
+                                    if (idx.isUnique) append(" [UNIQUE]")
+                                    if (idx.isPartial) append(" [PARTIAL]")
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                            Text(
+                                text = "(${idx.columns.joinToString(", ")})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (capabilities.supportsIndexManagement && onDropIndex != null && idx.origin != "pk") {
+                            IconButton(
+                                onClick = { indexPendingDrop = idx.name },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Drop ${idx.name}",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val browsableForExchange = capabilities.supportsDataBrowsing &&
+                (details.obj.kind == DatabaseObjectKind.TABLE || details.obj.kind == DatabaseObjectKind.VIEW)
+            val mutableForExchange = capabilities.supportsDataMutation &&
+                details.obj.kind == DatabaseObjectKind.TABLE
+            if ((browsableForExchange && onExport != null) || (mutableForExchange && onImport != null)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (browsableForExchange && onExport != null) {
+                        var exportOpen by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedButton(onClick = { exportOpen = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Export")
+                            }
+                            DropdownMenu(
+                                expanded = exportOpen,
+                                onDismissRequest = { exportOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Export CSV") },
+                                    onClick = {
+                                        exportOpen = false
+                                        onExport(DataExchangeFormat.CSV)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export JSON") },
+                                    onClick = {
+                                        exportOpen = false
+                                        onExport(DataExchangeFormat.JSON)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (mutableForExchange && onImport != null) {
+                        var importOpen by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedButton(onClick = { importOpen = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Upload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Import")
+                            }
+                            DropdownMenu(
+                                expanded = importOpen,
+                                onDismissRequest = { importOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Import CSV") },
+                                    onClick = {
+                                        importOpen = false
+                                        onImport(DataExchangeFormat.CSV)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Import JSON") },
+                                    onClick = {
+                                        importOpen = false
+                                        onImport(DataExchangeFormat.JSON)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
+
+    if (showCreateIndexDialog && onCreateIndex != null) {
+        CreateIndexDialog(
+            tableName = details.obj.name,
+            availableColumns = details.fields.map { it.name },
+            onConfirm = { request ->
+                showCreateIndexDialog = false
+                onCreateIndex(request)
+            },
+            onDismiss = { showCreateIndexDialog = false },
+        )
+    }
+
+    indexPendingDrop?.let { targetIndex ->
+        AlertDialog(
+            onDismissRequest = { indexPendingDrop = null },
+            title = { Text("Drop index") },
+            text = { Text("Drop index '$targetIndex'? This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = targetIndex
+                        indexPendingDrop = null
+                        onDropIndex?.invoke(name)
+                    },
+                ) {
+                    Text("Drop", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { indexPendingDrop = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CreateIndexDialog(
+    tableName: String,
+    availableColumns: List<String>,
+    onConfirm: (CreateIndexRequest) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var indexName by remember { mutableStateOf("idx_${tableName}_") }
+    var selectedColumns by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isUnique by remember { mutableStateOf(false) }
+    var whereClause by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Index on $tableName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = indexName,
+                    onValueChange = { indexName = it },
+                    label = { Text("Index name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Columns (tap in order):",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 150.dp),
+                ) {
+                    for (col in availableColumns) {
+                        val order = selectedColumns.indexOf(col)
+                        val checked = order >= 0
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedColumns = if (checked) {
+                                        selectedColumns - col
+                                    } else {
+                                        selectedColumns + col
+                                    }
+                                },
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = {
+                                    selectedColumns = if (it) {
+                                        selectedColumns + col
+                                    } else {
+                                        selectedColumns - col
+                                    }
+                                },
+                            )
+                            Text(
+                                text = if (checked) "$col (#${order + 1})" else col,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { isUnique = !isUnique },
+                ) {
+                    Checkbox(checked = isUnique, onCheckedChange = { isUnique = it })
+                    Text("Unique index", style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(
+                    value = whereClause,
+                    onValueChange = { whereClause = it },
+                    label = { Text("Partial WHERE clause (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        CreateIndexRequest(
+                            indexName = indexName.trim(),
+                            tableName = tableName,
+                            columns = selectedColumns,
+                            isUnique = isUnique,
+                            whereClause = whereClause.trim().ifEmpty { null },
+                        ),
+                    )
+                },
+                enabled = indexName.isNotBlank() && selectedColumns.isNotEmpty(),
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

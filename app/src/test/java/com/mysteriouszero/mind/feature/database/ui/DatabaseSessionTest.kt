@@ -3,23 +3,35 @@ package com.mysteriouszero.mind.feature.database.ui
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
+import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCategory
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDataProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseDiagramProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseExecutor
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexManager
+import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecordKey
+import com.mysteriouszero.mind.feature.database.domain.RelationshipCardinality
+import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
+import com.mysteriouszero.mind.feature.database.domain.SchemaRelationship
+import com.mysteriouszero.mind.feature.database.domain.SchemaTableNode
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import java.io.File
@@ -369,6 +381,15 @@ class DatabaseSessionTest {
                     return Result.success(Unit)
                 }
 
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ): DataImportResult {
+                    rows.forEach { insertRecord(obj, it) }
+                    return DataImportResult(insertedCount = rows.size, failedCount = 0)
+                }
+
                 override suspend fun updateRecord(
                     obj: DatabaseObject,
                     key: RecordKey,
@@ -474,6 +495,12 @@ class DatabaseSessionTest {
                 override suspend fun insertRecord(obj: DatabaseObject, values: Map<String, DataValue>) =
                     Result.failure<Unit>(UnsupportedOperationException())
 
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ) = DataImportResult(0, rows.size, errors = listOf("Unsupported"))
+
                 override suspend fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, DataValue>) =
                     Result.failure<Unit>(UnsupportedOperationException())
 
@@ -528,6 +555,12 @@ class DatabaseSessionTest {
                 override suspend fun insertRecord(obj: DatabaseObject, values: Map<String, DataValue>) =
                     Result.success(Unit)
 
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ) = DataImportResult(rows.size, 0)
+
                 override suspend fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, DataValue>) =
                     Result.success(Unit)
 
@@ -545,6 +578,198 @@ class DatabaseSessionTest {
             session.openDataBrowser(tableObj)
             assertEquals("Browse boom", session.dataOperationError.value)
             assertFalse(session.isLoadingData.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `index explorer management and schema diagram refresh via capabilities`() {
+        val tempDir = Files.createTempDirectory("mind_db_idx_erd").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val usersObj = DatabaseObject("users", DatabaseObjectKind.TABLE)
+            val ordersObj = DatabaseObject("orders", DatabaseObjectKind.TABLE)
+            val indexList = mutableListOf(
+                DatabaseIndexInfo(
+                    name = "idx_orders_user",
+                    tableName = "orders",
+                    columns = listOf("user_id"),
+                    isUnique = false,
+                    origin = "c",
+                ),
+            )
+
+            val executor = object :
+                DatabaseExecutor,
+                DatabaseMetadataProvider,
+                DatabaseIndexProvider,
+                DatabaseIndexManager,
+                DatabaseDiagramProvider {
+                override val engine = SqliteDriver.engine
+                override val capabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun open(config: ConnectionConfig) =
+                    DatabaseConnectionInfo("mem", "mem", ":memory:", true).also { _active.value = it }
+
+                override suspend fun close() = Unit
+
+                override suspend fun listObjects() = listOf(usersObj, ordersObj)
+
+                override suspend fun listIndexes(tableName: String?) =
+                    if (tableName == null) indexList.toList() else indexList.filter { it.tableName == tableName }
+
+                override suspend fun createIndex(request: CreateIndexRequest): Result<Unit> {
+                    indexList.add(
+                        DatabaseIndexInfo(
+                            name = request.indexName,
+                            tableName = request.tableName,
+                            columns = request.columns,
+                            isUnique = request.isUnique,
+                            origin = "c",
+                        ),
+                    )
+                    return Result.success(Unit)
+                }
+
+                override suspend fun dropIndex(indexName: String, ifExists: Boolean): Result<Unit> {
+                    indexList.removeAll { it.name == indexName }
+                    return Result.success(Unit)
+                }
+
+                override suspend fun loadSchemaDiagram() = SchemaDiagram(
+                    tables = listOf(
+                        SchemaTableNode(usersObj, listOf(DatabaseObjectField("id", "INTEGER", isPrimaryKey = true))),
+                        SchemaTableNode(ordersObj, listOf(DatabaseObjectField("user_id", "INTEGER"))),
+                    ),
+                    relationships = listOf(
+                        SchemaRelationship(
+                            fromTable = "orders",
+                            fromColumns = listOf("user_id"),
+                            toTable = "users",
+                            toColumns = listOf("id"),
+                            cardinality = RelationshipCardinality.ONE_TO_MANY,
+                        ),
+                    ),
+                )
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = true)
+            assertEquals(1, session.indexes.value.size)
+
+            session.loadSchemaDiagram()
+            assertEquals(2, session.schemaDiagram.value?.tables?.size)
+            assertEquals(1, session.schemaDiagram.value?.relationships?.size)
+
+            session.createIndex(
+                CreateIndexRequest(
+                    indexName = "idx_users_id",
+                    tableName = "users",
+                    columns = listOf("id"),
+                    isUnique = true,
+                ),
+            )
+            assertEquals(2, session.indexes.value.size)
+
+            session.dropIndex("idx_users_id")
+            assertEquals(1, session.indexes.value.size)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `importObjectData enforces atomicity capability and reports partial failures`() {
+        val tempDir = Files.createTempDirectory("mind_db_import_policy").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val tableObj = DatabaseObject("items", DatabaseObjectKind.TABLE)
+            val cols = listOf(
+                DatabaseObjectField("id", "INTEGER", isPrimaryKey = true),
+                DatabaseObjectField("name", "TEXT", nullable = false),
+            )
+            val nonAtomicCaps = SqliteDriver.capabilities.copy(
+                supportsAtomicBatchImport = false,
+                supportsIndexManagement = false,
+            )
+            val executor = object : DatabaseExecutor, DatabaseMetadataProvider, DatabaseDataProvider {
+                override val engine = SqliteDriver.engine
+                override val capabilities = nonAtomicCaps
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun open(config: ConnectionConfig) =
+                    DatabaseConnectionInfo("mem", "mem", ":memory:", true).also { _active.value = it }
+
+                override suspend fun close() = Unit
+                override suspend fun listObjects() = listOf(tableObj)
+                override suspend fun describeObject(obj: DatabaseObject) = DatabaseObjectDetails(obj, cols)
+                override suspend fun browseObject(obj: DatabaseObject, page: Int, pageSize: Int) =
+                    ObjectDataPage(obj, cols, emptyList(), page, pageSize, false, true)
+
+                override suspend fun insertRecord(obj: DatabaseObject, values: Map<String, DataValue>) =
+                    Result.success(Unit)
+
+                override suspend fun insertRecords(
+                    obj: DatabaseObject,
+                    rows: List<Map<String, DataValue>>,
+                    atomicity: ImportAtomicityPolicy,
+                ): DataImportResult {
+                    var inserted = 0
+                    var failed = 0
+                    val errors = ArrayList<String>()
+                    rows.forEachIndexed { idx, row ->
+                        val id = (row["id"] as? DataValue.Integer)?.value ?: 0L
+                        if (id < 0L) {
+                            failed++
+                            errors.add("Row ${idx + 1}: negative id")
+                        } else {
+                            inserted++
+                        }
+                    }
+                    return DataImportResult(inserted, failed, rolledBack = false, errors = errors)
+                }
+
+                override suspend fun updateRecord(obj: DatabaseObject, key: RecordKey, updates: Map<String, DataValue>) =
+                    Result.success(Unit)
+
+                override suspend fun deleteRecord(obj: DatabaseObject, key: RecordKey) =
+                    Result.success(Unit)
+            }
+
+            val session = DatabaseSession(executor, tempDir, scope, autoConnectDefault = true)
+
+            // 1. ATOMIC rejected when driver does not support atomic batch import
+            session.importObjectData(
+                obj = tableObj,
+                format = DataExchangeFormat.CSV,
+                content = "id,name\n1,ok",
+                atomicity = ImportAtomicityPolicy.ATOMIC,
+            )
+            assertTrue(session.dataOperationError.value?.contains("Atomic batch import is not supported") == true)
+
+            // 2. PARTIAL_BEST_EFFORT reports partial counts and row errors
+            session.importObjectData(
+                obj = tableObj,
+                format = DataExchangeFormat.CSV,
+                content = "id,name\n1,ok\n-5,bad\n2,good",
+                atomicity = ImportAtomicityPolicy.PARTIAL_BEST_EFFORT,
+            )
+            val result = session.lastImportResult.value!!
+            assertEquals(2, result.insertedCount)
+            assertEquals(1, result.failedCount)
+            assertFalse(result.rolledBack)
+            assertEquals(1, result.errors.size)
+
+            // 3. Index management rejected when !supportsIndexManagement
+            session.createIndex(CreateIndexRequest("idx_test", "items", listOf("name")))
+            assertTrue(session.schemaError.value?.contains("does not support index management") == true)
+            session.dropIndex("idx_test")
+            assertTrue(session.schemaError.value?.contains("does not support index management") == true)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

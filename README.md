@@ -2,7 +2,7 @@
 
 An editor-centric native Android SQL client built with Kotlin and Jetpack Compose.
 
-**Current Status:** Phase 2 — SQL Execution (SQLite connectivity, statement splitting, and results table). See [ROADMAP.md](ROADMAP.md) for milestones, dependencies, and upcoming work.
+**Current Status:** Phase 4 — Productivity & SQL Intelligence (Query history & saved queries, CSV/JSON import & export, pluggable SQL language intelligence, Index Explorer/Management, interactive ER Diagrams, SQL Beautify, and SQL Uglify/Minify). See [ROADMAP.md](ROADMAP.md) for milestones, dependencies, and upcoming work.
 
 ## Implemented Capabilities
 
@@ -12,8 +12,14 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 - **Find & Replace Bar** with case-sensitive toggle, wrap-around match navigation, `replaceCurrent`, and `replaceAll`
 - **Smart Editing:** auto-indentation on newline, context-aware bracket/quote auto-pairing & skip-over, word/line selection, indent/outdent, indentation-preserving `-- ` line commenting, and line duplication
 - **Hardware Keyboard Shortcuts** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, `Ctrl/Cmd+F`, `Ctrl/Cmd+H`, `Ctrl/Cmd+L`, `Ctrl/Cmd+/`, `Ctrl/Cmd+D`, `Tab`, `Shift+Tab`)
-- **Thread-Safe File-Backed Persistence:** `Mutex`-serialized draft, cursor selection, and `EditorPreferences` recovery across rotation and process death without Activity `Bundle` bloat
-- **SQLite Execution & Results:** `SqlExecutor` / `SqliteExecutor` with `CancellationSignal`, multi-statement transaction wrapping & rollback, `SqlStatementSplitter` (comments, escaped quotes, `[brackets]`, `?1`/`:name` params), `DatabaseSelectorDialog` (`.db` files & `:memory:`), and collapsible `QueryResultsPanel` with multi-statement navigation, distinct `NULL` rendering, timing, and statement-offset errors
+- **Multi-Tab Workspace & Unsaved-Change Protection:** Create, rename, save, and close query tabs with dirty indicators and atomic file-backed session recovery (`DocumentDraftRepository` + `EditorSession`)
+- **Pluggable SQL Language Intelligence:** Dialect-aware keyword, function, table, view, and column autocomplete (`AutocompleteSuggestionStrip`), comment/string/bracket-identifier-aware bracket matching, debounced syntax diagnostics, configurable **SQL Beautify** (`SqlBeautifyOptions` with keyword casing, indentation, and clause/comma breaks), and token-based **SQL Uglify / Minify** (`SqlUglifyOptions` with configurable comment handling) supporting undo and selection-only formatting (`LanguageIntelligenceProvider` / `SqlLanguageIntelligence`)
+- **Welcome Hub & User-Owned Database Files:** Animated launch splash (`MindSplashScreen` / API 31+ system `SplashScreen` exit transition) leading into `WelcomeScreen` with **Connect** (create new `.db` file in Files via SAF), **Open** (open existing `.db` file via SAF), **In-Memory Scratchpad (`:memory:`)**, and **Recent Connections** (`RecentConnectionsRepository`); no default or internal DBs are exposed
+- **SQLite Execution & Results:** `SqlExecutor` / `SqliteExecutor` with `CancellationSignal`, multi-statement transaction wrapping & rollback, `SqlStatementSplitter` (comments, escaped quotes, `[brackets]`, `?1`/`:name` params), `DatabaseSelectorDialog`, and collapsible `QueryResultsPanel` with multi-statement navigation, distinct `NULL` rendering, timing, and statement-offset errors
+- **Capability-Driven Object Explorer, Index Management & Data CRUD:** `DatabaseExplorerSheet` for inspecting tables, views, and indexes (`DatabaseIndexProvider`), creating/dropping indexes with confirmation (`DatabaseIndexManager`), generating `SELECT` queries, and browsing/inserting/updating/deleting rows where supported
+- **Interactive ER Diagrams (ERD):** Capability-gated `ErdDiagramSheet` (`DatabaseDiagramProvider` + pure-Kotlin `ErdLayoutEngine` + `ErdLayoutRepository`) with crow's-foot notation (`1:1`, `1:N`, `N:M` junction detection, optional vs mandatory participation, self-referencing loops), draggable entities with per-connection persisted positions, pinch/wheel zoom, pan, fit-to-screen, and auto/reset layout
+- **Query History & Saved Queries:** Searchable `QueryLibrarySheet` with per-connection filtering, automatic execution history (`QueryLibraryRepository`), and reusable saved query bookmarks
+- **CSV / JSON Import & Export:** Strict RFC 4180 CSV and RFC 8259 JSON export/import (`DataExchange` + `JsonCodec`) with explicit NULL/atomicity policies and lossless BLOB round-tripping, rejecting inconsistent row widths, malformed quoting, and unescaped JSON control characters
 
 ## Tech Stack
 
@@ -21,7 +27,7 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 - **UI:** Jetpack Compose (Material 3, Compose BOM `2026.12.00`)
 - **Architecture:** Pure-Kotlin `editor.core` + `EditorSession` / `AndroidViewModel` + `DocumentDraftRepository`
 - **Build System:** Gradle Kotlin DSL (AGP `9.5.3`)
-- **SDK Configuration:** `compileSdk` 37.2, `minSdk` 37, `targetSdk` 37 (JVM target 17; daemon toolchain 25)
+- **SDK Configuration:** `compileSdk` 37.2, `minSdk` 29, `targetSdk` 37 (JVM target 17; daemon toolchain 25)
 
 ## Build, Test & Lint
 

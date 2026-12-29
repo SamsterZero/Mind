@@ -1,10 +1,16 @@
 package com.mysteriouszero.mind.feature.editor.ui
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
@@ -40,6 +47,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -47,28 +56,49 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mysteriouszero.mind.editor.core.CompletionItem
+import com.mysteriouszero.mind.editor.core.CompletionKind
 import com.mysteriouszero.mind.editor.core.EditorCommand
 import com.mysteriouszero.mind.editor.core.HighlightSnapshot
+import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
+import com.mysteriouszero.mind.editor.core.SqlKeywordCasing
+import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
 import com.mysteriouszero.mind.editor.core.TextPosition
+import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
+import com.mysteriouszero.mind.feature.database.domain.DataExchange
+import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.ui.DatabaseExplorerSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
 import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
+import com.mysteriouszero.mind.feature.database.ui.ErdDiagramSheet
 import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
+import com.mysteriouszero.mind.feature.database.ui.QueryLibrarySheet
 import com.mysteriouszero.mind.feature.database.ui.QueryResultsPanel
+import com.mysteriouszero.mind.feature.database.ui.WelcomeScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -77,6 +107,7 @@ fun SqlWorkspace(
     editorViewModel: EditorViewModel = viewModel(),
     databaseViewModel: DatabaseViewModel = viewModel(),
     isImeVisible: Boolean = WindowInsets.isImeVisible,
+    showWelcomeInitially: Boolean = true,
 ) {
     val isRestoring by editorViewModel.isRestoring.collectAsState()
     val benchmarkState by editorViewModel.benchmarkTextFieldState.collectAsState()
@@ -94,28 +125,158 @@ fun SqlWorkspace(
     val matchCase by editorViewModel.matchCase.collectAsState()
     val searchMatchesState = editorViewModel.searchMatches.collectAsState()
     val activeMatchIndexState = editorViewModel.activeMatchIndex.collectAsState()
+    val completionItems by editorViewModel.completionItems.collectAsState()
+    val diagnosticsState = editorViewModel.diagnostics.collectAsState()
+    val bracketMatchState = editorViewModel.bracketMatch.collectAsState()
+    val beautifyOptions by editorViewModel.beautifyOptions.collectAsState()
+    val uglifyOptions by editorViewModel.uglifyOptions.collectAsState()
     val activeConnection by databaseViewModel.activeConnection.collectAsState()
-    val availableDatabases by databaseViewModel.availableDatabases.collectAsState()
+    val recentConnections by databaseViewModel.recentConnections.collectAsState()
+    val connectionError by databaseViewModel.connectionError.collectAsState()
     val isExecuting by databaseViewModel.isExecuting.collectAsState()
     val isResultsVisible by databaseViewModel.isResultsVisible.collectAsState()
     val executionSummary by databaseViewModel.executionSummary.collectAsState()
     val pendingParameters by databaseViewModel.pendingParameters.collectAsState()
     val schemaObjects by databaseViewModel.schemaObjects.collectAsState()
+    val schemaColumnsByObject by databaseViewModel.schemaColumnsByObject.collectAsState()
     val isLoadingSchema by databaseViewModel.isLoadingSchema.collectAsState()
     val schemaError by databaseViewModel.schemaError.collectAsState()
     val selectedObjectDetails by databaseViewModel.selectedObjectDetails.collectAsState()
     val browsingPage by databaseViewModel.browsingPage.collectAsState()
     val isLoadingData by databaseViewModel.isLoadingData.collectAsState()
     val dataOperationError by databaseViewModel.dataOperationError.collectAsState()
+    val queryHistory by databaseViewModel.queryHistory.collectAsState()
+    val savedQueries by databaseViewModel.savedQueries.collectAsState()
+    val isImportingData by databaseViewModel.isImportingData.collectAsState()
+    val lastImportResult by databaseViewModel.lastImportResult.collectAsState()
+    val indexes by databaseViewModel.indexes.collectAsState()
+    val schemaDiagram by databaseViewModel.schemaDiagram.collectAsState()
+    val isLoadingDiagram by databaseViewModel.isLoadingDiagram.collectAsState()
+    val erdSavedPositions by databaseViewModel.erdSavedPositions.collectAsState()
     var showDbSelector by remember { mutableStateOf(false) }
     var showExplorer by remember { mutableStateOf(false) }
+    var showErd by remember { mutableStateOf(false) }
+    var showQueryLibrary by remember { mutableStateOf(false) }
+    var showFormatOptions by remember { mutableStateOf(false) }
+    var showWelcome by remember { mutableStateOf(showWelcomeInitially) }
+    var pendingNewDbFileName by remember { mutableStateOf("database.db") }
     var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
+    var pendingExportPayload by remember { mutableStateOf<String?>(null) }
+    var pendingImportRequest by remember { mutableStateOf<PendingImportRequest?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(schemaObjects, schemaColumnsByObject) {
+        val tables = schemaObjects.filter { it.kind == DatabaseObjectKind.TABLE }.map { it.name }
+        val views = schemaObjects.filter { it.kind == DatabaseObjectKind.VIEW }.map { it.name }
+        editorViewModel.updateSchemaCompletion(
+            tables = tables,
+            views = views,
+            columnsByObject = schemaColumnsByObject,
+        )
+    }
+
+    val createDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-sqlite3"),
+    ) { uri: Uri? ->
+        val fallbackName = pendingNewDbFileName
+        if (uri != null) {
+            val resolvedName = resolveDisplayName(context, uri) ?: fallbackName
+            databaseViewModel.createDatabaseFile(uri, resolvedName)
+            showWelcome = false
+        }
+    }
+
+    val openDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val resolvedName = resolveDisplayName(context, uri) ?: "database.db"
+            databaseViewModel.openDatabaseFile(uri, resolvedName)
+            showWelcome = false
+        }
+    }
+
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri: Uri? ->
+        val payload = pendingExportPayload
+        pendingExportPayload = null
+        if (uri != null && payload != null) {
+            coroutineScope.launch {
+                val writeRes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(payload.toByteArray(Charsets.UTF_8))
+                        } ?: error("Unable to open output stream")
+                    }
+                }
+                snackbarHostState.showSnackbar(
+                    if (writeRes.isSuccess) "Exported CSV file"
+                    else "Export failed: ${writeRes.exceptionOrNull()?.message}",
+                )
+            }
+        }
+    }
+
+    val createJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        val payload = pendingExportPayload
+        pendingExportPayload = null
+        if (uri != null && payload != null) {
+            coroutineScope.launch {
+                val writeRes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(payload.toByteArray(Charsets.UTF_8))
+                        } ?: error("Unable to open output stream")
+                    }
+                }
+                snackbarHostState.showSnackbar(
+                    if (writeRes.isSuccess) "Exported JSON file"
+                    else "Export failed: ${writeRes.exceptionOrNull()?.message}",
+                )
+            }
+        }
+    }
+
+    val openImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        val req = pendingImportRequest
+        pendingImportRequest = null
+        if (uri != null && req != null) {
+            coroutineScope.launch {
+                val readRes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                            it.readText()
+                        } ?: error("Unable to open selected file")
+                    }
+                }
+                readRes.onSuccess { text ->
+                    databaseViewModel.importObjectData(
+                        obj = req.obj,
+                        format = req.format,
+                        content = text,
+                        atomicity = req.atomicity,
+                        csvOptions = req.csvOptions,
+                    )
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("Import failed: ${err.message}")
+                }
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, editorViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 editorViewModel.flushDraft()
+                databaseViewModel.syncActiveDatabaseToFile()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -124,10 +285,41 @@ fun SqlWorkspace(
         }
     }
 
+    LaunchedEffect(activeConnection) {
+        if (activeConnection != null) {
+            showWelcome = false
+        }
+    }
+
+    if (showWelcome && activeConnection == null) {
+        WelcomeScreen(
+            recentConnections = recentConnections,
+            connectionError = connectionError,
+            onCreateNewDatabase = { suggestedName ->
+                pendingNewDbFileName = suggestedName
+                createDbLauncher.launch(suggestedName)
+            },
+            onOpenDatabaseFile = { openDbLauncher.launch(arrayOf("*/*")) },
+            onOpenInMemory = {
+                databaseViewModel.openInMemory()
+                showWelcome = false
+            },
+            onOpenRecent = { recent ->
+                databaseViewModel.openRecentConnection(recent)
+                showWelcome = false
+            },
+            onRemoveRecent = databaseViewModel::removeRecentConnection,
+            onContinueWithoutDb = { showWelcome = false },
+            onDismissError = databaseViewModel::clearConnectionError,
+        )
+        return
+    }
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
             .imePadding(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -150,7 +342,6 @@ fun SqlWorkspace(
                             }
                             Surface(
                                 onClick = {
-                                    databaseViewModel.refreshDatabaseList()
                                     showDbSelector = true
                                 },
                                 shape = MaterialTheme.shapes.small,
@@ -190,6 +381,12 @@ fun SqlWorkspace(
                             )
                         }
                     }
+                    IconButton(onClick = { showQueryLibrary = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "Query history and saved queries",
+                        )
+                    }
                     IconButton(onClick = {
                         if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
                     }) {
@@ -224,55 +421,82 @@ fun SqlWorkspace(
                 enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
                 exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
             ) {
-                Surface(tonalElevation = 2.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        TextButton(
-                            onClick = { editorState.undoState.undo() },
-                            enabled = !isRestoring && editorState.undoState.canUndo,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (completionItems.isNotEmpty() && !isRestoring) {
+                        AutocompleteSuggestionStrip(
+                            items = completionItems,
+                            onSelect = editorViewModel::applyCompletion,
+                            onDismiss = editorViewModel::dismissCompletions,
+                        )
+                    }
+                    Surface(tonalElevation = 2.dp) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("Undo")
-                        }
-                        TextButton(
-                            onClick = { editorState.undoState.redo() },
-                            enabled = !isRestoring && editorState.undoState.canRedo,
-                        ) {
-                            Text("Redo")
-                        }
-                        TextButton(
-                            onClick = { editorViewModel.indentSelection() },
-                            enabled = !isRestoring,
-                        ) {
-                            Text("Tab")
-                        }
-                        TextButton(
-                            onClick = { editorViewModel.outdentSelection() },
-                            enabled = !isRestoring,
-                        ) {
-                            Text("Shift-Tab")
-                        }
-                        TextButton(
-                            onClick = { editorViewModel.toggleLineComment() },
-                            enabled = !isRestoring,
-                        ) {
-                            Text("Comment")
-                        }
-                        TextButton(
-                            onClick = { editorViewModel.selectCurrentLine() },
-                            enabled = !isRestoring,
-                        ) {
-                            Text("Line")
-                        }
-                        TextButton(
-                            onClick = { editorViewModel.toggleBenchmark5kLines() },
-                            enabled = !isRestoring,
-                        ) {
-                            Text(if (benchmarkState != null) "Exit 5k" else "5k Lines")
+                            TextButton(
+                                onClick = { editorState.undoState.undo() },
+                                enabled = !isRestoring && editorState.undoState.canUndo,
+                            ) {
+                                Text("Undo")
+                            }
+                            TextButton(
+                                onClick = { editorState.undoState.redo() },
+                                enabled = !isRestoring && editorState.undoState.canRedo,
+                            ) {
+                                Text("Redo")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.indentSelection() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Tab")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.outdentSelection() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Shift-Tab")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.toggleLineComment() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Comment")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.beautifySelectionOrDocument() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Beautify")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.uglifySelectionOrDocument() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Uglify")
+                            }
+                            TextButton(
+                                onClick = { showFormatOptions = true },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Format...")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.selectCurrentLine() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text("Line")
+                            }
+                            TextButton(
+                                onClick = { editorViewModel.toggleBenchmark5kLines() },
+                                enabled = !isRestoring,
+                            ) {
+                                Text(if (benchmarkState != null) "Exit 5k" else "5k Lines")
+                            }
                         }
                     }
                 }
@@ -323,6 +547,8 @@ fun SqlWorkspace(
                 preferences = preferences,
                 searchMatches = searchMatchesState,
                 activeMatchIndex = activeMatchIndexState,
+                diagnostics = diagnosticsState,
+                bracketMatch = bracketMatchState,
                 onCommand = { cmd ->
                     when (cmd) {
                         EditorCommand.INDENT -> {
@@ -365,6 +591,18 @@ fun SqlWorkspace(
                     summary = executionSummary,
                     onCancel = databaseViewModel::cancelExecution,
                     onDismiss = databaseViewModel::dismissResults,
+                    onExportResult = { rowsResult, format ->
+                        val payload = when (format) {
+                            DataExchangeFormat.CSV -> DataExchange.exportToCsv(rowsResult.columns, rowsResult.rows)
+                            DataExchangeFormat.JSON -> DataExchange.exportToJson(rowsResult.columns, rowsResult.rows)
+                        }
+                        pendingExportPayload = payload
+                        val suggested = "query_result.${format.extension}"
+                        when (format) {
+                            DataExchangeFormat.CSV -> createCsvLauncher.launch(suggested)
+                            DataExchangeFormat.JSON -> createJsonLauncher.launch(suggested)
+                        }
+                    },
                 )
             }
         }
@@ -374,10 +612,19 @@ fun SqlWorkspace(
                 engine = databaseViewModel.engine,
                 capabilities = databaseViewModel.capabilities,
                 activeConnection = activeConnection,
-                availableDatabases = availableDatabases,
-                onSelectDatabase = databaseViewModel::openDatabase,
+                recentConnections = recentConnections,
+                onCreateDatabaseFile = { suggestedName ->
+                    pendingNewDbFileName = suggestedName
+                    createDbLauncher.launch(suggestedName)
+                },
+                onOpenDatabaseFile = { openDbLauncher.launch(arrayOf("*/*")) },
+                onSelectRecent = databaseViewModel::openRecentConnection,
+                onRemoveRecent = databaseViewModel::removeRecentConnection,
                 onSelectInMemory = databaseViewModel::openInMemory,
-                onDeleteDatabase = databaseViewModel::deleteDatabase,
+                onDisconnect = {
+                    databaseViewModel.disconnect()
+                    showWelcome = true
+                },
                 onDismiss = { showDbSelector = false },
             )
         }
@@ -410,10 +657,95 @@ fun SqlWorkspace(
                 onInsertRecord = databaseViewModel::insertRecord,
                 onUpdateRecord = databaseViewModel::updateRecord,
                 onDeleteRecord = databaseViewModel::deleteRecord,
+                isImportingData = isImportingData,
+                lastImportResult = lastImportResult,
+                onDismissImportResult = databaseViewModel::clearImportResult,
+                onExportObject = { obj, format ->
+                    coroutineScope.launch {
+                        val res = databaseViewModel.exportObjectData(obj, format)
+                        res.onSuccess { payload ->
+                            pendingExportPayload = payload
+                            val suggested = "${obj.name}.${format.extension}"
+                            when (format) {
+                                DataExchangeFormat.CSV -> createCsvLauncher.launch(suggested)
+                                DataExchangeFormat.JSON -> createJsonLauncher.launch(suggested)
+                            }
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar("Export failed: ${err.message}")
+                        }
+                    }
+                },
+                onImportObject = { obj, format, atomicity, csvOptions ->
+                    pendingImportRequest = PendingImportRequest(obj, format, atomicity, csvOptions)
+                    openImportLauncher.launch(arrayOf("*/*"))
+                },
+                indexes = indexes,
+                onOpenErd = {
+                    showExplorer = false
+                    databaseViewModel.loadSchemaDiagram()
+                    showErd = true
+                },
+                onCreateIndex = databaseViewModel::createIndex,
+                onDropIndex = databaseViewModel::dropIndex,
                 onDismiss = {
                     showExplorer = false
                     databaseViewModel.closeDataBrowser()
                 },
+            )
+        }
+
+        if (showErd) {
+            ErdDiagramSheet(
+                connectionName = activeConnection?.displayName ?: "No DB",
+                diagram = schemaDiagram,
+                isLoading = isLoadingDiagram,
+                savedPositions = erdSavedPositions,
+                onSavePositions = databaseViewModel::saveErdPositions,
+                onResetLayout = databaseViewModel::resetErdLayout,
+                onRefresh = databaseViewModel::loadSchemaDiagram,
+                onNavigateToTable = { tableObj ->
+                    showErd = false
+                    databaseViewModel.inspectObject(tableObj)
+                    showExplorer = true
+                },
+                onDismiss = { showErd = false },
+            )
+        }
+
+        if (showFormatOptions) {
+            SqlFormatOptionsDialog(
+                initialBeautify = beautifyOptions,
+                initialUglify = uglifyOptions,
+                onApplyBeautify = { opts ->
+                    editorViewModel.updateBeautifyOptions(opts)
+                    editorViewModel.beautifySelectionOrDocument(opts)
+                    showFormatOptions = false
+                },
+                onApplyUglify = { opts ->
+                    editorViewModel.updateUglifyOptions(opts)
+                    editorViewModel.uglifySelectionOrDocument(opts)
+                    showFormatOptions = false
+                },
+                onDismiss = { showFormatOptions = false },
+            )
+        }
+
+        if (showQueryLibrary) {
+            QueryLibrarySheet(
+                history = queryHistory,
+                savedQueries = savedQueries,
+                activeConnectionId = activeConnection?.id,
+                activeConnectionName = activeConnection?.displayName,
+                currentEditorSql = editorState.text.toString(),
+                onLoadSql = editorViewModel::loadSqlInActiveTab,
+                onOpenInNewTab = { title, sql ->
+                    editorViewModel.createTab(title = title, initialText = sql)
+                },
+                onSaveQuery = databaseViewModel::saveQuery,
+                onDeleteSavedQuery = databaseViewModel::deleteSavedQuery,
+                onDeleteHistoryEntry = databaseViewModel::deleteHistoryEntry,
+                onClearHistory = databaseViewModel::clearHistory,
+                onDismiss = { showQueryLibrary = false },
             )
         }
 
@@ -665,6 +997,202 @@ private fun EditorTabBar(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = "New tab",
             )
+        }
+    }
+}
+
+private fun resolveDisplayName(context: Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+}
+
+private data class PendingImportRequest(
+    val obj: DatabaseObject,
+    val format: DataExchangeFormat,
+    val atomicity: ImportAtomicityPolicy,
+    val csvOptions: CsvImportOptions,
+)
+
+@Composable
+private fun SqlFormatOptionsDialog(
+    initialBeautify: SqlBeautifyOptions,
+    initialUglify: SqlUglifyOptions,
+    onApplyBeautify: (SqlBeautifyOptions) -> Unit,
+    onApplyUglify: (SqlUglifyOptions) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var keywordCasing by remember { mutableStateOf(initialBeautify.keywordCasing) }
+    var breakMajorClauses by remember { mutableStateOf(initialBeautify.breakMajorClauses) }
+    var breakBeforeComma by remember { mutableStateOf(initialBeautify.breakBeforeComma) }
+    var preserveCommentsOnUglify by remember { mutableStateOf(initialUglify.preserveComments) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("SQL Formatting Options") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Beautify Keyword Casing", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (casing in SqlKeywordCasing.entries) {
+                        val label = when (casing) {
+                            SqlKeywordCasing.UPPERCASE -> "UPPER"
+                            SqlKeywordCasing.LOWERCASE -> "lower"
+                            SqlKeywordCasing.PRESERVE -> "Keep"
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            tonalElevation = if (keywordCasing == casing) 4.dp else 1.dp,
+                            color = if (keywordCasing == casing) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier.clickable { keywordCasing = casing },
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { breakMajorClauses = !breakMajorClauses },
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = breakMajorClauses,
+                        onCheckedChange = { breakMajorClauses = it },
+                    )
+                    Text("Break major clauses onto new lines", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { breakBeforeComma = !breakBeforeComma },
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = breakBeforeComma,
+                        onCheckedChange = { breakBeforeComma = it },
+                    )
+                    Text("Break before commas", style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+                Text("Uglify / Minify", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { preserveCommentsOnUglify = !preserveCommentsOnUglify },
+                ) {
+                    androidx.compose.material3.Checkbox(
+                        checked = preserveCommentsOnUglify,
+                        onCheckedChange = { preserveCommentsOnUglify = it },
+                    )
+                    Text("Preserve SQL comments when minifying", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        onApplyUglify(SqlUglifyOptions(preserveComments = preserveCommentsOnUglify))
+                    },
+                ) {
+                    Text("Uglify")
+                }
+                TextButton(
+                    onClick = {
+                        onApplyBeautify(
+                            initialBeautify.copy(
+                                keywordCasing = keywordCasing,
+                                breakMajorClauses = breakMajorClauses,
+                                breakBeforeComma = breakBeforeComma,
+                            ),
+                        )
+                    },
+                ) {
+                    Text("Beautify")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun AutocompleteSuggestionStrip(
+    items: List<CompletionItem>,
+    onSelect: (CompletionItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(tonalElevation = 4.dp) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (item in items) {
+                    val kindTag = when (item.kind) {
+                        CompletionKind.KEYWORD -> "KW"
+                        CompletionKind.FUNCTION -> "FN"
+                        CompletionKind.TABLE -> "TBL"
+                        CompletionKind.VIEW -> "VW"
+                        CompletionKind.COLUMN -> "COL"
+                        CompletionKind.SNIPPET -> "SNP"
+                        CompletionKind.OTHER -> ""
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.clickable { onSelect(item) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (kindTag.isNotEmpty()) {
+                                Text(
+                                    text = kindTag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss suggestions",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }
