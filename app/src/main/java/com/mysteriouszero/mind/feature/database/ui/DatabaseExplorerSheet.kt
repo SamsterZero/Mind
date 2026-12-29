@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -107,6 +108,7 @@ fun DatabaseExplorerSheet(
     onImportObject: ((DatabaseObject, DataExchangeFormat, ImportAtomicityPolicy, CsvImportOptions) -> Unit)? = null,
     indexes: List<DatabaseIndexInfo> = emptyList(),
     onOpenErd: (() -> Unit)? = null,
+    onOpenTools: (() -> Unit)? = null,
     onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
     onDropIndex: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -157,6 +159,7 @@ fun DatabaseExplorerSheet(
                     },
                     indexes = indexes,
                     onOpenErd = onOpenErd,
+                    onOpenTools = onOpenTools,
                     onCreateIndex = onCreateIndex,
                     onDropIndex = onDropIndex,
                 )
@@ -317,6 +320,7 @@ private fun ObjectExplorerContent(
     onImportObject: ((DatabaseObject, DataExchangeFormat) -> Unit)? = null,
     indexes: List<DatabaseIndexInfo> = emptyList(),
     onOpenErd: (() -> Unit)? = null,
+    onOpenTools: (() -> Unit)? = null,
     onCreateIndex: ((CreateIndexRequest) -> Unit)? = null,
     onDropIndex: ((String) -> Unit)? = null,
 ) {
@@ -339,6 +343,11 @@ private fun ObjectExplorerContent(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (capabilities.supportsMaintenance && onOpenTools != null) {
+                IconButton(onClick = onOpenTools) {
+                    Icon(Icons.Rounded.Build, contentDescription = "Database tools")
+                }
+            }
             if (capabilities.supportsSchemaDiagram && onOpenErd != null) {
                 IconButton(onClick = onOpenErd) {
                     Icon(Icons.Rounded.AccountTree, contentDescription = "ER Diagram")
@@ -490,6 +499,7 @@ private fun ObjectDetailsPanel(
                         text = buildString {
                             append(field.name)
                             if (field.isPrimaryKey) append(" [PK]")
+                            if (field.isGenerated) append(" [GEN]")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = FontFamily.Monospace,
@@ -512,7 +522,8 @@ private fun ObjectDetailsPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val browsable = capabilities.supportsDataBrowsing &&
-                    details.obj.kind != DatabaseObjectKind.INDEX
+                    details.obj.kind != DatabaseObjectKind.INDEX &&
+                    details.obj.kind != DatabaseObjectKind.TRIGGER
                 if (browsable) {
                     OutlinedButton(onClick = onBrowse) {
                         Text("Browse")
@@ -521,11 +532,22 @@ private fun ObjectDetailsPanel(
                 OutlinedButton(onClick = onInsertName) {
                     Text("Insert")
                 }
-                if (supportsSql && details.obj.kind != DatabaseObjectKind.INDEX) {
+                if (supportsSql &&
+                    details.obj.kind != DatabaseObjectKind.INDEX &&
+                    details.obj.kind != DatabaseObjectKind.TRIGGER
+                ) {
                     OutlinedButton(onClick = onGenerateQuery) {
                         Text("SELECT")
                     }
                 }
+            }
+            if (details.obj.kind == DatabaseObjectKind.TRIGGER && details.definitionSql != null) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                Text(
+                    text = details.definitionSql,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (details.obj.kind == DatabaseObjectKind.INDEX && capabilities.supportsIndexInspection) {
                 val indexInfo = indexes.firstOrNull { it.name == details.obj.name }
@@ -1180,6 +1202,7 @@ private fun kindGroupLabel(kind: DatabaseObjectKind): String = when (kind) {
     DatabaseObjectKind.TABLE -> "Tables"
     DatabaseObjectKind.VIEW -> "Views"
     DatabaseObjectKind.INDEX -> "Indexes"
+    DatabaseObjectKind.TRIGGER -> "Triggers"
     DatabaseObjectKind.COLLECTION -> "Collections"
     DatabaseObjectKind.KEYSPACE -> "Keyspaces"
     DatabaseObjectKind.OTHER -> "Objects"

@@ -2,6 +2,7 @@ package com.mysteriouszero.mind.feature.database.ui
 
 import com.mysteriouszero.mind.feature.database.data.ErdLayoutRepository
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
+import com.mysteriouszero.mind.feature.database.domain.AttachedDatabaseInfo
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
@@ -19,11 +20,15 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseExecutor
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexManager
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseMaintenanceProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.DatabaseProperties
 import com.mysteriouszero.mind.feature.database.domain.ErdPoint
+import com.mysteriouszero.mind.feature.database.domain.ForeignKeyViolation
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
+import com.mysteriouszero.mind.feature.database.domain.IntegrityCheckResult
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
@@ -112,6 +117,24 @@ class DatabaseSession(
 
     private val _erdSavedPositions = MutableStateFlow<Map<String, ErdPoint>>(emptyMap())
     val erdSavedPositions: StateFlow<Map<String, ErdPoint>> = _erdSavedPositions.asStateFlow()
+
+    private val _databaseProperties = MutableStateFlow<DatabaseProperties?>(null)
+    val databaseProperties: StateFlow<DatabaseProperties?> = _databaseProperties.asStateFlow()
+
+    private val _integrityCheckResult = MutableStateFlow<IntegrityCheckResult?>(null)
+    val integrityCheckResult: StateFlow<IntegrityCheckResult?> = _integrityCheckResult.asStateFlow()
+
+    private val _foreignKeyViolations = MutableStateFlow<List<ForeignKeyViolation>?>(null)
+    val foreignKeyViolations: StateFlow<List<ForeignKeyViolation>?> = _foreignKeyViolations.asStateFlow()
+
+    private val _attachedDatabases = MutableStateFlow<List<AttachedDatabaseInfo>>(emptyList())
+    val attachedDatabases: StateFlow<List<AttachedDatabaseInfo>> = _attachedDatabases.asStateFlow()
+
+    private val _isRunningMaintenance = MutableStateFlow(false)
+    val isRunningMaintenance: StateFlow<Boolean> = _isRunningMaintenance.asStateFlow()
+
+    private val _maintenanceMessage = MutableStateFlow<String?>(null)
+    val maintenanceMessage: StateFlow<String?> = _maintenanceMessage.asStateFlow()
 
     private val _isExecuting = MutableStateFlow(false)
     val isExecuting: StateFlow<Boolean> = _isExecuting.asStateFlow()
@@ -721,6 +744,117 @@ class DatabaseSession(
         val repo = erdLayoutRepository ?: return
         scope.launch {
             repo.clearPositions(connId)
+        }
+    }
+
+    fun loadMaintenanceTools() {
+        if (!capabilities.supportsMaintenance) return
+        val provider = executor as? DatabaseMaintenanceProvider ?: return
+        scope.launch {
+            _databaseProperties.value = runCatching { provider.getDatabaseProperties() }.getOrNull()
+            _attachedDatabases.value = runCatching { provider.listAttachedDatabases() }.getOrDefault(emptyList())
+        }
+    }
+
+    fun runIntegrityCheck() {
+        val provider = executor as? DatabaseMaintenanceProvider ?: return
+        _isRunningMaintenance.value = true
+        _maintenanceMessage.value = null
+        scope.launch {
+            try {
+                _integrityCheckResult.value = provider.checkIntegrity()
+            } catch (e: Exception) {
+                _maintenanceMessage.value = e.message ?: "Integrity check failed."
+            } finally {
+                _isRunningMaintenance.value = false
+            }
+        }
+    }
+
+    fun runForeignKeyCheck() {
+        val provider = executor as? DatabaseMaintenanceProvider ?: return
+        _isRunningMaintenance.value = true
+        _maintenanceMessage.value = null
+        scope.launch {
+            try {
+                _foreignKeyViolations.value = provider.checkForeignKeys()
+            } catch (e: Exception) {
+                _maintenanceMessage.value = e.message ?: "Foreign key check failed."
+            } finally {
+                _isRunningMaintenance.value = false
+            }
+        }
+    }
+
+    fun runVacuum() = executeMaintenanceOp("VACUUM completed") { it.runVacuum() }
+    fun runAnalyze() = executeMaintenanceOp("ANALYZE completed") { it.runAnalyze() }
+    fun runReindex() = executeMaintenanceOp("REINDEX completed") { it.runReindex() }
+
+    fun attachDatabaseFile(file: File, alias: String) {
+        val provider = executor as? DatabaseMaintenanceProvider ?: return
+        _isRunningMaintenance.value = true
+        _maintenanceMessage.value = null
+        scope.launch {
+            try {
+                val res = provider.attachDatabase(file, alias)
+                res.onSuccess {
+                    _maintenanceMessage.value = "Attached '$alias'"
+                    _attachedDatabases.value = provider.listAttachedDatabases()
+                }.onFailure {
+                    _maintenanceMessage.value = it.message ?: "Attach failed."
+                }
+            } finally {
+                _isRunningMaintenance.value = false
+            }
+        }
+    }
+
+    fun detachDatabase(alias: String) {
+        val provider = executor as? DatabaseMaintenanceProvider ?: return
+        _isRunningMaintenance.value = true
+        _maintenanceMessage.value = null
+        scope.launch {
+            try {
+                val res = provider.detachDatabase(alias)
+                res.onSuccess {
+                    _maintenanceMessage.value = "Detached '$alias'"
+                    _attachedDatabases.value = provider.listAttachedDatabases()
+                }.onFailure {
+                    _maintenanceMessage.value = it.message ?: "Detach failed."
+                }
+            } finally {
+                _isRunningMaintenance.value = false
+            }
+        }
+    }
+
+    fun clearMaintenanceStatus() {
+        _maintenanceMessage.value = null
+        _integrityCheckResult.value = null
+        _foreignKeyViolations.value = null
+    }
+
+    private fun executeMaintenanceOp(
+        successMessage: String,
+        op: suspend (DatabaseMaintenanceProvider) -> Result<Unit>,
+    ) {
+        val provider = executor as? DatabaseMaintenanceProvider ?: return
+        _isRunningMaintenance.value = true
+        _maintenanceMessage.value = null
+        scope.launch {
+            try {
+                val res = op(provider)
+                res.onSuccess {
+                    _maintenanceMessage.value = successMessage
+                    _databaseProperties.value = runCatching { provider.getDatabaseProperties() }.getOrNull()
+                    refreshSchemaInternal()
+                    onDatabaseMutated?.invoke()
+                }.onFailure {
+                    _maintenanceMessage.value = it.message ?: "Maintenance operation failed."
+                }
+            } finally {
+                _isRunningMaintenance.value = false
+            }
         }
     }
 

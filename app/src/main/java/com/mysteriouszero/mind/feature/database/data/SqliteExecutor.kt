@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteProgram
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
+import com.mysteriouszero.mind.feature.database.domain.AttachedDatabaseInfo
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
@@ -22,12 +23,16 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexManager
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexProvider
+import com.mysteriouszero.mind.feature.database.domain.DatabaseMaintenanceProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseMetadataProvider
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
+import com.mysteriouszero.mind.feature.database.domain.DatabaseProperties
+import com.mysteriouszero.mind.feature.database.domain.ForeignKeyViolation
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
+import com.mysteriouszero.mind.feature.database.domain.IntegrityCheckResult
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
@@ -64,7 +69,8 @@ class SqliteExecutor(
     DatabaseDataProvider,
     DatabaseIndexProvider,
     DatabaseIndexManager,
-    DatabaseDiagramProvider {
+    DatabaseDiagramProvider,
+    DatabaseMaintenanceProvider {
 
     override val engine: DatabaseEngine = SqliteDriver.engine
     override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
@@ -86,6 +92,7 @@ class SqliteExecutor(
             database?.close()
             file.parentFile?.mkdirs()
             val db = SQLiteDatabase.openOrCreateDatabase(file, null)
+            db.setForeignKeyConstraintsEnabled(true)
             database = db
             val info = DatabaseConnectionInfo(
                 id = file.absolutePath,
@@ -118,6 +125,7 @@ class SqliteExecutor(
         dbMutex.withLock {
             database?.close()
             val db = SQLiteDatabase.create(null)
+            db.setForeignKeyConstraintsEnabled(true)
             database = db
             val info = DatabaseConnectionInfo(
                 id = ":memory:$name",
@@ -361,7 +369,7 @@ class SqliteExecutor(
             val db = database ?: return@withLock emptyList()
             val objects = ArrayList<DatabaseObject>()
             db.rawQuery(
-                "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+                "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view', 'index', 'trigger') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
                 null,
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -369,6 +377,7 @@ class SqliteExecutor(
                     val kind = when (cursor.getString(1)?.lowercase()) {
                         "view" -> DatabaseObjectKind.VIEW
                         "index" -> DatabaseObjectKind.INDEX
+                        "trigger" -> DatabaseObjectKind.TRIGGER
                         else -> DatabaseObjectKind.TABLE
                     }
                     objects.add(DatabaseObject(name = name, kind = kind))
@@ -384,15 +393,32 @@ class SqliteExecutor(
             val quoted = quoteIdentifier(obj.name)
             val fields = ArrayList<DatabaseObjectField>()
 
-            if (obj.kind == DatabaseObjectKind.INDEX) {
-                db.rawQuery("PRAGMA index_info($quoted)", null).use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val colName = cursor.getString(2) ?: continue
-                        fields.add(DatabaseObjectField(name = colName, type = "INDEX_COL"))
+            when (obj.kind) {
+                DatabaseObjectKind.INDEX -> {
+                    db.rawQuery("PRAGMA index_xinfo($quoted)", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val isKey = cursor.getInt(5) != 0
+                            if (!isKey) continue
+                            val cid = cursor.getInt(1)
+                            val colName = cursor.getString(2) ?: if (cid == -2) "<expr>" else continue
+                            fields.add(DatabaseObjectField(name = colName, type = "INDEX_COL"))
+                        }
                     }
                 }
-            } else {
-                fields.addAll(readTableFields(db, obj.name))
+                DatabaseObjectKind.TRIGGER -> {
+                    db.rawQuery(
+                        "SELECT tbl_name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+                        arrayOf(obj.name),
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val tblName = cursor.getString(0)
+                            if (!tblName.isNullOrBlank()) {
+                                fields.add(DatabaseObjectField(name = tblName, type = "TARGET_TABLE"))
+                            }
+                        }
+                    }
+                }
+                else -> fields.addAll(readTableFields(db, obj.name))
             }
 
             var definitionSql: String? = null
@@ -913,9 +939,13 @@ class SqliteExecutor(
                     val isPartial = cursor.columnCount > 4 && cursor.getInt(4) != 0
 
                     val cols = ArrayList<String>()
-                    db.rawQuery("PRAGMA index_info(${quoteIdentifier(idxName)})", null).use { infoCursor ->
+                    db.rawQuery("PRAGMA index_xinfo(${quoteIdentifier(idxName)})", null).use { infoCursor ->
                         while (infoCursor.moveToNext()) {
-                            infoCursor.getString(2)?.let { cols.add(it) }
+                            val isKey = infoCursor.getInt(5) != 0
+                            if (!isKey) continue
+                            val cid = infoCursor.getInt(1)
+                            val colName = infoCursor.getString(2) ?: if (cid == -2) "<expr>" else continue
+                            cols.add(colName)
                         }
                     }
 
@@ -965,13 +995,15 @@ class SqliteExecutor(
     private fun readTableFields(db: SQLiteDatabase, tableName: String): List<DatabaseObjectField> {
         val fields = ArrayList<DatabaseObjectField>()
         val quoted = quoteIdentifier(tableName)
-        db.rawQuery("PRAGMA table_info($quoted)", null).use { cursor ->
+        db.rawQuery("PRAGMA table_xinfo($quoted)", null).use { cursor ->
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1) ?: continue
                 val type = cursor.getString(2).orEmpty()
                 val notNull = cursor.getInt(3) != 0
                 val defaultValue = if (cursor.isNull(4)) null else cursor.getString(4)
                 val isPk = cursor.getInt(5) > 0
+                val hidden = if (cursor.columnCount > 6) cursor.getInt(6) else 0
+                val isGenerated = hidden == 2 || hidden == 3
                 fields.add(
                     DatabaseObjectField(
                         name = name,
@@ -979,12 +1011,141 @@ class SqliteExecutor(
                         nullable = !notNull,
                         isPrimaryKey = isPk,
                         defaultValue = defaultValue,
+                        isGenerated = isGenerated,
                     ),
                 )
             }
         }
         return fields
     }
+
+    override suspend fun checkIntegrity(): IntegrityCheckResult = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock IntegrityCheckResult(false, listOf("No database connection is open."))
+            val messages = ArrayList<String>()
+            db.rawQuery("PRAGMA integrity_check", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    cursor.getString(0)?.let { messages.add(it) }
+                }
+            }
+            val isOk = messages.size == 1 && messages.first().equals("ok", ignoreCase = true)
+            IntegrityCheckResult(isOk = isOk, messages = messages)
+        }
+    }
+
+    override suspend fun checkForeignKeys(): List<ForeignKeyViolation> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock emptyList()
+            val violations = ArrayList<ForeignKeyViolation>()
+            db.rawQuery("PRAGMA foreign_key_check", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    violations.add(
+                        ForeignKeyViolation(
+                            table = cursor.getString(0).orEmpty(),
+                            rowId = if (cursor.isNull(1)) -1L else cursor.getLong(1),
+                            parentTable = cursor.getString(2).orEmpty(),
+                            fkIndex = cursor.getInt(3),
+                        ),
+                    )
+                }
+            }
+            violations
+        }
+    }
+
+    override suspend fun runVacuum(): Result<Unit> = runMaintenanceSql("VACUUM")
+
+    override suspend fun runAnalyze(): Result<Unit> = runMaintenanceSql("ANALYZE")
+
+    override suspend fun runReindex(): Result<Unit> = runMaintenanceSql("REINDEX")
+
+    private suspend fun runMaintenanceSql(sql: String): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            runCatching {
+                db.execSQL(sql)
+            }
+        }
+    }
+
+    override suspend fun getDatabaseProperties(): DatabaseProperties = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock DatabaseProperties("unknown", emptyMap())
+            val version = readSinglePragmaString(db, "SELECT sqlite_version()") ?: "unknown"
+            val details = linkedMapOf<String, String>()
+            readSinglePragmaString(db, "PRAGMA page_size")?.let { details["Page size"] = "$it B" }
+            readSinglePragmaString(db, "PRAGMA page_count")?.let { details["Page count"] = it }
+            readSinglePragmaString(db, "PRAGMA encoding")?.let { details["Encoding"] = it }
+            readSinglePragmaString(db, "PRAGMA journal_mode")?.let { details["Journal mode"] = it }
+            readSinglePragmaString(db, "PRAGMA foreign_keys")?.let {
+                details["Foreign keys"] = if (it == "1") "ON" else "OFF"
+            }
+            val path = db.path
+            if (!path.isNullOrBlank() && path != ":memory:") {
+                val sizeBytes = File(path).length()
+                details["File size"] = "$sizeBytes B"
+            } else {
+                details["Storage"] = "In-memory"
+            }
+            DatabaseProperties(engineVersion = version, details = details)
+        }
+    }
+
+    override suspend fun listAttachedDatabases(): List<AttachedDatabaseInfo> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock emptyList()
+            val list = ArrayList<AttachedDatabaseInfo>()
+            db.rawQuery("PRAGMA database_list", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    list.add(
+                        AttachedDatabaseInfo(
+                            seq = cursor.getInt(0),
+                            name = cursor.getString(1).orEmpty(),
+                            file = cursor.getString(2).orEmpty(),
+                        ),
+                    )
+                }
+            }
+            list
+        }
+    }
+
+    override suspend fun attachDatabase(file: File, alias: String): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            val cleanAlias = alias.trim()
+            if (cleanAlias.isEmpty() || cleanAlias.equals("main", ignoreCase = true) ||
+                cleanAlias.equals("temp", ignoreCase = true)
+            ) {
+                return@withLock Result.failure(IllegalArgumentException("Invalid attachment alias '$alias'."))
+            }
+            runCatching {
+                val escapedPath = file.absolutePath.replace("'", "''")
+                db.execSQL("ATTACH DATABASE '$escapedPath' AS ${quoteIdentifier(cleanAlias)}")
+            }
+        }
+    }
+
+    override suspend fun detachDatabase(alias: String): Result<Unit> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            val cleanAlias = alias.trim()
+            if (cleanAlias.isEmpty() || cleanAlias.equals("main", ignoreCase = true) ||
+                cleanAlias.equals("temp", ignoreCase = true)
+            ) {
+                return@withLock Result.failure(IllegalArgumentException("Cannot detach '$alias'."))
+            }
+            runCatching {
+                db.execSQL("DETACH DATABASE ${quoteIdentifier(cleanAlias)}")
+            }
+        }
+    }
+
+    private fun readSinglePragmaString(db: SQLiteDatabase, sql: String): String? = runCatching {
+        db.rawQuery(sql, null).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+        }
+    }.getOrNull()
 
     private fun quoteIdentifier(name: String): String =
         "\"${name.replace("\"", "\"\"")}\""
@@ -1018,6 +1179,7 @@ object SqliteDriver : DatabaseDriver {
         supportsIndexInspection = true,
         supportsIndexManagement = true,
         supportsSchemaDiagram = true,
+        supportsMaintenance = true,
     )
 
     override fun createExecutor(): SqlExecutor = SqliteExecutor()
