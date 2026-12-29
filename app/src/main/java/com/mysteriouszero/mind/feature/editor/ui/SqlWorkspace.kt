@@ -94,7 +94,7 @@ import com.mysteriouszero.mind.feature.database.ui.DatabaseExplorerSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
 import com.mysteriouszero.mind.feature.database.ui.DatabaseToolsSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
-import com.mysteriouszero.mind.feature.database.ui.ErdDiagramSheet
+import com.mysteriouszero.mind.feature.database.ui.ErdDiagramView
 import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
 import com.mysteriouszero.mind.feature.database.ui.QueryLibrarySheet
 import com.mysteriouszero.mind.feature.database.ui.QueryResultsPanel
@@ -172,7 +172,8 @@ fun SqlWorkspace(
     val maintenanceMessage by databaseViewModel.maintenanceMessage.collectAsState()
     var showDbSelector by remember { mutableStateOf(false) }
     var showExplorer by remember { mutableStateOf(false) }
-    var showErd by remember { mutableStateOf(false) }
+    var isErdTabOpen by remember { mutableStateOf(false) }
+    var isErdTabSelected by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
     var showQueryLibrary by remember { mutableStateOf(false) }
     var showFormatOptions by remember { mutableStateOf(false) }
@@ -348,11 +349,15 @@ fun SqlWorkspace(
         editorViewModel.setDialectEngine(activeEngine.id)
     }
 
-    BackHandler(enabled = isFindVisible) {
+    BackHandler(enabled = isErdTabOpen && isErdTabSelected) {
+        isErdTabSelected = false
+    }
+
+    BackHandler(enabled = isFindVisible && !(isErdTabOpen && isErdTabSelected)) {
         editorViewModel.closeFind()
     }
 
-    BackHandler(enabled = isResultsVisible && !isFindVisible) {
+    BackHandler(enabled = isResultsVisible && !isFindVisible && !(isErdTabOpen && isErdTabSelected)) {
         databaseViewModel.dismissResults()
     }
 
@@ -649,35 +654,66 @@ fun SqlWorkspace(
                 EditorTabBar(
                     tabs = tabs,
                     activeTabId = activeTabId,
-                    onSelectTab = editorViewModel::selectTab,
-                    onCreateTab = { editorViewModel.createTab() },
+                    isErdTabOpen = isErdTabOpen,
+                    isErdTabSelected = isErdTabSelected,
+                    onSelectTab = { tabId ->
+                        isErdTabSelected = false
+                        editorViewModel.selectTab(tabId)
+                    },
+                    onSelectErdTab = { isErdTabSelected = true },
+                    onCloseErdTab = {
+                        isErdTabOpen = false
+                        isErdTabSelected = false
+                    },
+                    onCreateTab = {
+                        isErdTabSelected = false
+                        editorViewModel.createTab()
+                    },
                     onRenameTab = { renamingTab = it },
                     onSaveTab = { editorViewModel.saveTab(it.id) },
                     onCloseTab = { editorViewModel.requestCloseTab(it.id) },
                 )
             }
 
-            if (isFindVisible) {
-                FindReplaceBar(
-                    findQuery = findQuery,
-                    replaceQuery = replaceQuery,
-                    matchCase = matchCase,
-                    isReplaceVisible = isReplaceVisible,
-                    matchCount = searchMatchesState.value.size,
-                    activeIndex = activeMatchIndexState.value,
-                    onFindQueryChange = editorViewModel::updateFindQuery,
-                    onReplaceQueryChange = editorViewModel::updateReplaceQuery,
-                    onToggleMatchCase = editorViewModel::toggleMatchCase,
-                    onToggleReplace = editorViewModel::toggleReplaceVisible,
-                    onFindPrevious = editorViewModel::findPrevious,
-                    onFindNext = editorViewModel::findNext,
-                    onReplaceCurrent = editorViewModel::replaceCurrent,
-                    onReplaceAll = editorViewModel::replaceAll,
-                    onClose = editorViewModel::closeFind,
+            if (isErdTabOpen && isErdTabSelected && benchmarkState == null) {
+                ErdDiagramView(
+                    connectionName = activeConnection?.displayName?.let(::cleanDatabaseDisplayName) ?: "No DB",
+                    diagram = schemaDiagram,
+                    isLoading = isLoadingDiagram,
+                    savedPositions = erdSavedPositions,
+                    onSavePositions = databaseViewModel::saveErdPositions,
+                    onResetLayout = databaseViewModel::resetErdLayout,
+                    onRefresh = databaseViewModel::loadSchemaDiagram,
+                    onNavigateToTable = { tableObj ->
+                        databaseViewModel.inspectObject(tableObj)
+                        showExplorer = true
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                 )
-            }
+            } else {
+                if (isFindVisible) {
+                    FindReplaceBar(
+                        findQuery = findQuery,
+                        replaceQuery = replaceQuery,
+                        matchCase = matchCase,
+                        isReplaceVisible = isReplaceVisible,
+                        matchCount = searchMatchesState.value.size,
+                        activeIndex = activeMatchIndexState.value,
+                        onFindQueryChange = editorViewModel::updateFindQuery,
+                        onReplaceQueryChange = editorViewModel::updateReplaceQuery,
+                        onToggleMatchCase = editorViewModel::toggleMatchCase,
+                        onToggleReplace = editorViewModel::toggleReplaceVisible,
+                        onFindPrevious = editorViewModel::findPrevious,
+                        onFindNext = editorViewModel::findNext,
+                        onReplaceCurrent = editorViewModel::replaceCurrent,
+                        onReplaceAll = editorViewModel::replaceAll,
+                        onClose = editorViewModel::closeFind,
+                    )
+                }
 
-            SqlEditor(
+                SqlEditor(
                 state = editorState,
                 highlightSnapshot = highlightSnapshotState,
                 enabled = !isRestoring,
@@ -721,6 +757,7 @@ fun SqlWorkspace(
                 },
                 modifier = Modifier.weight(1f),
             )
+            }
 
             if (isResultsVisible) {
                 QueryResultsPanel(
@@ -824,7 +861,8 @@ fun SqlWorkspace(
                 onOpenErd = {
                     showExplorer = false
                     databaseViewModel.loadSchemaDiagram()
-                    showErd = true
+                    isErdTabOpen = true
+                    isErdTabSelected = true
                 },
                 onOpenTools = {
                     showExplorer = false
@@ -838,24 +876,6 @@ fun SqlWorkspace(
                     showExplorer = false
                     databaseViewModel.closeDataBrowser()
                 },
-            )
-        }
-
-        if (showErd) {
-            ErdDiagramSheet(
-                connectionName = activeConnection?.displayName ?: "No DB",
-                diagram = schemaDiagram,
-                isLoading = isLoadingDiagram,
-                savedPositions = erdSavedPositions,
-                onSavePositions = databaseViewModel::saveErdPositions,
-                onResetLayout = databaseViewModel::resetErdLayout,
-                onRefresh = databaseViewModel::loadSchemaDiagram,
-                onNavigateToTable = { tableObj ->
-                    showErd = false
-                    databaseViewModel.inspectObject(tableObj)
-                    showExplorer = true
-                },
-                onDismiss = { showErd = false },
             )
         }
 
@@ -1072,26 +1092,34 @@ private fun EditorStatusSubtitle(
 private fun EditorTabBar(
     tabs: List<EditorTab>,
     activeTabId: String,
+    isErdTabOpen: Boolean = false,
+    isErdTabSelected: Boolean = false,
     onSelectTab: (String) -> Unit,
+    onSelectErdTab: () -> Unit = {},
+    onCloseErdTab: () -> Unit = {},
     onCreateTab: () -> Unit,
     onRenameTab: (EditorTab) -> Unit,
     onSaveTab: (EditorTab) -> Unit,
     onCloseTab: (EditorTab) -> Unit,
 ) {
-    val selectedIndex = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+    val selectedIndex = if (isErdTabOpen && isErdTabSelected) {
+        tabs.size
+    } else {
+        tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (tabs.isNotEmpty()) {
+        if (tabs.isNotEmpty() || isErdTabOpen) {
             SecondaryScrollableTabRow(
                 selectedTabIndex = selectedIndex,
                 edgePadding = 4.dp,
                 modifier = Modifier.weight(1f),
             ) {
                 tabs.forEach { tab ->
-                    val isActive = tab.id == activeTabId
+                    val isActive = tab.id == activeTabId && !(isErdTabOpen && isErdTabSelected)
                     var menuExpanded by remember(tab.id) { mutableStateOf(false) }
 
                     Tab(
@@ -1153,6 +1181,34 @@ private fun EditorTabBar(
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Close ${tab.title}",
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                if (isErdTabOpen) {
+                    Tab(
+                        selected = isErdTabSelected,
+                        onClick = onSelectErdTab,
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "ER Diagram",
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                                IconButton(
+                                    onClick = onCloseErdTab,
+                                    modifier = Modifier.size(20.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close ER Diagram",
                                         modifier = Modifier.size(14.dp),
                                     )
                                 }
