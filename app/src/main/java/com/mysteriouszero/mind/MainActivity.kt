@@ -2,30 +2,49 @@ package com.mysteriouszero.mind
 
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.animation.doOnEnd
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mysteriouszero.mind.core.designsystem.MindSplashScreen
 import com.mysteriouszero.mind.core.designsystem.MindTheme
 import com.mysteriouszero.mind.feature.editor.ui.SqlWorkspace
+import com.mysteriouszero.mind.feature.theme.model.ThemePreset
+import com.mysteriouszero.mind.feature.theme.ui.ThemeEditorScreen
+import com.mysteriouszero.mind.feature.theme.ui.ThemeManagerScreen
+import com.mysteriouszero.mind.feature.theme.ui.ThemeSettingsScreen
+import com.mysteriouszero.mind.feature.theme.ui.ThemeViewModel
+
+private enum class SettingsRoute {
+    NONE,
+    SETTINGS,
+    THEME_MANAGER,
+    THEME_EDITOR,
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -64,13 +83,113 @@ class MainActivity : ComponentActivity() {
         setContent {
             val needsComposeSplash = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
             var showSplash by rememberSaveable { mutableStateOf(needsComposeSplash) }
+            val themeViewModel: ThemeViewModel = viewModel()
+            val presets by themeViewModel.presets.collectAsState()
+            val themeSelection by themeViewModel.selection.collectAsState()
+            val feedbackMessage by themeViewModel.feedbackMessage.collectAsState()
+            val resolvedTheme = themeViewModel.resolveActiveTheme(
+                presetsList = presets,
+                selectionState = themeSelection,
+                systemIsDark = isSystemInDarkTheme(),
+            )
 
-            MindTheme {
+            var settingsRoute by remember { mutableStateOf(SettingsRoute.NONE) }
+            var editingDraft by remember { mutableStateOf<ThemePreset?>(null) }
+            var pendingExportPreset by remember { mutableStateOf<ThemePreset?>(null) }
+
+            val importThemeLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument(),
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    themeViewModel.importThemeFromUri(uri)
+                }
+            }
+
+            val exportThemeLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/json"),
+            ) { uri: Uri? ->
+                val target = pendingExportPreset
+                pendingExportPreset = null
+                if (uri != null && target != null) {
+                    themeViewModel.exportThemeToUri(target, uri)
+                }
+            }
+
+            MindTheme(resolvedTheme = resolvedTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        SqlWorkspace()
+                        SqlWorkspace(
+                            onOpenSettings = { settingsRoute = SettingsRoute.SETTINGS },
+                        )
+
+                        when (settingsRoute) {
+                            SettingsRoute.NONE -> Unit
+                            SettingsRoute.SETTINGS -> {
+                                ThemeSettingsScreen(
+                                    presets = presets,
+                                    selection = themeSelection,
+                                    onSelectAppearanceMode = themeViewModel::setAppearanceMode,
+                                    onSelectPreset = themeViewModel::selectPreset,
+                                    onOpenThemeManager = { settingsRoute = SettingsRoute.THEME_MANAGER },
+                                    onBack = { settingsRoute = SettingsRoute.NONE },
+                                )
+                            }
+                            SettingsRoute.THEME_MANAGER -> {
+                                ThemeManagerScreen(
+                                    presets = presets,
+                                    selectedPresetId = themeSelection.selectedPresetId,
+                                    feedbackMessage = feedbackMessage,
+                                    onClearFeedback = themeViewModel::clearFeedback,
+                                    onSelectPreset = themeViewModel::selectPreset,
+                                    onCreateTheme = {
+                                        editingDraft = themeViewModel.newBlankCustomDraft()
+                                        settingsRoute = SettingsRoute.THEME_EDITOR
+                                    },
+                                    onEditTheme = { preset ->
+                                        editingDraft = preset
+                                        settingsRoute = SettingsRoute.THEME_EDITOR
+                                    },
+                                    onDuplicateTheme = { source ->
+                                        themeViewModel.duplicatePreset(source) { copy ->
+                                            editingDraft = copy
+                                            settingsRoute = SettingsRoute.THEME_EDITOR
+                                        }
+                                    },
+                                    onDeleteTheme = themeViewModel::deleteCustomTheme,
+                                    onImportTheme = {
+                                        importThemeLauncher.launch(arrayOf("application/json", "*/*"))
+                                    },
+                                    onExportTheme = { preset ->
+                                        pendingExportPreset = preset
+                                        val fileSlug = preset.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")
+                                        exportThemeLauncher.launch("${fileSlug}_theme.json")
+                                    },
+                                    onBack = { settingsRoute = SettingsRoute.SETTINGS },
+                                )
+                            }
+                            SettingsRoute.THEME_EDITOR -> {
+                                val draft = editingDraft
+                                if (draft != null) {
+                                    ThemeEditorScreen(
+                                        initialPreset = draft,
+                                        onSave = { updated ->
+                                            themeViewModel.saveCustomTheme(updated, selectAfterSave = true) {
+                                                editingDraft = null
+                                                settingsRoute = SettingsRoute.THEME_MANAGER
+                                            }
+                                        },
+                                        onCancel = {
+                                            editingDraft = null
+                                            settingsRoute = SettingsRoute.THEME_MANAGER
+                                        },
+                                    )
+                                } else {
+                                    settingsRoute = SettingsRoute.THEME_MANAGER
+                                }
+                            }
+                        }
 
                         if (needsComposeSplash) {
                             AnimatedVisibility(

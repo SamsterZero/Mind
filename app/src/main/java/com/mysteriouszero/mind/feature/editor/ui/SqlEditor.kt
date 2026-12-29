@@ -17,9 +17,12 @@ import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.delete
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mysteriouszero.mind.core.designsystem.LocalMindColors
 import com.mysteriouszero.mind.editor.core.BracketMatch
 import com.mysteriouszero.mind.editor.core.DefaultKeyBindings
 import com.mysteriouszero.mind.editor.core.DiagnosticSeverity
@@ -80,9 +84,10 @@ fun SqlEditor(
     bracketMatch: State<BracketMatch?> = remember { mutableStateOf(null) },
     onCommand: (EditorCommand) -> Boolean = { false },
     modifier: Modifier = Modifier,
-    palette: SqlSyntaxPalette = if (isSystemInDarkTheme()) SqlSyntaxPalette.Dark else SqlSyntaxPalette.Light,
+    palette: SqlSyntaxPalette = SqlSyntaxPalette.fromMindColors(LocalMindColors.current),
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val mindColors = LocalMindColors.current
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
 
@@ -106,13 +111,13 @@ fun SqlEditor(
         }
     }
 
-    val defaultTextColor = colorScheme.onSurface
-    val matchBg = Color(0x44FBBF24)
-    val activeMatchBg = Color(0x88F59E0B)
-    val bracketMatchBg = colorScheme.primary.copy(alpha = 0.22f)
-    val bracketMismatchBg = colorScheme.error.copy(alpha = 0.28f)
-    val errorColor = colorScheme.error
-    val warningColor = Color(0xFFF59E0B)
+    val defaultTextColor = mindColors.editorForeground
+    val matchBg = mindColors.warningDiagnostic.copy(alpha = 0.28f)
+    val activeMatchBg = mindColors.warningDiagnostic.copy(alpha = 0.55f)
+    val bracketMatchBg = mindColors.primary.copy(alpha = 0.22f)
+    val bracketMismatchBg = mindColors.errorDiagnostic.copy(alpha = 0.28f)
+    val errorColor = mindColors.errorDiagnostic
+    val warningColor = mindColors.warningDiagnostic
 
     val inputTransformation = remember(preferences) {
         InputTransformation {
@@ -233,7 +238,7 @@ fun SqlEditor(
     Row(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.surface)
+            .background(mindColors.editorBackground)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -247,7 +252,7 @@ fun SqlEditor(
                 document = snapshot.document,
                 textLayout = textLayoutResult,
                 scrollOffset = verticalScroll.value,
-                color = colorScheme.onSurfaceVariant,
+                color = mindColors.lineNumbers,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -276,6 +281,12 @@ fun SqlEditor(
                     }
                 },
         ) {
+        CompositionLocalProvider(
+            LocalTextSelectionColors provides TextSelectionColors(
+                handleColor = mindColors.cursor,
+                backgroundColor = mindColors.selection,
+            ),
+        ) {
             BasicTextField(
                 state = state,
                 enabled = enabled,
@@ -288,7 +299,7 @@ fun SqlEditor(
                     fontSize = 14.sp,
                     lineHeight = 22.sp,
                 ),
-                cursorBrush = SolidColor(colorScheme.primary),
+                cursorBrush = SolidColor(mindColors.cursor),
                 lineLimits = TextFieldLineLimits.MultiLine(
                     minHeightInLines = 1,
                     maxHeightInLines = Int.MAX_VALUE,
@@ -331,7 +342,7 @@ fun SqlEditor(
                                     val lineColor = when (diag.severity) {
                                         DiagnosticSeverity.ERROR -> errorColor
                                         DiagnosticSeverity.WARNING -> warningColor
-                                        DiagnosticSeverity.INFO -> colorScheme.primary
+                                        DiagnosticSeverity.INFO -> mindColors.information
                                     }
                                     drawLine(
                                         color = lineColor,
@@ -347,6 +358,7 @@ fun SqlEditor(
                     }
                 },
             )
+        }
         }
     }
 }
