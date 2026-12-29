@@ -1,0 +1,213 @@
+package com.mysteriouszero.mind.feature.theme.repository
+
+import com.mysteriouszero.mind.feature.database.domain.JsonCodec
+import com.mysteriouszero.mind.feature.theme.engine.ThemeValidator
+import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
+import com.mysteriouszero.mind.feature.theme.model.ThemePreset
+import com.mysteriouszero.mind.feature.theme.model.ThemeSelectionState
+import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Persists user-created custom themes as individual JSON files under [customThemesDir]
+ * and stores the active selection (`selectedPresetId`, `appearanceMode`) atomically in [prefsFile].
+ * Built-in presets are immutable and protected from overwrite or deletion.
+ */
+class ThemeRepository(
+    private val customThemesDir: File,
+    private val prefsFile: File,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val mutex = Mutex()
+
+    suspend fun loadSelection(): ThemeSelectionState = withContext(ioDispatcher) {
+        mutex.withLock { readSelectionLocked() }
+    }
+
+    suspend fun saveSelection(selection: ThemeSelectionState) = withContext(ioDispatcher) {
+        mutex.withLock { writeSelectionLocked(selection) }
+    }
+
+    suspend fun loadAllPresets(): List<ThemePreset> = withContext(ioDispatcher) {
+        mutex.withLock {
+            val builtIns = BundledThemePresets.all
+            val builtInIds = builtIns.map { it.id }.toSet()
+            val customs = readCustomThemesLocked().filterNot { it.id in builtInIds }
+            builtIns + customs.sortedBy { it.name.lowercase() }
+        }
+    }
+
+    suspend fun saveCustomTheme(preset: ThemePreset): Result<ThemePreset> = withContext(ioDispatcher) {
+        mutex.withLock {
+            val builtInIds = BundledThemePresets.all.map { it.id }.toSet()
+            if (preset.isBuiltIn || preset.id in builtInIds) {
+                return@withLock Result.failure(
+                    IllegalArgumentException("Built-in themes cannot be overwritten. Create a custom copy instead."),
+                )
+            }
+            val clean = preset.copy(isBuiltIn = false)
+            ThemeValidator.validate(clean).getOrElse { return@withLock Result.failure(it) }
+            writeCustomThemeFileLocked(clean)
+            Result.success(clean)
+        }
+    }
+
+    suspend fun duplicatePreset(source: ThemePreset, newName: String? = null): Result<ThemePreset> =
+        withContext(ioDispatcher) {
+            mutex.withLock {
+                val existingNames = (BundledThemePresets.all + readCustomThemesLocked()).map { it.name }.toSet()
+                val baseName = newName?.trim()?.takeIf { it.isNotEmpty() } ?: "${source.name} Copy"
+                val uniqueName = generateUniqueName(baseName, existingNames)
+                val copy = source.copy(
+                    id = "custom_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                    name = uniqueName,
+                    isBuiltIn = false,
+                )
+                ThemeValidator.validate(copy).getOrElse { return@withLock Result.failure(it) }
+                writeCustomThemeFileLocked(copy)
+                Result.success(copy)
+            }
+        }
+
+    /**
+     * Deletes a custom theme. If it was currently selected, updates [ThemeSelectionState]
+     * to fall back to [BundledThemePresets.defaultPreset] and returns the updated selection.
+     */
+    suspend fun deleteCustomTheme(id: String): Result<ThemeSelectionState> = withContext(ioDispatcher) {
+        mutex.withLock {
+            val builtInIds = BundledThemePresets.all.map { it.id }.toSet()
+            if (id in builtInIds) {
+                return@withLock Result.failure(IllegalArgumentException("Built-in themes cannot be deleted."))
+            }
+            val targetFile = customThemeFile(id)
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            val currentSelection = readSelectionLocked()
+            val updatedSelection = if (currentSelection.selectedPresetId == id) {
+                currentSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID).also {
+                    writeSelectionLocked(it)
+                }
+            } else {
+                currentSelection
+            }
+            Result.success(updatedSelection)
+        }
+    }
+
+    /**
+     * Imports a theme JSON string, validating schema, colors, and required fields.
+     * Prevents overwriting built-in themes and resolves duplicate IDs/names safely.
+     */
+    suspend fun importTheme(jsonText: String): Result<ThemePreset> = withContext(ioDispatcher) {
+        mutex.withLock {
+            val decoded = ThemeSerializer.decode(jsonText, markBuiltIn = false)
+                .getOrElse { return@withLock Result.failure(it) }
+
+            val allExisting = BundledThemePresets.all + readCustomThemesLocked()
+            val existingIds = allExisting.map { it.id }.toSet()
+            val existingNames = allExisting.map { it.name }.toSet()
+
+            val resolvedId = if (decoded.id in existingIds) {
+                "custom_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            } else {
+                decoded.id
+            }
+            val resolvedName = if (decoded.name in existingNames) {
+                generateUniqueName(decoded.name, existingNames)
+            } else {
+                decoded.name
+            }
+
+            val imported = decoded.copy(
+                id = resolvedId,
+                name = resolvedName,
+                isBuiltIn = false,
+            )
+            writeCustomThemeFileLocked(imported)
+            Result.success(imported)
+        }
+    }
+
+    fun exportTheme(preset: ThemePreset): String = ThemeSerializer.encode(preset, pretty = true)
+
+    private fun generateUniqueName(baseName: String, existing: Set<String>): String {
+        if (baseName !in existing) return baseName
+        var idx = 2
+        while ("$baseName ($idx)" in existing) idx++
+        return "$baseName ($idx)"
+    }
+
+    private fun customThemeFile(id: String): File {
+        val safeId = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return File(customThemesDir, "$safeId.json")
+    }
+
+    private fun readCustomThemesLocked(): List<ThemePreset> {
+        if (!customThemesDir.exists()) return emptyList()
+        val files = customThemesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching {
+                ThemeSerializer.decode(file.readText(Charsets.UTF_8), markBuiltIn = false).getOrNull()
+            }.getOrNull()
+        }
+    }
+
+    private fun writeCustomThemeFileLocked(preset: ThemePreset) {
+        if (!customThemesDir.exists()) customThemesDir.mkdirs()
+        atomicWrite(customThemeFile(preset.id), ThemeSerializer.encode(preset, pretty = true))
+    }
+
+    private fun readSelectionLocked(): ThemeSelectionState {
+        if (!prefsFile.exists()) return ThemeSelectionState()
+        return runCatching {
+            val map = JsonCodec.parse(prefsFile.readText(Charsets.UTF_8)) as? Map<*, *>
+                ?: return ThemeSelectionState()
+            val presetId = (map["selectedPresetId"] as? String)?.takeIf { it.isNotBlank() }
+                ?: ThemeSelectionState.DEFAULT_PRESET_ID
+            val modeName = map["appearanceMode"] as? String
+            val mode = AppearanceMode.entries.firstOrNull { it.name == modeName } ?: AppearanceMode.SYSTEM
+            ThemeSelectionState(selectedPresetId = presetId, appearanceMode = mode)
+        }.getOrDefault(ThemeSelectionState())
+    }
+
+    private fun writeSelectionLocked(selection: ThemeSelectionState) {
+        prefsFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val json = JsonCodec.stringify(
+            linkedMapOf(
+                "selectedPresetId" to selection.selectedPresetId,
+                "appearanceMode" to selection.appearanceMode.name,
+            ),
+            pretty = false,
+        )
+        atomicWrite(prefsFile, json)
+    }
+
+    private fun atomicWrite(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        try {
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
+    }
+}

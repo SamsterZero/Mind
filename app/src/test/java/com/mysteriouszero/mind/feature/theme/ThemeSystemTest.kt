@@ -1,0 +1,154 @@
+package com.mysteriouszero.mind.feature.theme
+
+import com.mysteriouszero.mind.feature.theme.engine.ThemeResolver
+import com.mysteriouszero.mind.feature.theme.engine.ThemeValidator
+import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
+import com.mysteriouszero.mind.feature.theme.model.ThemePreset
+import com.mysteriouszero.mind.feature.theme.model.ThemeSelectionState
+import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
+import com.mysteriouszero.mind.feature.theme.repository.ThemeRepository
+import com.mysteriouszero.mind.feature.theme.repository.ThemeSerializer
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ThemeSystemTest {
+
+    @Test
+    fun resolverHandlesDualVariantAndSystemModes() {
+        val dracula = BundledThemePresets.Dracula
+        val resLight = ThemeResolver.resolve(dracula, AppearanceMode.LIGHT, systemIsDark = true, BundledThemePresets.Adwaita)
+        assertFalse(resLight.isDark)
+        assertEquals("dracula", resLight.preset.id)
+
+        val resDark = ThemeResolver.resolve(dracula, AppearanceMode.DARK, systemIsDark = false, BundledThemePresets.Adwaita)
+        assertTrue(resDark.isDark)
+        assertEquals("dracula", resDark.preset.id)
+
+        val resSysDark = ThemeResolver.resolve(dracula, AppearanceMode.SYSTEM, systemIsDark = true, BundledThemePresets.Adwaita)
+        assertTrue(resSysDark.isDark)
+
+        val resSysLight = ThemeResolver.resolve(dracula, AppearanceMode.SYSTEM, systemIsDark = false, BundledThemePresets.Adwaita)
+        assertFalse(resSysLight.isDark)
+    }
+
+    @Test
+    fun resolverKeepsDarkOnlyAndLightOnlyPresetsWithoutSwitchingPresets() {
+        val tokyoNight = BundledThemePresets.TokyoNight
+        assertNull(tokyoNight.light)
+        assertNotNull(tokyoNight.dark)
+
+        val resolvedInLightMode = ThemeResolver.resolve(
+            preset = tokyoNight,
+            mode = AppearanceMode.LIGHT,
+            systemIsDark = false,
+            fallbackPreset = BundledThemePresets.Adwaita,
+        )
+        assertEquals("tokyo_night", resolvedInLightMode.preset.id)
+        assertTrue(resolvedInLightMode.isDark)
+
+        val lightOnly = ThemePreset(
+            id = "custom_light_only",
+            name = "Custom Light",
+            light = BundledThemePresets.Adwaita.light,
+            dark = null,
+        )
+        val resolvedInDarkMode = ThemeResolver.resolve(
+            preset = lightOnly,
+            mode = AppearanceMode.DARK,
+            systemIsDark = true,
+            fallbackPreset = BundledThemePresets.Adwaita,
+        )
+        assertEquals("custom_light_only", resolvedInDarkMode.preset.id)
+        assertFalse(resolvedInDarkMode.isDark)
+    }
+
+    @Test
+    fun resolverFallsBackOnlyWhenPresetHasNoVariants() {
+        val invalid = ThemePreset(id = "broken", name = "Broken", light = null, dark = null)
+        val resolved = ThemeResolver.resolve(invalid, AppearanceMode.DARK, systemIsDark = true, BundledThemePresets.Adwaita)
+        assertEquals(BundledThemePresets.Adwaita.id, resolved.preset.id)
+        assertTrue(resolved.isDark)
+    }
+
+    @Test
+    fun validatorRejectsInvalidThemes() {
+        assertTrue(ThemeValidator.validate(ThemePreset(id = "", name = "X", light = BundledThemePresets.Adwaita.light)).isFailure)
+        assertTrue(ThemeValidator.validate(ThemePreset(id = "x", name = " ", light = BundledThemePresets.Adwaita.light)).isFailure)
+        assertTrue(ThemeValidator.validate(ThemePreset(id = "x", name = "X", schemaVersion = 99, light = BundledThemePresets.Adwaita.light)).isFailure)
+        assertTrue(ThemeValidator.validate(ThemePreset(id = "x", name = "X", light = null, dark = null)).isFailure)
+    }
+
+    @Test
+    fun serializerRoundTripsAllBundledPresetsAndRejectsCorruptInputs() {
+        assertEquals(9, BundledThemePresets.all.size)
+        assertTrue(BundledThemePresets.all.any { it.id == BundledThemePresets.Dynamic.id })
+        for (preset in BundledThemePresets.all) {
+            val json = ThemeSerializer.encode(preset)
+            val decoded = ThemeSerializer.decode(json).getOrThrow()
+            assertEquals(preset.id, decoded.id)
+            assertEquals(preset.name, decoded.name)
+            assertEquals(preset.light, decoded.light)
+            assertEquals(preset.dark, decoded.dark)
+        }
+
+        val validJson = ThemeSerializer.encode(BundledThemePresets.TokyoNight)
+        val missingColor = validJson.replace("\"keyword\"", "\"removed_keyword\"")
+        assertTrue(ThemeSerializer.decode(missingColor).isFailure)
+
+        val invalidHex = validJson.replace("#BB9AF7", "#ZZZZZZ")
+        assertTrue(ThemeSerializer.decode(invalidHex).isFailure)
+
+        val unsupportedVersion = validJson.replace("\"schemaVersion\": 1", "\"schemaVersion\": 42")
+        assertTrue(ThemeSerializer.decode(unsupportedVersion).isFailure)
+    }
+
+    @Test
+    fun repositoryProtectsBuiltInsPersistsAcrossRestartsAndHandlesCollisions() = runBlocking {
+        val tempRoot = Files.createTempDirectory("mind_theme_repo_test").toFile()
+        try {
+            val themesDir = File(tempRoot, "themes")
+            val prefsFile = File(tempRoot, "theme_prefs.json")
+            val repo1 = ThemeRepository(themesDir, prefsFile)
+
+            // Built-in protection
+            assertTrue(repo1.saveCustomTheme(BundledThemePresets.Dracula).isFailure)
+            assertTrue(repo1.deleteCustomTheme("dracula").isFailure)
+
+            // Duplicate + save + selection persistence across restart
+            val copy = repo1.duplicatePreset(BundledThemePresets.Nord, "My Nord").getOrThrow()
+            assertFalse(copy.isBuiltIn)
+            repo1.saveSelection(ThemeSelectionState(selectedPresetId = copy.id, appearanceMode = AppearanceMode.DARK))
+
+            // Import with duplicate ID and name of a built-in preset
+            val builtInJson = repo1.exportTheme(BundledThemePresets.Dracula)
+            val imported = repo1.importTheme(builtInJson).getOrThrow()
+            assertFalse(imported.isBuiltIn)
+            assertNotEquals("dracula", imported.id)
+            assertNotEquals("Dracula", imported.name)
+
+            // Simulate app restart with new repository instance
+            val repo2 = ThemeRepository(themesDir, prefsFile)
+            val allAfterRestart = repo2.loadAllPresets()
+            assertTrue(allAfterRestart.any { it.id == copy.id && it.name == "My Nord" })
+            assertTrue(allAfterRestart.any { it.id == imported.id })
+            val selAfterRestart = repo2.loadSelection()
+            assertEquals(copy.id, selAfterRestart.selectedPresetId)
+            assertEquals(AppearanceMode.DARK, selAfterRestart.appearanceMode)
+
+            // Deleting active custom theme falls back to Adwaita
+            val afterDelete = repo2.deleteCustomTheme(copy.id).getOrThrow()
+            assertEquals(ThemeSelectionState.DEFAULT_PRESET_ID, afterDelete.selectedPresetId)
+            assertEquals(ThemeSelectionState.DEFAULT_PRESET_ID, repo2.loadSelection().selectedPresetId)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+}
