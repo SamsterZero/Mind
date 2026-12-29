@@ -1,0 +1,103 @@
+package com.mysteriouszero.mind.feature.theme.engine
+
+import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
+import com.mysteriouszero.mind.feature.theme.model.ResolvedTheme
+import com.mysteriouszero.mind.feature.theme.model.ThemePreset
+import com.mysteriouszero.mind.feature.theme.model.ThemeSelectionState
+import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
+import com.mysteriouszero.mind.feature.theme.repository.ThemeRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Coordinates theme presets, active preset/appearance selection, persistence, and import/export.
+ */
+class ThemeManager(
+    private val repository: ThemeRepository,
+    private val scope: CoroutineScope,
+) {
+    private val _presets = MutableStateFlow(BundledThemePresets.all)
+    val presets: StateFlow<List<ThemePreset>> = _presets.asStateFlow()
+
+    private val _selection = MutableStateFlow(ThemeSelectionState())
+    val selection: StateFlow<ThemeSelectionState> = _selection.asStateFlow()
+
+    init {
+        scope.launch {
+            _presets.value = repository.loadAllPresets()
+            val loadedSelection = repository.loadSelection()
+            val exists = _presets.value.any { it.id == loadedSelection.selectedPresetId }
+            _selection.value = if (exists) {
+                loadedSelection
+            } else {
+                loadedSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID)
+            }
+        }
+    }
+
+    fun resolveActiveTheme(systemIsDark: Boolean): ResolvedTheme {
+        val currentSelection = _selection.value
+        val activePreset = _presets.value.firstOrNull { it.id == currentSelection.selectedPresetId }
+            ?: BundledThemePresets.defaultPreset
+        return ThemeResolver.resolve(
+            preset = activePreset,
+            mode = currentSelection.appearanceMode,
+            systemIsDark = systemIsDark,
+            fallbackPreset = BundledThemePresets.defaultPreset,
+        )
+    }
+
+    fun selectPreset(presetId: String) {
+        if (_presets.value.none { it.id == presetId }) return
+        val updated = _selection.value.copy(selectedPresetId = presetId)
+        _selection.value = updated
+        scope.launch { repository.saveSelection(updated) }
+    }
+
+    fun setAppearanceMode(mode: AppearanceMode) {
+        val updated = _selection.value.copy(appearanceMode = mode)
+        _selection.value = updated
+        scope.launch { repository.saveSelection(updated) }
+    }
+
+    suspend fun saveCustomTheme(preset: ThemePreset, selectAfterSave: Boolean = false): Result<ThemePreset> {
+        val result = repository.saveCustomTheme(preset)
+        if (result.isSuccess) {
+            _presets.value = repository.loadAllPresets()
+            if (selectAfterSave) {
+                selectPreset(result.getOrThrow().id)
+            }
+        }
+        return result
+    }
+
+    suspend fun duplicatePreset(source: ThemePreset, newName: String? = null): Result<ThemePreset> {
+        val result = repository.duplicatePreset(source, newName)
+        if (result.isSuccess) {
+            _presets.value = repository.loadAllPresets()
+        }
+        return result
+    }
+
+    suspend fun deleteCustomTheme(id: String): Result<Unit> {
+        val result = repository.deleteCustomTheme(id)
+        if (result.isSuccess) {
+            _presets.value = repository.loadAllPresets()
+            _selection.value = result.getOrThrow()
+        }
+        return result.map { }
+    }
+
+    suspend fun importTheme(jsonText: String): Result<ThemePreset> {
+        val result = repository.importTheme(jsonText)
+        if (result.isSuccess) {
+            _presets.value = repository.loadAllPresets()
+        }
+        return result
+    }
+
+    fun exportTheme(preset: ThemePreset): String = repository.exportTheme(preset)
+}
