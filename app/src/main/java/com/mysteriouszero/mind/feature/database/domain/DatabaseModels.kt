@@ -8,6 +8,8 @@ data class DatabaseConnectionInfo(
     val displayName: String,
     val path: String,
     val isInMemory: Boolean = false,
+    val engineId: String = "sqlite",
+    val isRemote: Boolean = false,
 )
 
 sealed interface SqlParameterValue {
@@ -97,6 +99,9 @@ interface SqlExecutor : DatabaseExecutor {
     override suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo = when (config) {
         is ConnectionConfig.LocalFile -> openOrCreateDatabase(config.file, config.displayNameOverride)
         is ConnectionConfig.InMemory -> openInMemory(config.name)
+        is ConnectionConfig.Remote -> throw UnsupportedOperationException(
+            "${engine.displayName} does not support remote server connections.",
+        )
     }
 
     suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo

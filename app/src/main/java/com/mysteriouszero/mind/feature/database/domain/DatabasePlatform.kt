@@ -17,6 +17,8 @@ data class DatabaseEngine(
     val displayName: String,
     val category: DatabaseCategory,
     val defaultQueryLanguage: String,
+    val defaultPort: Int? = null,
+    val supportsRemoteConnections: Boolean = false,
 )
 
 data class DatabaseCapabilities(
@@ -34,6 +36,14 @@ data class DatabaseCapabilities(
     val supportsMaintenance: Boolean = false,
 )
 
+enum class TlsMode {
+    DISABLE,
+    PREFER,
+    REQUIRE,
+    VERIFY_CA,
+    VERIFY_FULL,
+}
+
 sealed interface ConnectionConfig {
     val engineId: String
 
@@ -46,6 +56,17 @@ sealed interface ConnectionConfig {
     data class InMemory(
         override val engineId: String,
         val name: String = ":memory:",
+    ) : ConnectionConfig
+
+    data class Remote(
+        override val engineId: String,
+        val host: String,
+        val port: Int,
+        val database: String,
+        val username: String,
+        val password: String,
+        val tlsMode: TlsMode = TlsMode.PREFER,
+        val displayNameOverride: String? = null,
     ) : ConnectionConfig
 }
 

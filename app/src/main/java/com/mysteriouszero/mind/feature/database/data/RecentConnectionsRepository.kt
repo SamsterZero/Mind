@@ -60,6 +60,12 @@ class RecentConnectionsRepository(
                     uriString = map["uriString"] as? String ?: return@mapNotNull null,
                     engineId = map["engineId"] as? String ?: "sqlite",
                     lastOpenedMillis = (map["lastOpenedMillis"] as? Number)?.toLong() ?: 0L,
+                    isRemote = map["isRemote"] as? Boolean ?: false,
+                    host = map["host"] as? String,
+                    port = (map["port"] as? Number)?.toInt(),
+                    databaseName = map["databaseName"] as? String,
+                    username = map["username"] as? String,
+                    tlsMode = map["tlsMode"] as? String,
                 )
             }
         }.getOrDefault(emptyList())
@@ -74,6 +80,12 @@ class RecentConnectionsRepository(
                 "uriString" to entry.uriString,
                 "engineId" to entry.engineId,
                 "lastOpenedMillis" to entry.lastOpenedMillis,
+                "isRemote" to entry.isRemote,
+                "host" to entry.host,
+                "port" to entry.port,
+                "databaseName" to entry.databaseName,
+                "username" to entry.username,
+                "tlsMode" to entry.tlsMode,
             )
         }
         val tmp = File(storageDir, "${file.name}.tmp")
