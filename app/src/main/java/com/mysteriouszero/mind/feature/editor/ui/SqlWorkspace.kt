@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.editor.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -345,6 +346,14 @@ fun SqlWorkspace(
 
     LaunchedEffect(activeEngine.id) {
         editorViewModel.setDialectEngine(activeEngine.id)
+    }
+
+    BackHandler(enabled = isFindVisible) {
+        editorViewModel.closeFind()
+    }
+
+    BackHandler(enabled = isResultsVisible && !isFindVisible) {
+        databaseViewModel.dismissResults()
     }
 
     LaunchedEffect(activeConnection) {
