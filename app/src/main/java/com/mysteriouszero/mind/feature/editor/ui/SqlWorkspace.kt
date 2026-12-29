@@ -339,6 +339,14 @@ fun SqlWorkspace(
         }
     }
 
+    LaunchedEffect(connectionError, showWelcome, activeConnection) {
+        val error = connectionError
+        if (error != null && (!showWelcome || activeConnection != null)) {
+            snackbarHostState.showSnackbar(error)
+            databaseViewModel.clearConnectionError()
+        }
+    }
+
     if (showWelcome && activeConnection == null) {
         WelcomeScreen(
             recentConnections = recentConnections,

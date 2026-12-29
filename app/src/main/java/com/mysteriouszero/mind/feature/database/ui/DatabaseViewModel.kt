@@ -314,6 +314,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val sqlite = activeExecutor as? SqliteExecutor ?: return
+        _connectionError.value = null
         viewModelScope.launch {
             val resolver = getApplication<Application>().contentResolver
             val bytesResult = withContext(Dispatchers.IO) {
@@ -330,9 +331,14 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
             restoreResult.onFailure { err ->
                 _connectionError.value = err.message ?: "Restore failed."
             }.onSuccess {
-                syncActiveDatabaseToFileInternal()
+                val syncResult = syncActiveDatabaseToFileInternal()
                 session.refreshSchema()
                 session.loadMaintenanceTools()
+                syncResult.onFailure { err ->
+                    _connectionError.value = err.message
+                        ?.let { "Database restored locally, but syncing to the external file failed: $it" }
+                        ?: "Database restored locally, but syncing to the external file failed."
+                }
             }
         }
     }
