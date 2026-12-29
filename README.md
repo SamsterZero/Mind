@@ -24,6 +24,7 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 - **Interactive ER Diagrams (ERD):** Capability-gated `ErdDiagramSheet` (`DatabaseDiagramProvider` + pure-Kotlin `ErdLayoutEngine` + `ErdLayoutRepository`) with crow's-foot notation (`1:1`, `1:N`, `N:M` junction detection, optional vs mandatory participation, self-referencing loops), draggable entities with per-connection persisted positions, pinch/wheel zoom, pan, fit-to-screen, and auto/reset layout
 - **Query History & Saved Queries:** Searchable `QueryLibrarySheet` with per-connection filtering, automatic execution history (`QueryLibraryRepository`), and reusable saved query bookmarks
 - **CSV / JSON Import & Export:** Strict RFC 4180 CSV and RFC 8259 JSON export/import (`DataExchange` + `JsonCodec`) with explicit NULL/atomicity policies and lossless BLOB round-tripping, rejecting inconsistent row widths, malformed quoting, and unescaped JSON control characters
+- **Settings & Custom Theme Management:** `ThemeSettingsScreen`, `ThemeManagerScreen`, and `ThemeEditorScreen` with 9 built-in presets (**Adwaita**, **Dynamic (Material You)**, **Dracula**, **Nord**, **Tokyo Night**, **Catppuccin**, **GitHub**, **Solarized**, **Monokai**), independent Light/Dark variants, 44 live color tokens (including SQL syntax highlighting, Data Browser, and ERD), and versioned JSON import/export (`ThemeSerializer`)
 
 ## Tech Stack
 
@@ -69,6 +70,7 @@ Pull requests to `main` and pushes to `main` / `feat/**` are validated by [Andro
 - [Wiki Home](docs/wiki/Home.md)
 - [Editor Architecture](docs/wiki/Editor-Architecture.md)
 - [Database Execution](docs/wiki/Database-Execution.md)
+- [Theme System](docs/wiki/Theme-System.md)
 - [Keyboard Shortcuts](docs/wiki/Keyboard-Shortcuts.md)
 - [ADR 0001: Editor Architecture](docs/adr/0001-editor-architecture.md)
 - [ADR 0002: Draft Persistence & Background Lexing](docs/adr/0002-draft-persistence-and-background-lexing.md)
