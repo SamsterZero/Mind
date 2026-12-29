@@ -9,6 +9,7 @@ import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -96,6 +97,22 @@ class MainActivity : ComponentActivity() {
             var settingsRoute by remember { mutableStateOf(SettingsRoute.NONE) }
             var editingDraft by remember { mutableStateOf<ThemePreset?>(null) }
             var pendingExportPreset by remember { mutableStateOf<ThemePreset?>(null) }
+
+            BackHandler(enabled = settingsRoute != SettingsRoute.NONE) {
+                when (settingsRoute) {
+                    SettingsRoute.THEME_EDITOR -> {
+                        editingDraft = null
+                        settingsRoute = SettingsRoute.THEME_MANAGER
+                    }
+                    SettingsRoute.THEME_MANAGER -> {
+                        settingsRoute = SettingsRoute.SETTINGS
+                    }
+                    SettingsRoute.SETTINGS -> {
+                        settingsRoute = SettingsRoute.NONE
+                    }
+                    SettingsRoute.NONE -> Unit
+                }
+            }
 
             val importThemeLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument(),
