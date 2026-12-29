@@ -169,23 +169,27 @@ class SqliteExecutor(
                 probe.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() }
                 probe.close()
 
-                currentDb.close()
-                database = null
-
-                if (backupFile.exists()) backupFile.delete()
-                if (targetFile.exists()) {
-                    targetFile.copyTo(backupFile, overwrite = true)
-                }
-                File("${targetFile.absolutePath}-wal").delete()
-                File("${targetFile.absolutePath}-shm").delete()
-                File("${targetFile.absolutePath}-journal").delete()
-
+                var backupCreated = false
+                var restoredSuccessfully = false
                 try {
+                    currentDb.close()
+                    database = null
+
+                    if (backupFile.exists()) backupFile.delete()
+                    if (targetFile.exists()) {
+                        targetFile.copyTo(backupFile, overwrite = true)
+                        backupCreated = true
+                    }
+                    File("${targetFile.absolutePath}-wal").delete()
+                    File("${targetFile.absolutePath}-shm").delete()
+                    File("${targetFile.absolutePath}-journal").delete()
+
                     stagedFile.copyTo(targetFile, overwrite = true)
                     stagedFile.delete()
                     val reopened = SQLiteDatabase.openOrCreateDatabase(targetFile, null)
                     reopened.setForeignKeyConstraintsEnabled(true)
                     database = reopened
+                    restoredSuccessfully = true
                     backupFile.delete()
                     val info = DatabaseConnectionInfo(
                         id = targetFile.absolutePath,
@@ -197,17 +201,18 @@ class SqliteExecutor(
                     )
                     _activeConnection.value = info
                     info
-                } catch (e: Exception) {
-                    if (backupFile.exists()) {
-                        backupFile.copyTo(targetFile, overwrite = true)
-                        backupFile.delete()
+                } finally {
+                    if (!restoredSuccessfully && database == null) {
+                        if (backupCreated && backupFile.exists()) {
+                            backupFile.copyTo(targetFile, overwrite = true)
+                            backupFile.delete()
+                        }
+                        File("${targetFile.absolutePath}-wal").delete()
+                        File("${targetFile.absolutePath}-shm").delete()
+                        val recovered = SQLiteDatabase.openOrCreateDatabase(targetFile, null)
+                        recovered.setForeignKeyConstraintsEnabled(true)
+                        database = recovered
                     }
-                    File("${targetFile.absolutePath}-wal").delete()
-                    File("${targetFile.absolutePath}-shm").delete()
-                    val recovered = SQLiteDatabase.openOrCreateDatabase(targetFile, null)
-                    recovered.setForeignKeyConstraintsEnabled(true)
-                    database = recovered
-                    throw e
                 }
             }.onFailure {
                 stagedFile.delete()

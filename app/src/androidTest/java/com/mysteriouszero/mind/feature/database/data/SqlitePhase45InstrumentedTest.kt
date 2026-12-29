@@ -162,4 +162,40 @@ class SqlitePhase45InstrumentedTest {
             File("${dbFile.absolutePath}-shm").delete()
         }
     }
+
+    @Test
+    fun restoreFailureAfterCloseReopensOriginalDatabase() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbFile = File(context.cacheDir, "phase45_restore_post_close_fail.db")
+        val backupDir = File(dbFile.parentFile, "${dbFile.name}.restore.bak")
+        dbFile.delete()
+        backupDir.deleteRecursively()
+        val executor = SqliteExecutor()
+
+        try {
+            executor.openOrCreateDatabase(dbFile)
+            executor.executeScript("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes (id, body) VALUES (1, 'v1');")
+            val validBackupBytes = executor.checkpointAndReadBytes().getOrThrow()
+
+            executor.executeScript("UPDATE notes SET body = 'v2';")
+
+            // Simulate a failure after currentDb.close() by blocking backupFile creation with a non-empty directory.
+            backupDir.mkdirs()
+            File(backupDir, "blocker").writeText("block")
+
+            val failedRestore = executor.restoreFromBytes(validBackupBytes)
+            assertTrue("Expected restore to fail when backup copy fails", failedRestore.isFailure)
+
+            // Even though the connection was closed before the failure, the original DB must be reopened and intact.
+            val afterFailure = executor.executeScript("SELECT body FROM notes WHERE id = 1;")
+            val rows = afterFailure.primaryResult as QueryResult.Rows
+            assertEquals("v2", rows.rows[0][0].displayText())
+        } finally {
+            executor.close()
+            backupDir.deleteRecursively()
+            dbFile.delete()
+            File("${dbFile.absolutePath}-wal").delete()
+            File("${dbFile.absolutePath}-shm").delete()
+        }
+    }
 }
