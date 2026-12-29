@@ -113,7 +113,13 @@ object ErdLayoutEngine {
         for (node in diagram.tables) {
             val saved = savedPositions[node.entityId]
             if (saved != null) {
-                val clamped = clampPosition(saved)
+                val clamped = clampPosition(
+                    saved,
+                    minX = WORKSPACE_MIN_BOUND,
+                    minY = WORKSPACE_MIN_BOUND,
+                    maxX = WORKSPACE_MAX_BOUND,
+                    maxY = WORKSPACE_MAX_BOUND,
+                )
                 result[node.entityId] = clamped
                 maxBottom = maxOf(maxBottom, clamped.y + estimateNodeHeight(node, metrics))
             } else {
@@ -236,6 +242,9 @@ object ErdLayoutEngine {
         val panY = (viewportHeight - scaledH) / 2f - minY * scale
         return ErdViewportTransform(scale = scale, panX = panX, panY = panY)
     }
+
+    const val WORKSPACE_MIN_BOUND = -4000f
+    const val WORKSPACE_MAX_BOUND = 8000f
 
     fun clampPosition(
         point: ErdPoint,
