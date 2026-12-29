@@ -541,6 +541,10 @@ fun ErdDiagramView(
                                                             x = current.x + totalDelta.x,
                                                             y = current.y + totalDelta.y,
                                                         ),
+                                                        minX = ErdLayoutEngine.WORKSPACE_MIN_BOUND,
+                                                        minY = ErdLayoutEngine.WORKSPACE_MIN_BOUND,
+                                                        maxX = ErdLayoutEngine.WORKSPACE_MAX_BOUND,
+                                                        maxY = ErdLayoutEngine.WORKSPACE_MAX_BOUND,
                                                     )
                                                     positions = positions.toMutableMap().apply {
                                                         put(node.entityId, updated)
@@ -557,6 +561,10 @@ fun ErdDiagramView(
                                                                 x = current.x + delta.x,
                                                                 y = current.y + delta.y,
                                                             ),
+                                                            minX = ErdLayoutEngine.WORKSPACE_MIN_BOUND,
+                                                            minY = ErdLayoutEngine.WORKSPACE_MIN_BOUND,
+                                                            maxX = ErdLayoutEngine.WORKSPACE_MAX_BOUND,
+                                                            maxY = ErdLayoutEngine.WORKSPACE_MAX_BOUND,
                                                         )
                                                         positions = positions.toMutableMap().apply {
                                                             put(node.entityId, updated)

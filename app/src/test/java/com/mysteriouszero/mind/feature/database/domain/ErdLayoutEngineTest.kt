@@ -294,4 +294,20 @@ class ErdLayoutEngineTest {
         val distinctMidXs = routes.map { it.waypoints[1].x }.toSet()
         assertEquals(3, distinctMidXs.size)
     }
+
+    @Test
+    fun `reconcilePositions preserves negative coordinates within workspace bounds`() {
+        val users = tableNode("users", DatabaseObjectField("id", "INTEGER", isPrimaryKey = true))
+        val orders = tableNode("orders", DatabaseObjectField("id", "INTEGER", isPrimaryKey = true))
+        val diagram = SchemaDiagram(tables = listOf(users, orders), relationships = emptyList())
+        val saved = mapOf(
+            users.entityId to ErdPoint(-120f, -180f),
+            orders.entityId to ErdPoint(420f, -60f),
+        )
+
+        val reconciled = ErdLayoutEngine.reconcilePositions(diagram, saved, metrics)
+
+        assertEquals(ErdPoint(-120f, -180f), reconciled[users.entityId])
+        assertEquals(ErdPoint(420f, -60f), reconciled[orders.entityId])
+    }
 }
