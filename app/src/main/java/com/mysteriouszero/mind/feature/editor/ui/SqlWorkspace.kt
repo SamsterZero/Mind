@@ -412,7 +412,6 @@ fun SqlWorkspace(
                         }
                         EditorStatusSubtitle(
                             cursorPositionFlow = editorViewModel.cursorPosition,
-                            highlightSnapshotState = highlightSnapshotState,
                         )
                     }
                 },
@@ -974,13 +973,10 @@ private fun FindReplaceBar(
 @Composable
 private fun EditorStatusSubtitle(
     cursorPositionFlow: StateFlow<TextPosition>,
-    highlightSnapshotState: State<HighlightSnapshot>,
 ) {
     val cursorPos by cursorPositionFlow.collectAsState()
-    val stats = highlightSnapshotState.value.stats
     Text(
-        text = "Ln ${cursorPos.line + 1}, Col ${cursorPos.column + 1} • " +
-            "${stats.linesRelexed}/${stats.totalLines} lines lexed",
+        text = "Ln ${cursorPos.line + 1}, Col ${cursorPos.column + 1}",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
