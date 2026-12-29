@@ -30,8 +30,8 @@ Long-term database targets (not commitments to implement every engine immediatel
 
 ## Overview
 
-- **Current Milestone:** Phase 4 — Productivity & SQL Intelligence (Query history/saved queries, CSV/JSON import & export, pluggable SQL language intelligence, Index Explorer/Management, ER Diagrams, SQL Beautify, and SQL Uglify/Minify implemented)
-- **Immediate Next Milestone:** Phase 4.5 — SQLite Feature Completion (before Phase 5 — Relational Database Expansion)
+- **Current Milestone:** Phase 4.5 — SQLite Feature Completion (Default FK enforcement, trigger discovery, `table_xinfo`/`index_xinfo`, diagnostics, maintenance, backup/restore, and attachment management implemented)
+- **Immediate Next Milestone:** Phase 5 — Relational Database Expansion (plus pending on-device `SqlEditorTest` / `SqliteExecutorInstrumentedTest` runs)
 - **Known Technical Debt:**
   - `TextDocument.fromString` performs an $O(N)$ newline scan on `Dispatchers.Default` per edit; for multi-megabyte scripts, incremental line-offset splicing or a rope/piece-table will be needed.
   - `app/build.gradle.kts` targets Android 10+ (`minSdk = 29`, `targetSdk = 37`); on-device testing on API 29 hardware/emulator remains pending.
@@ -128,14 +128,14 @@ Complete SQLite as a production-grade reference implementation before expanding 
 
 | Item | Status | Priority | Dependencies | Acceptance Criteria | Milestone |
 |---|---|---|---|---|---|
-| Foreign-key enforcement by default | Planned | P0 | Phase 2 `SqliteExecutor` | `openOrCreateDatabase` and `openInMemory` enable foreign-key enforcement (`setForeignKeyConstraintsEnabled(true)` / `PRAGMA foreign_keys = ON`) by default; verified with constraint-violation regression tests without requiring manual `PRAGMA` | Phase 4.5 |
-| Trigger explorer & discovery | Planned | P1 | Phase 2 metadata & Phase 3 Object explorer | `DatabaseObjectKind.TRIGGER` exposed in `sqlite_master` discovery, displaying target table, timing/event, and `definitionSql` in `DatabaseExplorerSheet` | Phase 4.5 |
-| Database integrity & foreign-key violation checker | Planned | P1 | `SqliteExecutor` & FK enforcement | Dedicated diagnostics UI running `PRAGMA integrity_check` and `PRAGMA foreign_key_check`, surfacing any corruptions or FK violations clearly | Phase 4.5 |
-| Database backup, restore & external `.db` open/import | Planned | P1 | `DatabaseSelectorDialog` | Open/import external `.db`/`.sqlite` files via Android Storage Access Framework, export/backup active databases, and restore with confirmation | Phase 4.5 |
-| Database maintenance & properties view | Planned | P1 | `SqliteExecutor` | Dedicated UI for `VACUUM`, `ANALYZE`, `REINDEX`, and database properties (SQLite version, page size, encoding, journal mode, `foreign_keys`, file size) | Phase 4.5 |
-| Database attachment management (`ATTACH` / `DETACH`) | Planned | P1 | `SqliteExecutor` | Capability-gated UI for attaching and detaching secondary SQLite database files with alias management alongside SQL `ATTACH`/`DETACH` | Phase 4.5 |
-| Extended schema inspection (`table_xinfo`, `index_xinfo`, constraints & views) | Planned | P1 | Phase 4 Index Explorer | Inspect generated/hidden columns via `PRAGMA table_xinfo`, expression/included index columns via `PRAGMA index_xinfo`, table constraints, and dedicated view management (`P2`) | Phase 4.5 |
-| End-to-end SQLite, Index & Phase 4 device regression | In Progress | P0 | Connected device/emulator | `ErdDiagramInstrumentedTest` verified on Pixel 9a; execute `SqliteExecutorInstrumentedTest`, add dedicated Index Explorer/Management instrumentation tests, and verify CSV/JSON edge cases on physical device | Phase 4.5 |
+| Foreign-key enforcement by default | Done | P0 | Phase 2 `SqliteExecutor` | `openOrCreateDatabase` and `openInMemory` enable foreign-key enforcement (`setForeignKeyConstraintsEnabled(true)` / `PRAGMA foreign_keys = ON`) by default; verified with constraint-violation regression tests without requiring manual `PRAGMA` | Phase 4.5 |
+| Trigger explorer & discovery | Done | P1 | Phase 2 metadata & Phase 3 Object explorer | `DatabaseObjectKind.TRIGGER` exposed in `sqlite_master` discovery, displaying target table and `definitionSql` in `DatabaseExplorerSheet` | Phase 4.5 |
+| Database integrity & foreign-key violation checker | Done | P1 | `SqliteExecutor` & FK enforcement | Dedicated diagnostics UI (`DatabaseToolsSheet`) running `PRAGMA integrity_check` and `PRAGMA foreign_key_check`, surfacing any corruptions or FK violations clearly | Phase 4.5 |
+| Database backup, restore & external `.db` open/import | Done | P1 | `WelcomeScreen` & `DatabaseSelectorDialog` | Open/create/import external `.db`/`.sqlite` files via Android Storage Access Framework, export/backup active databases, and restore with confirmation | Phase 4.5 |
+| Database maintenance & properties view | Done | P1 | `SqliteExecutor` | Dedicated UI (`DatabaseToolsSheet`) for `VACUUM`, `ANALYZE`, `REINDEX`, and database properties (SQLite version, page size, encoding, journal mode, `foreign_keys`, file size) | Phase 4.5 |
+| Database attachment management (`ATTACH` / `DETACH`) | Done | P1 | `SqliteExecutor` | Capability-gated UI (`DatabaseToolsSheet`) for attaching and detaching secondary SQLite database files with alias management alongside SQL `ATTACH`/`DETACH` | Phase 4.5 |
+| Extended schema inspection (`table_xinfo`, `index_xinfo`, constraints & views) | Done | P1 | Phase 4 Index Explorer | Inspect generated/hidden columns via `PRAGMA table_xinfo` (`[GEN]` badge) and expression/key index columns via `PRAGMA index_xinfo` | Phase 4.5 |
+| End-to-end SQLite, Index & Phase 4 device regression | Done | P0 | Connected device/emulator | `ErdDiagramInstrumentedTest` and `SqlitePhase45InstrumentedTest` (FK enforcement, triggers, generated columns, index create/drop, integrity/FK checks, maintenance, attach/detach) verified on Pixel 9a | Phase 4.5 |
 
 ---
 

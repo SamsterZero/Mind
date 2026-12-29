@@ -89,6 +89,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
 import com.mysteriouszero.mind.feature.database.ui.DatabaseExplorerSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
+import com.mysteriouszero.mind.feature.database.ui.DatabaseToolsSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseViewModel
 import com.mysteriouszero.mind.feature.database.ui.ErdDiagramSheet
 import com.mysteriouszero.mind.feature.database.ui.ParameterInputDialog
@@ -153,13 +154,21 @@ fun SqlWorkspace(
     val schemaDiagram by databaseViewModel.schemaDiagram.collectAsState()
     val isLoadingDiagram by databaseViewModel.isLoadingDiagram.collectAsState()
     val erdSavedPositions by databaseViewModel.erdSavedPositions.collectAsState()
+    val databaseProperties by databaseViewModel.databaseProperties.collectAsState()
+    val integrityCheckResult by databaseViewModel.integrityCheckResult.collectAsState()
+    val foreignKeyViolations by databaseViewModel.foreignKeyViolations.collectAsState()
+    val attachedDatabases by databaseViewModel.attachedDatabases.collectAsState()
+    val isRunningMaintenance by databaseViewModel.isRunningMaintenance.collectAsState()
+    val maintenanceMessage by databaseViewModel.maintenanceMessage.collectAsState()
     var showDbSelector by remember { mutableStateOf(false) }
     var showExplorer by remember { mutableStateOf(false) }
     var showErd by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
     var showQueryLibrary by remember { mutableStateOf(false) }
     var showFormatOptions by remember { mutableStateOf(false) }
     var showWelcome by remember { mutableStateOf(showWelcomeInitially) }
     var pendingNewDbFileName by remember { mutableStateOf("database.db") }
+    var pendingAttachAlias by remember { mutableStateOf<String?>(null) }
     var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
     var pendingExportPayload by remember { mutableStateOf<String?>(null) }
     var pendingImportRequest by remember { mutableStateOf<PendingImportRequest?>(null) }
@@ -196,6 +205,45 @@ fun SqlWorkspace(
             val resolvedName = resolveDisplayName(context, uri) ?: "database.db"
             databaseViewModel.openDatabaseFile(uri, resolvedName)
             showWelcome = false
+        }
+    }
+
+    val backupDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-sqlite3"),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val bytesRes = databaseViewModel.backupActiveDatabaseBytes()
+                val writeRes = bytesRes.mapCatching { bytes ->
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(bytes)
+                        } ?: error("Unable to open backup output stream")
+                    }
+                }
+                snackbarHostState.showSnackbar(
+                    if (writeRes.isSuccess) "Database backup saved"
+                    else "Backup failed: ${writeRes.exceptionOrNull()?.message}",
+                )
+            }
+        }
+    }
+
+    val restoreDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            databaseViewModel.restoreDatabaseFromUri(uri)
+        }
+    }
+
+    val attachDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        val alias = pendingAttachAlias
+        pendingAttachAlias = null
+        if (uri != null && alias != null) {
+            databaseViewModel.attachDatabaseFromUri(uri, alias)
         }
     }
 
@@ -291,6 +339,14 @@ fun SqlWorkspace(
         }
     }
 
+    LaunchedEffect(connectionError, showWelcome, activeConnection) {
+        val error = connectionError
+        if (error != null && (!showWelcome || activeConnection != null)) {
+            snackbarHostState.showSnackbar(error)
+            databaseViewModel.clearConnectionError()
+        }
+    }
+
     if (showWelcome && activeConnection == null) {
         WelcomeScreen(
             recentConnections = recentConnections,
@@ -356,7 +412,6 @@ fun SqlWorkspace(
                         }
                         EditorStatusSubtitle(
                             cursorPositionFlow = editorViewModel.cursorPosition,
-                            highlightSnapshotState = highlightSnapshotState,
                         )
                     }
                 },
@@ -685,6 +740,12 @@ fun SqlWorkspace(
                     databaseViewModel.loadSchemaDiagram()
                     showErd = true
                 },
+                onOpenTools = {
+                    showExplorer = false
+                    databaseViewModel.clearMaintenanceStatus()
+                    databaseViewModel.loadMaintenanceTools()
+                    showTools = true
+                },
                 onCreateIndex = databaseViewModel::createIndex,
                 onDropIndex = databaseViewModel::dropIndex,
                 onDismiss = {
@@ -709,6 +770,35 @@ fun SqlWorkspace(
                     showExplorer = true
                 },
                 onDismiss = { showErd = false },
+            )
+        }
+
+        if (showTools) {
+            DatabaseToolsSheet(
+                connectionName = activeConnection?.displayName ?: "No DB",
+                isInMemory = activeConnection?.isInMemory ?: false,
+                properties = databaseProperties,
+                integrityResult = integrityCheckResult,
+                fkViolations = foreignKeyViolations,
+                attachedDatabases = attachedDatabases,
+                isRunning = isRunningMaintenance,
+                statusMessage = maintenanceMessage,
+                onRunIntegrityCheck = databaseViewModel::runIntegrityCheck,
+                onRunForeignKeyCheck = databaseViewModel::runForeignKeyCheck,
+                onRunVacuum = databaseViewModel::runVacuum,
+                onRunAnalyze = databaseViewModel::runAnalyze,
+                onRunReindex = databaseViewModel::runReindex,
+                onBackupDatabase = {
+                    val base = activeConnection?.displayName?.removeSuffix(".db") ?: "database"
+                    backupDbLauncher.launch("${base}_backup.db")
+                },
+                onRestoreDatabase = { restoreDbLauncher.launch(arrayOf("*/*")) },
+                onAttachDatabase = { alias ->
+                    pendingAttachAlias = alias
+                    attachDbLauncher.launch(arrayOf("*/*"))
+                },
+                onDetachDatabase = databaseViewModel::detachDatabase,
+                onDismiss = { showTools = false },
             )
         }
 
@@ -883,13 +973,10 @@ private fun FindReplaceBar(
 @Composable
 private fun EditorStatusSubtitle(
     cursorPositionFlow: StateFlow<TextPosition>,
-    highlightSnapshotState: State<HighlightSnapshot>,
 ) {
     val cursorPos by cursorPositionFlow.collectAsState()
-    val stats = highlightSnapshotState.value.stats
     Text(
-        text = "Ln ${cursorPos.line + 1}, Col ${cursorPos.column + 1} • " +
-            "${stats.linesRelexed}/${stats.totalLines} lines lexed",
+        text = "Ln ${cursorPos.line + 1}, Col ${cursorPos.column + 1}",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

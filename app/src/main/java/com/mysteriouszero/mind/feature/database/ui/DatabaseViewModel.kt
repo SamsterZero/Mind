@@ -10,6 +10,7 @@ import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.data.RecentConnectionsRepository
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.data.SqliteExecutor
+import com.mysteriouszero.mind.feature.database.domain.AttachedDatabaseInfo
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
@@ -22,8 +23,11 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
+import com.mysteriouszero.mind.feature.database.domain.DatabaseProperties
 import com.mysteriouszero.mind.feature.database.domain.ErdPoint
+import com.mysteriouszero.mind.feature.database.domain.ForeignKeyViolation
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
+import com.mysteriouszero.mind.feature.database.domain.IntegrityCheckResult
 import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
@@ -104,6 +108,12 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     val schemaDiagram: StateFlow<SchemaDiagram?> get() = session.schemaDiagram
     val isLoadingDiagram: StateFlow<Boolean> get() = session.isLoadingDiagram
     val erdSavedPositions: StateFlow<Map<String, ErdPoint>> get() = session.erdSavedPositions
+    val databaseProperties: StateFlow<DatabaseProperties?> get() = session.databaseProperties
+    val integrityCheckResult: StateFlow<IntegrityCheckResult?> get() = session.integrityCheckResult
+    val foreignKeyViolations: StateFlow<List<ForeignKeyViolation>?> get() = session.foreignKeyViolations
+    val attachedDatabases: StateFlow<List<AttachedDatabaseInfo>> get() = session.attachedDatabases
+    val isRunningMaintenance: StateFlow<Boolean> get() = session.isRunningMaintenance
+    val maintenanceMessage: StateFlow<String?> get() = session.maintenanceMessage
 
     fun runSql(fullText: CharSequence, selectionStart: Int, selectionEnd: Int) =
         session.runSql(fullText, selectionStart, selectionEnd)
@@ -282,6 +292,78 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun resetErdLayout() = session.resetErdLayout()
     fun createIndex(request: CreateIndexRequest) = session.createIndex(request)
     fun dropIndex(indexName: String) = session.dropIndex(indexName)
+    fun loadMaintenanceTools() = session.loadMaintenanceTools()
+    fun runIntegrityCheck() = session.runIntegrityCheck()
+    fun runForeignKeyCheck() = session.runForeignKeyCheck()
+    fun runVacuum() = session.runVacuum()
+    fun runAnalyze() = session.runAnalyze()
+    fun runReindex() = session.runReindex()
+    fun detachDatabase(alias: String) = session.detachDatabase(alias)
+    fun clearMaintenanceStatus() = session.clearMaintenanceStatus()
+
+    suspend fun backupActiveDatabaseBytes(): Result<ByteArray> {
+        val sqlite = activeExecutor as? SqliteExecutor
+            ?: return Result.failure(IllegalStateException("Backup is only supported for SQLite."))
+        return sqlite.checkpointAndReadBytes()
+    }
+
+    fun restoreDatabaseFromUri(uri: Uri) {
+        val active = activeConnection.value ?: return
+        if (active.isInMemory) {
+            _connectionError.value = "Cannot restore over an in-memory database; open or create a .db file first."
+            return
+        }
+        val sqlite = activeExecutor as? SqliteExecutor ?: return
+        _connectionError.value = null
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            val bytesResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    resolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Unable to read backup file.")
+                }
+            }
+            val bytes = bytesResult.getOrElse { err ->
+                _connectionError.value = err.message ?: "Restore failed."
+                return@launch
+            }
+            val restoreResult = sqlite.restoreFromBytes(bytes, active.displayName)
+            restoreResult.onFailure { err ->
+                _connectionError.value = err.message ?: "Restore failed."
+            }.onSuccess {
+                val syncResult = syncActiveDatabaseToFileInternal()
+                session.refreshSchema()
+                session.loadMaintenanceTools()
+                syncResult.onFailure { err ->
+                    _connectionError.value = err.message
+                        ?.let { "Database restored locally, but syncing to the external file failed: $it" }
+                        ?: "Database restored locally, but syncing to the external file failed."
+                }
+            }
+        }
+    }
+
+    fun attachDatabaseFromUri(uri: Uri, alias: String) {
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            val attachMirror = File(mirrorsDir, "attach_${alias.replace(Regex("[^A-Za-z0-9_]"), "_")}.db")
+            val copyResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
+                    resolver.openInputStream(uri)?.use { input ->
+                        attachMirror.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: error("Unable to read attached database file.")
+                }
+            }
+            if (copyResult.isFailure) {
+                _connectionError.value = copyResult.exceptionOrNull()?.message ?: "Attach failed."
+                return@launch
+            }
+            session.attachDatabaseFile(attachMirror, alias)
+        }
+    }
 
     override fun onCleared() {
         session.cancelExecution()

@@ -31,6 +31,7 @@ data class DatabaseCapabilities(
     val supportsIndexInspection: Boolean = false,
     val supportsIndexManagement: Boolean = false,
     val supportsSchemaDiagram: Boolean = false,
+    val supportsMaintenance: Boolean = false,
 )
 
 sealed interface ConnectionConfig {
@@ -52,6 +53,7 @@ enum class DatabaseObjectKind {
     TABLE,
     VIEW,
     INDEX,
+    TRIGGER,
     COLLECTION,
     KEYSPACE,
     OTHER,
@@ -72,6 +74,8 @@ data class DatabaseObjectField(
     val nullable: Boolean = true,
     val isPrimaryKey: Boolean = false,
     val defaultValue: String? = null,
+    val isGenerated: Boolean = false,
+    val isHidden: Boolean = false,
 )
 
 data class DatabaseObjectDetails(
@@ -167,6 +171,45 @@ data class SchemaDiagram(
  */
 interface DatabaseDiagramProvider {
     suspend fun loadSchemaDiagram(): SchemaDiagram
+}
+
+data class IntegrityCheckResult(
+    val isOk: Boolean,
+    val messages: List<String>,
+)
+
+data class ForeignKeyViolation(
+    val table: String,
+    val rowId: Long,
+    val parentTable: String,
+    val fkIndex: Int,
+)
+
+data class DatabaseProperties(
+    val engineVersion: String,
+    val details: Map<String, String>,
+)
+
+data class AttachedDatabaseInfo(
+    val seq: Int,
+    val name: String,
+    val file: String,
+)
+
+/**
+ * Optional capability interface for database diagnostics, maintenance,
+ * properties inspection, and attachment management.
+ */
+interface DatabaseMaintenanceProvider {
+    suspend fun checkIntegrity(): IntegrityCheckResult
+    suspend fun checkForeignKeys(): List<ForeignKeyViolation>
+    suspend fun runVacuum(): Result<Unit>
+    suspend fun runAnalyze(): Result<Unit>
+    suspend fun runReindex(): Result<Unit>
+    suspend fun getDatabaseProperties(): DatabaseProperties
+    suspend fun listAttachedDatabases(): List<AttachedDatabaseInfo>
+    suspend fun attachDatabase(file: File, alias: String): Result<Unit>
+    suspend fun detachDatabase(alias: String): Result<Unit>
 }
 
 sealed interface DataValue {
