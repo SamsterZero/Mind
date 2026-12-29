@@ -132,8 +132,12 @@ fun SqlWorkspace(
     val beautifyOptions by editorViewModel.beautifyOptions.collectAsState()
     val uglifyOptions by editorViewModel.uglifyOptions.collectAsState()
     val activeConnection by databaseViewModel.activeConnection.collectAsState()
+    val activeEngine by databaseViewModel.engineFlow.collectAsState()
+    val activeCapabilities by databaseViewModel.capabilitiesFlow.collectAsState()
     val recentConnections by databaseViewModel.recentConnections.collectAsState()
     val connectionError by databaseViewModel.connectionError.collectAsState()
+    val isConnectingRemote by databaseViewModel.isConnectingRemote.collectAsState()
+    val pendingRemoteReconnect by databaseViewModel.pendingRemoteReconnect.collectAsState()
     val isExecuting by databaseViewModel.isExecuting.collectAsState()
     val isResultsVisible by databaseViewModel.isResultsVisible.collectAsState()
     val executionSummary by databaseViewModel.executionSummary.collectAsState()
@@ -167,6 +171,7 @@ fun SqlWorkspace(
     var showQueryLibrary by remember { mutableStateOf(false) }
     var showFormatOptions by remember { mutableStateOf(false) }
     var showWelcome by remember { mutableStateOf(showWelcomeInitially) }
+    var showRemoteDialog by remember { mutableStateOf(false) }
     var pendingNewDbFileName by remember { mutableStateOf("database.db") }
     var pendingAttachAlias by remember { mutableStateOf<String?>(null) }
     var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
@@ -333,6 +338,10 @@ fun SqlWorkspace(
         }
     }
 
+    LaunchedEffect(activeEngine.id) {
+        editorViewModel.setDialectEngine(activeEngine.id)
+    }
+
     LaunchedEffect(activeConnection) {
         if (activeConnection != null) {
             showWelcome = false
@@ -347,6 +356,30 @@ fun SqlWorkspace(
         }
     }
 
+    if (showRemoteDialog || pendingRemoteReconnect != null) {
+        com.mysteriouszero.mind.feature.database.ui.RemoteConnectionDialog(
+            engines = databaseViewModel.remoteEngines,
+            initialRecent = pendingRemoteReconnect,
+            isConnecting = isConnectingRemote,
+            connectionError = connectionError,
+            onCreateSqliteDatabase = { suggestedName ->
+                pendingNewDbFileName = suggestedName
+                createDbLauncher.launch(suggestedName)
+            },
+            onConnect = { config ->
+                databaseViewModel.connectRemote(config) {
+                    showRemoteDialog = false
+                    showWelcome = false
+                }
+            },
+            onDismiss = {
+                showRemoteDialog = false
+                databaseViewModel.clearPendingRemoteReconnect()
+                databaseViewModel.clearConnectionError()
+            },
+        )
+    }
+
     if (showWelcome && activeConnection == null) {
         WelcomeScreen(
             recentConnections = recentConnections,
@@ -356,13 +389,19 @@ fun SqlWorkspace(
                 createDbLauncher.launch(suggestedName)
             },
             onOpenDatabaseFile = { openDbLauncher.launch(arrayOf("*/*")) },
+            onConnectRemote = {
+                databaseViewModel.clearConnectionError()
+                showRemoteDialog = true
+            },
             onOpenInMemory = {
                 databaseViewModel.openInMemory()
                 showWelcome = false
             },
             onOpenRecent = { recent ->
                 databaseViewModel.openRecentConnection(recent)
-                showWelcome = false
+                if (!recent.isRemote) {
+                    showWelcome = false
+                }
             },
             onRemoveRecent = databaseViewModel::removeRecentConnection,
             onContinueWithoutDb = { showWelcome = false },
@@ -403,11 +442,22 @@ fun SqlWorkspace(
                                 shape = MaterialTheme.shapes.small,
                                 tonalElevation = 2.dp,
                             ) {
-                                Text(
-                                    text = activeConnection?.displayName ?: "No DB",
-                                    style = MaterialTheme.typography.labelSmall,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+                                ) {
+                                    if (activeConnection != null) {
+                                        com.mysteriouszero.mind.feature.database.ui.DatabaseEngineIcon(
+                                            engineId = activeEngine.id,
+                                            size = 14.dp,
+                                        )
+                                    }
+                                    Text(
+                                        text = activeConnection?.displayName ?: "No DB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                         EditorStatusSubtitle(
@@ -664,8 +714,8 @@ fun SqlWorkspace(
 
         if (showDbSelector) {
             DatabaseSelectorDialog(
-                engine = databaseViewModel.engine,
-                capabilities = databaseViewModel.capabilities,
+                engine = activeEngine,
+                capabilities = activeCapabilities,
                 activeConnection = activeConnection,
                 recentConnections = recentConnections,
                 onCreateDatabaseFile = { suggestedName ->
@@ -673,6 +723,10 @@ fun SqlWorkspace(
                     createDbLauncher.launch(suggestedName)
                 },
                 onOpenDatabaseFile = { openDbLauncher.launch(arrayOf("*/*")) },
+                onConnectRemote = {
+                    databaseViewModel.clearConnectionError()
+                    showRemoteDialog = true
+                },
                 onSelectRecent = databaseViewModel::openRecentConnection,
                 onRemoveRecent = databaseViewModel::removeRecentConnection,
                 onSelectInMemory = databaseViewModel::openInMemory,
@@ -686,8 +740,8 @@ fun SqlWorkspace(
 
         if (showExplorer) {
             DatabaseExplorerSheet(
-                engine = databaseViewModel.engine,
-                capabilities = databaseViewModel.capabilities,
+                engine = activeEngine,
+                capabilities = activeCapabilities,
                 connectionName = activeConnection?.displayName ?: "No DB",
                 objects = schemaObjects,
                 isLoadingSchema = isLoadingSchema,

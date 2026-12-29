@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Storage
@@ -56,6 +57,7 @@ fun WelcomeScreen(
     connectionError: String?,
     onCreateNewDatabase: (suggestedFileName: String) -> Unit,
     onOpenDatabaseFile: () -> Unit,
+    onConnectRemote: () -> Unit = {},
     onOpenInMemory: () -> Unit,
     onOpenRecent: (RecentConnection) -> Unit,
     onRemoveRecent: (String) -> Unit,
@@ -98,7 +100,7 @@ fun WelcomeScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Create a SQLite database file, open an existing one, or start with an in-memory scratchpad.",
+                text = "Connect to PostgreSQL, MySQL, MariaDB, or SQLite, open a .db file, or start with an in-memory scratchpad.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -141,7 +143,7 @@ fun WelcomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
-                    onClick = { showCreateNameDialog = true },
+                    onClick = onConnectRemote,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -195,11 +197,9 @@ fun WelcomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Storage,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                                DatabaseEngineIcon(
+                                    engineId = recent.engineId,
+                                    size = 22.dp,
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -208,10 +208,17 @@ fun WelcomeScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val subtitle = if (recent.isRemote && !recent.host.isNullOrBlank()) {
+                                        "${recent.host}:${recent.port ?: ""}/${recent.databaseName.orEmpty()}"
+                                    } else {
+                                        "Local file"
+                                    }
                                     Text(
-                                        text = recent.engineId.uppercase(),
+                                        text = subtitle,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 IconButton(

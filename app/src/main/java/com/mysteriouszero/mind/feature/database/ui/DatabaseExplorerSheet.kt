@@ -336,11 +336,17 @@ private fun ObjectExplorerContent(
                 text = "Object Explorer",
                 style = MaterialTheme.typography.titleMedium,
             )
-            Text(
-                text = "${engine.displayName} • $connectionName",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DatabaseEngineIcon(engineId = engine.id, size = 14.dp)
+                Text(
+                    text = connectionName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (capabilities.supportsMaintenance && onOpenTools != null) {

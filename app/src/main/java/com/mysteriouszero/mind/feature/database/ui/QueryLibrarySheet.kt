@@ -363,16 +363,10 @@ private fun SavedQueryItemRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Surface(
-                    shape = MaterialTheme.shapes.extraSmall,
-                    tonalElevation = 2.dp,
-                ) {
-                    Text(
-                        text = item.engineId.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
+                DatabaseEngineIcon(
+                    engineId = item.engineId,
+                    size = 16.dp,
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onOpenInNewTab, modifier = Modifier.size(32.dp)) {

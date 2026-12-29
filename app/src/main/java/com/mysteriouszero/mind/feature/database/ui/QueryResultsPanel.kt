@@ -303,6 +303,7 @@ fun DatabaseSelectorDialog(
     recentConnections: List<RecentConnection>,
     onCreateDatabaseFile: (suggestedFileName: String) -> Unit,
     onOpenDatabaseFile: () -> Unit,
+    onConnectRemote: () -> Unit = {},
     onSelectRecent: (RecentConnection) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onSelectInMemory: () -> Unit,
@@ -313,7 +314,17 @@ fun DatabaseSelectorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(engine?.let { "${it.displayName} Connection" } ?: "Database Connection") },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (engine != null) {
+                    DatabaseEngineIcon(engineId = engine.id, size = 22.dp)
+                }
+                Text("Database Connection")
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -347,6 +358,12 @@ fun DatabaseSelectorDialog(
                     Text("Open existing .db file...")
                 }
                 TextButton(onClick = {
+                    onDismiss()
+                    onConnectRemote()
+                }) {
+                    Text("Connect to remote server...")
+                }
+                TextButton(onClick = {
                     onSelectInMemory()
                     onDismiss()
                 }) {
@@ -372,12 +389,19 @@ fun DatabaseSelectorDialog(
                                 },
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text(
-                                    text = recent.displayName,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth(),
-                                )
+                                ) {
+                                    DatabaseEngineIcon(engineId = recent.engineId, size = 16.dp)
+                                    Text(
+                                        text = recent.displayName,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onRemoveRecent(recent.id) },
