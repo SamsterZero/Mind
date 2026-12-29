@@ -32,7 +32,8 @@ Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecu
 ## Relational Driver Expansion (Phase 5)
 
 - **Shared JDBC Relational Executor (`JdbcRelationalExecutor`)**: Implements `SqlExecutor`, `DatabaseMetadataProvider`, `DatabaseDataProvider`, `DatabaseIndexProvider`, `DatabaseIndexManager`, and `DatabaseDiagramProvider` behind `JdbcDialectConfig` for **PostgreSQL** (`PostgresDriver`), **MySQL** (`MysqlDriver`), and **MariaDB** (`MariadbDriver`).
-  - **MySQL & MariaDB Driver Architecture**: Both `MysqlDriver` and `MariadbDriver` use MariaDB Connector/J (`mariadb-java-client:2.7.12`) over the MySQL wire protocol for `minSdk 29` Android compatibility, paired with separate `SqlDialect.MYSQL` / `SqlDialect.MARIADB` statement splitters.
+  - **MySQL & MariaDB Driver Architecture**: Both `MysqlDriver` and `MariadbDriver` use MariaDB Connector/J (`mariadb-java-client:2.3.0`, avoiding `java.sql.DriverAction` absent in Android's `java.sql`) over the MySQL wire protocol with `enabledSslProtocolSuites=TLSv1.2,TLSv1.3` for Android Conscrypt compatibility (`mysql_native_password` is recommended for MySQL 8.x), paired with separate `SqlDialect.MYSQL` / `SqlDialect.MARIADB` statement splitters.
+  - **PostgreSQL Driver Architecture**: Uses `org.postgresql:postgresql:42.2.5` (supporting SCRAM-SHA-256 without `java.lang.management.ManagementFactory`, which was added in `42.2.6` and is unavailable on Android).
 - **Dialect-Aware SQL Processing (`SqlDialect`)**: `SqlStatementSplitter` supports PostgreSQL dollar-quoted strings (`$$...$$`, `$tag$...$tag$`), `E'...'` escape strings, and `::` casts, as well as MySQL/MariaDB `DELIMITER <token>` directives, `#` line comments, `\'` escapes, and `/*!...*/` executable comments.
 - **TLS & Security (`TlsMode`, `SystemOrCustomCaSslSocketFactory`)**:
   - `DISABLE`: Plaintext connection.

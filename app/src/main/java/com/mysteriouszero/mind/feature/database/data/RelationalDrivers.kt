@@ -93,11 +93,13 @@ internal object MariaMysqlDialectConfig : JdbcDialectConfig {
                 TlsMode.DISABLE -> setProperty("useSsl", "false")
                 TlsMode.PREFER, TlsMode.REQUIRE -> {
                     setProperty("useSsl", "true")
+                    setProperty("enabledSslProtocolSuites", "TLSv1.2,TLSv1.3")
                     setProperty("trustServerCertificate", "true")
                     setProperty("disableSslHostnameVerification", "true")
                 }
                 TlsMode.VERIFY_CA -> {
                     setProperty("useSsl", "true")
+                    setProperty("enabledSslProtocolSuites", "TLSv1.2,TLSv1.3")
                     setProperty("trustServerCertificate", "false")
                     setProperty("disableSslHostnameVerification", "true")
                     if (!config.caCertificatePem.isNullOrBlank()) {
@@ -106,6 +108,7 @@ internal object MariaMysqlDialectConfig : JdbcDialectConfig {
                 }
                 TlsMode.VERIFY_FULL -> {
                     setProperty("useSsl", "true")
+                    setProperty("enabledSslProtocolSuites", "TLSv1.2,TLSv1.3")
                     setProperty("trustServerCertificate", "false")
                     setProperty("disableSslHostnameVerification", "false")
                     if (!config.caCertificatePem.isNullOrBlank()) {
