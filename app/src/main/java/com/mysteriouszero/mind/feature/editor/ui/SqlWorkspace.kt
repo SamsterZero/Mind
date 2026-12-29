@@ -439,23 +439,28 @@ fun SqlWorkspace(
                                 onClick = {
                                     showDbSelector = true
                                 },
-                                shape = MaterialTheme.shapes.small,
+                                shape = androidx.compose.foundation.shape.CircleShape,
                                 tonalElevation = 2.dp,
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(
+                                        start = if (activeConnection != null) 4.dp else 12.dp,
+                                        end = 12.dp,
+                                        top = 4.dp,
+                                        bottom = 4.dp,
+                                    ),
                                 ) {
                                     if (activeConnection != null) {
                                         com.mysteriouszero.mind.feature.database.ui.DatabaseEngineIcon(
                                             engineId = activeEngine.id,
-                                            size = 14.dp,
+                                            size = 24.dp,
                                         )
                                     }
                                     Text(
                                         text = activeConnection?.displayName ?: "No DB",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                     )
                                 }
                             }

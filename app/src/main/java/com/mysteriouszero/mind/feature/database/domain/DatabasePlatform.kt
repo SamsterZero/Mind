@@ -358,6 +358,15 @@ class DatabaseDriverRegistry {
 
     fun get(engineId: String): DatabaseDriver? = drivers[engineId]
 
-    fun registeredEngines(): List<DatabaseEngine> =
-        drivers.values.map { it.engine }.sortedBy { it.displayName }
+    fun registeredEngines(): List<DatabaseEngine> {
+        val preferredOrder = mapOf(
+            "sqlite" to 0,
+            "postgres" to 1,
+            "mysql" to 2,
+            "mariadb" to 3,
+        )
+        return drivers.values
+            .map { it.engine }
+            .sortedWith(compareBy({ preferredOrder[it.id] ?: Int.MAX_VALUE }, { it.displayName }))
+    }
 }

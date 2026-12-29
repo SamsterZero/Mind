@@ -1,14 +1,18 @@
 package com.mysteriouszero.mind.feature.database.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -22,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,11 +34,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
@@ -91,6 +98,10 @@ fun RemoteConnectionDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isConnecting) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth(0.92f)
+            .widthIn(max = 560.dp),
         title = {
             Text(
                 if (initialRecent != null) "Reconnect to ${initialRecent.displayName}"
@@ -108,32 +119,30 @@ fun RemoteConnectionDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (showSqliteOption) {
-                        FilterChip(
+                        EnginePillChip(
+                            engineId = "sqlite",
+                            label = "SQLite",
                             selected = selectedEngineId == "sqlite",
-                            onClick = { selectedEngineId = "sqlite" },
-                            leadingIcon = { DatabaseEngineIcon(engineId = "sqlite", size = 18.dp) },
-                            label = { Text("SQLite") },
                             enabled = !isConnecting,
+                            onClick = { selectedEngineId = "sqlite" },
                         )
                     }
                     for (engine in engines) {
-                        FilterChip(
+                        EnginePillChip(
+                            engineId = engine.id,
+                            label = engine.displayName,
                             selected = selectedEngineId == engine.id,
+                            enabled = !isConnecting,
                             onClick = {
                                 val prevDefault = selectedEngine?.defaultPort?.toString()
                                 selectedEngineId = engine.id
-                                if (portText.isBlank() || portText == prevDefault || selectedEngineId != "sqlite") {
-                                    if (portText.isBlank() || portText == prevDefault) {
-                                        portText = (engine.defaultPort ?: 5432).toString()
-                                    }
+                                if (portText.isBlank() || portText == prevDefault) {
+                                    portText = (engine.defaultPort ?: 5432).toString()
                                 }
                             },
-                            leadingIcon = { DatabaseEngineIcon(engineId = engine.id, size = 18.dp) },
-                            label = { Text(engine.displayName) },
-                            enabled = !isConnecting,
                         )
                     }
                 }
@@ -233,6 +242,7 @@ fun RemoteConnectionDialog(
                         FilterChip(
                             selected = tlsMode == mode,
                             onClick = { tlsMode = mode },
+                            shape = CircleShape,
                             label = { Text(label) },
                             enabled = !isConnecting,
                         )
@@ -310,4 +320,50 @@ fun RemoteConnectionDialog(
             }
         },
     )
+}
+
+@Composable
+private fun EnginePillChip(
+    engineId: String,
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val border = if (selected) {
+        null
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = border,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DatabaseEngineIcon(engineId = engineId, size = 24.dp)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
 }

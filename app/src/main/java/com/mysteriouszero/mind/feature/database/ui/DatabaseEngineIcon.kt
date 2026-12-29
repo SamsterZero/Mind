@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
@@ -15,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -36,27 +35,18 @@ fun DatabaseEngineIcon(
         else -> null
     }
     if (drawableRes != null) {
-        val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-        if (isDarkSurface) {
-            Box(
-                modifier = modifier
-                    .size(size + 4.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color(0xFFF1F5F9))
-                    .padding(2.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(id = drawableRes),
-                    contentDescription = contentDescription,
-                    modifier = Modifier.size(size),
-                )
-            }
-        } else {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Color(0xFFF1F5F9))
+                .padding((size * 0.18f).coerceAtLeast(2.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Image(
                 painter = painterResource(id = drawableRes),
                 contentDescription = contentDescription,
-                modifier = modifier.size(size),
+                modifier = Modifier.size(size * 0.64f),
             )
         }
     } else {
