@@ -113,10 +113,104 @@ class SqliteExecutor(
                 return@withLock Result.failure(IllegalStateException("In-memory databases cannot be exported as files."))
             }
             runCatching {
-                runCatching {
-                    db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                    if (cursor.moveToFirst() && cursor.columnCount >= 3) {
+                        val busy = cursor.getInt(0)
+                        val logFrames = cursor.getInt(1)
+                        val checkpointedFrames = cursor.getInt(2)
+                        if (busy != 0) {
+                            error("Database checkpoint was blocked (busy=$busy); backup aborted.")
+                        }
+                        if (logFrames > 0 && checkpointedFrames < logFrames) {
+                            error("Incomplete WAL checkpoint ($checkpointedFrames/$logFrames frames); backup aborted.")
+                        }
+                    }
                 }
                 File(path).readBytes()
+            }
+        }
+    }
+
+    suspend fun restoreFromBytes(
+        bytes: ByteArray,
+        displayNameOverride: String? = null,
+    ): Result<DatabaseConnectionInfo> = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            val currentDb = database
+                ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
+            val currentPath = currentDb.path
+            if (currentPath.isNullOrBlank() || currentPath == ":memory:") {
+                return@withLock Result.failure(
+                    IllegalStateException("Cannot restore over an in-memory database."),
+                )
+            }
+            val sqliteMagic = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+            if (bytes.size < sqliteMagic.size || !bytes.copyOfRange(0, sqliteMagic.size).contentEquals(sqliteMagic)) {
+                return@withLock Result.failure(
+                    IllegalArgumentException("Selected file is not a valid SQLite 3 database."),
+                )
+            }
+
+            val targetFile = File(currentPath)
+            val parentDir = targetFile.parentFile ?: return@withLock Result.failure(
+                IllegalStateException("Invalid database directory."),
+            )
+            val stagedFile = File(parentDir, "${targetFile.name}.restore.tmp")
+            val backupFile = File(parentDir, "${targetFile.name}.restore.bak")
+
+            runCatching {
+                stagedFile.writeBytes(bytes)
+                // Validate the staged SQLite file before touching the live database
+                val probe = SQLiteDatabase.openDatabase(
+                    stagedFile.absolutePath,
+                    null,
+                    SQLiteDatabase.OPEN_READONLY,
+                )
+                probe.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() }
+                probe.close()
+
+                currentDb.close()
+                database = null
+
+                if (backupFile.exists()) backupFile.delete()
+                if (targetFile.exists()) {
+                    targetFile.copyTo(backupFile, overwrite = true)
+                }
+                File("${targetFile.absolutePath}-wal").delete()
+                File("${targetFile.absolutePath}-shm").delete()
+                File("${targetFile.absolutePath}-journal").delete()
+
+                try {
+                    stagedFile.copyTo(targetFile, overwrite = true)
+                    stagedFile.delete()
+                    val reopened = SQLiteDatabase.openOrCreateDatabase(targetFile, null)
+                    reopened.setForeignKeyConstraintsEnabled(true)
+                    database = reopened
+                    backupFile.delete()
+                    val info = DatabaseConnectionInfo(
+                        id = targetFile.absolutePath,
+                        displayName = displayNameOverride?.takeIf { it.isNotBlank() }
+                            ?: _activeConnection.value?.displayName
+                            ?: targetFile.name,
+                        path = targetFile.absolutePath,
+                        isInMemory = false,
+                    )
+                    _activeConnection.value = info
+                    info
+                } catch (e: Exception) {
+                    if (backupFile.exists()) {
+                        backupFile.copyTo(targetFile, overwrite = true)
+                        backupFile.delete()
+                    }
+                    File("${targetFile.absolutePath}-wal").delete()
+                    File("${targetFile.absolutePath}-shm").delete()
+                    val recovered = SQLiteDatabase.openOrCreateDatabase(targetFile, null)
+                    recovered.setForeignKeyConstraintsEnabled(true)
+                    database = recovered
+                    throw e
+                }
+            }.onFailure {
+                stagedFile.delete()
             }
         }
     }
@@ -1003,6 +1097,7 @@ class SqliteExecutor(
                 val defaultValue = if (cursor.isNull(4)) null else cursor.getString(4)
                 val isPk = cursor.getInt(5) > 0
                 val hidden = if (cursor.columnCount > 6) cursor.getInt(6) else 0
+                val isHidden = hidden == 1
                 val isGenerated = hidden == 2 || hidden == 3
                 fields.add(
                     DatabaseObjectField(
@@ -1012,6 +1107,7 @@ class SqliteExecutor(
                         isPrimaryKey = isPk,
                         defaultValue = defaultValue,
                         isGenerated = isGenerated,
+                        isHidden = isHidden,
                     ),
                 )
             }

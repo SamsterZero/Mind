@@ -313,25 +313,27 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
             _connectionError.value = "Cannot restore over an in-memory database; open or create a .db file first."
             return
         }
+        val sqlite = activeExecutor as? SqliteExecutor ?: return
         viewModelScope.launch {
             val resolver = getApplication<Application>().contentResolver
-            val targetMirror = File(active.path)
-            val copyResult = withContext(Dispatchers.IO) {
+            val bytesResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    resolver.openInputStream(uri)?.use { input ->
-                        targetMirror.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    } ?: error("Unable to read backup file.")
+                    resolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Unable to read backup file.")
                 }
             }
-            if (copyResult.isFailure) {
-                _connectionError.value = copyResult.exceptionOrNull()?.message ?: "Restore failed."
+            val bytes = bytesResult.getOrElse { err ->
+                _connectionError.value = err.message ?: "Restore failed."
                 return@launch
             }
-            session.openLocalFileBlocking(targetMirror, active.displayName)
-            syncActiveDatabaseToFileInternal()
-            session.loadMaintenanceTools()
+            val restoreResult = sqlite.restoreFromBytes(bytes, active.displayName)
+            restoreResult.onFailure { err ->
+                _connectionError.value = err.message ?: "Restore failed."
+            }.onSuccess {
+                syncActiveDatabaseToFileInternal()
+                session.refreshSchema()
+                session.loadMaintenanceTools()
+            }
         }
     }
 

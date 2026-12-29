@@ -500,6 +500,7 @@ private fun ObjectDetailsPanel(
                             append(field.name)
                             if (field.isPrimaryKey) append(" [PK]")
                             if (field.isGenerated) append(" [GEN]")
+                            if (field.isHidden) append(" [HIDDEN]")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = FontFamily.Monospace,

@@ -110,4 +110,56 @@ class SqlitePhase45InstrumentedTest {
             auxDbFile.delete()
         }
     }
+
+    @Test
+    fun backupAndRestorePreserveCommittedDataSupportWalAndRecoverOnFailure() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbFile = File(context.cacheDir, "phase45_backup_${System.currentTimeMillis()}.db")
+        val executor = SqliteExecutor()
+        try {
+            executor.openOrCreateDatabase(dbFile)
+            executor.executeScript(
+                """
+                PRAGMA journal_mode = WAL;
+                CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+                INSERT INTO notes (id, body) VALUES (1, 'v1');
+                """.trimIndent(),
+            )
+
+            // 1. Backup in WAL mode preserves committed data
+            val backupResult = executor.checkpointAndReadBytes()
+            assertTrue("Backup failed: ${backupResult.exceptionOrNull()}", backupResult.isSuccess)
+            val backupBytes = backupResult.getOrThrow()
+
+            // 2. Mutate database after backup
+            executor.executeScript("UPDATE notes SET body = 'v2'; INSERT INTO notes (id, body) VALUES (2, 'extra');")
+
+            // 3. Invalid restore bytes must fail and preserve current database ('v2')
+            val badRestore = executor.restoreFromBytes("not a sqlite file".toByteArray())
+            assertTrue(badRestore.isFailure)
+            val afterBad = executor.executeScript("SELECT body FROM notes WHERE id = 1;")
+            val afterBadRows = afterBad.primaryResult as QueryResult.Rows
+            assertEquals("v2", afterBadRows.rows[0][0].displayText())
+
+            // 4. Valid restore while WAL mode is active replaces contents with 'v1'
+            val goodRestore = executor.restoreFromBytes(backupBytes)
+            assertTrue("Restore failed: ${goodRestore.exceptionOrNull()}", goodRestore.isSuccess)
+            val afterRestore = executor.executeScript("SELECT id, body FROM notes ORDER BY id;")
+            val restoredRows = afterRestore.primaryResult as QueryResult.Rows
+            assertEquals(1, restoredRows.rows.size)
+            assertEquals("v1", restoredRows.rows[0][1].displayText())
+
+            // 5. Reopen and query restored database
+            executor.close()
+            executor.openOrCreateDatabase(dbFile)
+            val reopened = executor.executeScript("SELECT body FROM notes WHERE id = 1;")
+            val reopenedRows = reopened.primaryResult as QueryResult.Rows
+            assertEquals("v1", reopenedRows.rows[0][0].displayText())
+        } finally {
+            executor.close()
+            dbFile.delete()
+            File("${dbFile.absolutePath}-wal").delete()
+            File("${dbFile.absolutePath}-shm").delete()
+        }
+    }
 }

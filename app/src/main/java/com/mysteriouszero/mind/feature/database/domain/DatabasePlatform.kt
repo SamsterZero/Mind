@@ -75,6 +75,7 @@ data class DatabaseObjectField(
     val isPrimaryKey: Boolean = false,
     val defaultValue: String? = null,
     val isGenerated: Boolean = false,
+    val isHidden: Boolean = false,
 )
 
 data class DatabaseObjectDetails(
