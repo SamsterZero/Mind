@@ -9,7 +9,7 @@ build/
 
 # IDE & OS
 *.iml
-.idea/*
+/.idea/*
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
