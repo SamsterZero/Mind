@@ -45,6 +45,7 @@ import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
 import com.mysteriouszero.mind.feature.database.domain.TlsMode
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 
 @Composable
 fun RemoteConnectionDialog(
@@ -78,7 +79,9 @@ fun RemoteConnectionDialog(
     var username by remember(initialRecent) { mutableStateOf(initialRecent?.username ?: "") }
     var password by remember(initialRecent) { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var displayName by remember(initialRecent) { mutableStateOf(initialRecent?.displayName ?: "") }
+    var displayName by remember(initialRecent) {
+        mutableStateOf(initialRecent?.displayName?.let(::cleanDatabaseDisplayName) ?: "")
+    }
     var tlsMode by remember(initialRecent) {
         val parsed = initialRecent?.tlsMode?.let { name ->
             TlsMode.entries.firstOrNull { it.name == name }
@@ -108,7 +111,7 @@ fun RemoteConnectionDialog(
             .widthIn(max = 560.dp),
         title = {
             Text(
-                if (initialRecent != null) "Reconnect to ${initialRecent.displayName}"
+                if (initialRecent != null) "Reconnect to ${cleanDatabaseDisplayName(initialRecent.displayName)}"
                 else "Connect to Database",
             )
         },

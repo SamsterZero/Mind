@@ -12,6 +12,15 @@ data class DatabaseConnectionInfo(
     val isRemote: Boolean = false,
 )
 
+fun cleanDatabaseDisplayName(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed == ":memory:") return trimmed
+    val withoutHost = if ('@' in trimmed) trimmed.substringBefore('@') else trimmed
+    return withoutHost
+        .replace(Regex("""\.(db|sqlite3|sqlite)$""", RegexOption.IGNORE_CASE), "")
+        .ifBlank { trimmed }
+}
+
 sealed interface SqlParameterValue {
     data object Null : SqlParameterValue
     data class Integer(val value: Long) : SqlParameterValue

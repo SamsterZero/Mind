@@ -42,6 +42,7 @@ import com.mysteriouszero.mind.feature.database.domain.RecordKey
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
 import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -367,7 +368,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     private suspend fun recordRecent(uri: Uri, displayName: String) {
         val entry = RecentConnection(
             id = UUID.randomUUID().toString(),
-            displayName = displayName,
+            displayName = cleanDatabaseDisplayName(displayName),
             uriString = uri.toString(),
             engineId = engine.id,
             lastOpenedMillis = System.currentTimeMillis(),

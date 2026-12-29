@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.R
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 
 @Composable
 fun WelcomeScreen(
@@ -66,6 +67,7 @@ fun WelcomeScreen(
     modifier: Modifier = Modifier,
 ) {
     var showCreateNameDialog by remember { mutableStateOf(false) }
+    var showOpenDialog by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -152,7 +154,7 @@ fun WelcomeScreen(
                 }
 
                 OutlinedButton(
-                    onClick = onOpenDatabaseFile,
+                    onClick = { showOpenDialog = true },
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -199,28 +201,15 @@ fun WelcomeScreen(
                             ) {
                                 DatabaseEngineIcon(
                                     engineId = recent.engineId,
-                                    size = 22.dp,
+                                    size = 24.dp,
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = recent.displayName,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val subtitle = if (recent.isRemote && !recent.host.isNullOrBlank()) {
-                                        "${recent.host}:${recent.port ?: ""}/${recent.databaseName.orEmpty()}"
-                                    } else {
-                                        "Local file"
-                                    }
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Text(
+                                    text = cleanDatabaseDisplayName(recent.displayName),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 IconButton(
                                     onClick = { onRemoveRecent(recent.id) },
                                     modifier = Modifier.size(32.dp),
@@ -244,6 +233,22 @@ fun WelcomeScreen(
             }
             }
         }
+    }
+
+    if (showOpenDialog) {
+        OpenDatabaseDialog(
+            recentConnections = recentConnections,
+            onSelectRecent = { recent ->
+                showOpenDialog = false
+                onOpenRecent(recent)
+            },
+            onRemoveRecent = onRemoveRecent,
+            onBrowseFile = {
+                showOpenDialog = false
+                onOpenDatabaseFile()
+            },
+            onDismiss = { showOpenDialog = false },
+        )
     }
 
     if (showCreateNameDialog) {
@@ -296,6 +301,86 @@ internal fun CreateDatabaseNameDialog(
                 enabled = name.isNotBlank(),
             ) {
                 Text("Choose location")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+internal fun OpenDatabaseDialog(
+    recentConnections: List<RecentConnection>,
+    onSelectRecent: (RecentConnection) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onBrowseFile: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open Database") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (recentConnections.isEmpty()) {
+                    Text(
+                        text = "No previously connected databases yet. Browse for a SQLite .db file in Files.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp),
+                    ) {
+                        items(recentConnections, key = { it.id }) { recent ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectRecent(recent) }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                DatabaseEngineIcon(
+                                    engineId = recent.engineId,
+                                    size = 24.dp,
+                                )
+                                Text(
+                                    text = cleanDatabaseDisplayName(recent.displayName),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onRemoveRecent(recent.id) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove ${cleanDatabaseDisplayName(recent.displayName)}",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onBrowseFile) {
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Browse .db file")
             }
         },
         dismissButton = {

@@ -35,6 +35,7 @@ import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
 import com.mysteriouszero.mind.feature.database.domain.TlsMode
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 import java.io.File
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -140,8 +141,9 @@ class JdbcRelationalExecutor(
             connection = conn
             currentConfig = remote
 
-            val label = remote.displayNameOverride?.takeIf { it.isNotBlank() }
-                ?: "${remote.database}@${remote.host}:${remote.port}"
+            val label = cleanDatabaseDisplayName(
+                remote.displayNameOverride?.takeIf { it.isNotBlank() } ?: remote.database,
+            )
             val info = DatabaseConnectionInfo(
                 id = "${engine.id}://${remote.username}@${remote.host}:${remote.port}/${remote.database}",
                 displayName = label,

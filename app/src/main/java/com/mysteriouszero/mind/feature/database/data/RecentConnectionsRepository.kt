@@ -2,6 +2,7 @@ package com.mysteriouszero.mind.feature.database.data
 
 import com.mysteriouszero.mind.feature.database.domain.JsonCodec
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -56,7 +57,7 @@ class RecentConnectionsRepository(
                 val map = item as? Map<*, *> ?: return@mapNotNull null
                 RecentConnection(
                     id = map["id"] as? String ?: return@mapNotNull null,
-                    displayName = map["displayName"] as? String ?: return@mapNotNull null,
+                    displayName = cleanDatabaseDisplayName(map["displayName"] as? String ?: return@mapNotNull null),
                     uriString = map["uriString"] as? String ?: return@mapNotNull null,
                     engineId = map["engineId"] as? String ?: "sqlite",
                     lastOpenedMillis = (map["lastOpenedMillis"] as? Number)?.toLong() ?: 0L,

@@ -44,6 +44,7 @@ import com.mysteriouszero.mind.feature.database.domain.SchemaTableNode
 import com.mysteriouszero.mind.feature.database.domain.SqlExecutor
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 import com.mysteriouszero.mind.feature.database.domain.StatementExecutionKind
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -96,7 +97,7 @@ class SqliteExecutor(
             database = db
             val info = DatabaseConnectionInfo(
                 id = file.absolutePath,
-                displayName = displayNameOverride?.takeIf { it.isNotBlank() } ?: file.name,
+                displayName = cleanDatabaseDisplayName(displayNameOverride?.takeIf { it.isNotBlank() } ?: file.name),
                 path = file.absolutePath,
                 isInMemory = false,
             )
@@ -193,9 +194,11 @@ class SqliteExecutor(
                     backupFile.delete()
                     val info = DatabaseConnectionInfo(
                         id = targetFile.absolutePath,
-                        displayName = displayNameOverride?.takeIf { it.isNotBlank() }
-                            ?: _activeConnection.value?.displayName
-                            ?: targetFile.name,
+                        displayName = cleanDatabaseDisplayName(
+                            displayNameOverride?.takeIf { it.isNotBlank() }
+                                ?: _activeConnection.value?.displayName
+                                ?: targetFile.name,
+                        ),
                         path = targetFile.absolutePath,
                         isInMemory = false,
                     )

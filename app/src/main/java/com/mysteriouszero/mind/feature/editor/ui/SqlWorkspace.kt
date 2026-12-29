@@ -87,6 +87,7 @@ import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
 import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 import com.mysteriouszero.mind.feature.database.ui.DatabaseExplorerSheet
 import com.mysteriouszero.mind.feature.database.ui.DatabaseSelectorDialog
 import com.mysteriouszero.mind.feature.database.ui.DatabaseToolsSheet
@@ -467,7 +468,7 @@ fun SqlWorkspace(
                                         )
                                     }
                                     Text(
-                                        text = activeConnection?.displayName ?: "No DB",
+                                        text = activeConnection?.displayName?.let(::cleanDatabaseDisplayName) ?: "No DB",
                                         style = MaterialTheme.typography.labelMedium,
                                     )
                                 }

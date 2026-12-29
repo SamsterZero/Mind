@@ -56,6 +56,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
 import com.mysteriouszero.mind.feature.database.domain.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
+import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
 import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
 
 @Composable
@@ -328,7 +329,7 @@ fun DatabaseSelectorDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Active: ${activeConnection?.displayName ?: "None"}",
+                    text = "Active: ${activeConnection?.displayName?.let(::cleanDatabaseDisplayName) ?: "None"}",
                     style = MaterialTheme.typography.labelMedium,
                 )
                 if (capabilities != null) {
@@ -402,9 +403,9 @@ fun DatabaseSelectorDialog(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    DatabaseEngineIcon(engineId = recent.engineId, size = 16.dp)
+                                    DatabaseEngineIcon(engineId = recent.engineId, size = 18.dp)
                                     Text(
-                                        text = recent.displayName,
+                                        text = cleanDatabaseDisplayName(recent.displayName),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
