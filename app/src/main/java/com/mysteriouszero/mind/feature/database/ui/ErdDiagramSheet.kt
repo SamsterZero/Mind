@@ -300,16 +300,18 @@ fun ErdDiagramSheet(
                 }
             }
 
-            val lineColor = MaterialTheme.colorScheme.outline
-            val activeLineColor = MaterialTheme.colorScheme.primary
-            val pkMarkerColor = MaterialTheme.colorScheme.primary
-            val fkMarkerColor = MaterialTheme.colorScheme.tertiary
-            val surfaceBg = MaterialTheme.colorScheme.surfaceContainerLowest
-            val labelBg = MaterialTheme.colorScheme.surface
+            val mindColors = com.mysteriouszero.mind.core.designsystem.LocalMindColors.current
+            val lineColor = mindColors.relationshipLine.copy(alpha = 0.72f)
+            val activeLineColor = mindColors.primary
+            val pkMarkerColor = mindColors.primary
+            val fkMarkerColor = mindColors.accent
+            val surfaceBg = mindColors.background
+            val labelBg = mindColors.entityBackground
             val textMeasurer = rememberTextMeasurer()
             val labelTextStyle = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
+                color = mindColors.relationshipLabel,
             )
 
             Box(
@@ -664,13 +666,15 @@ private fun ErdTableCard(
     isSelected: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val mindColors = com.mysteriouszero.mind.core.designsystem.LocalMindColors.current
     val borderColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary
+        mindColors.primary
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        mindColors.entityBorder
     }
     Surface(
         shape = MaterialTheme.shapes.small,
+        color = mindColors.entityBackground,
         tonalElevation = if (isSelected) 4.dp else 2.dp,
         modifier = modifier.border(
             width = if (isSelected) 2.dp else 1.dp,
@@ -684,9 +688,9 @@ private fun ErdTableCard(
                     .fillMaxWidth()
                     .background(
                         if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
+                            mindColors.navigationSelected
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            mindColors.entityHeader
                         },
                     )
                     .padding(horizontal = 10.dp, vertical = 6.dp),

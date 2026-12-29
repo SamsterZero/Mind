@@ -2,7 +2,9 @@ package com.mysteriouszero.mind.feature.editor.ui
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import com.mysteriouszero.mind.core.designsystem.MindExtendedColors
 import com.mysteriouszero.mind.editor.core.SqlTokenType
+import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
 
 @Immutable
 data class SqlSyntaxPalette(
@@ -33,30 +35,25 @@ data class SqlSyntaxPalette(
     }
 
     companion object {
-        val Dark = SqlSyntaxPalette(
-            currentLineHighlight = Color(0xFF1F242D),
-            keyword = Color(0xFFC084FC),
-            function = Color(0xFF60A5FA),
-            type = Color(0xFF2DD4BF),
-            string = Color(0xFF86EFAC),
-            number = Color(0xFFFBBF24),
-            comment = Color(0xFF6B7280),
-            parameter = Color(0xFFFB7185),
-            operator = Color(0xFFF472B6),
-            punctuation = Color(0xFF9CA3AF),
+        fun fromMindColors(c: MindExtendedColors): SqlSyntaxPalette = SqlSyntaxPalette(
+            currentLineHighlight = c.currentLine,
+            keyword = c.keyword,
+            function = c.function,
+            type = c.type,
+            string = c.string,
+            number = c.number,
+            comment = c.comment,
+            parameter = c.parameter,
+            operator = c.operator,
+            punctuation = c.punctuation,
         )
 
-        val Light = SqlSyntaxPalette(
-            currentLineHighlight = Color(0xFFEDF2FF),
-            keyword = Color(0xFF7C3AED),
-            function = Color(0xFF2563EB),
-            type = Color(0xFF0D9488),
-            string = Color(0xFF15803D),
-            number = Color(0xFFD97706),
-            comment = Color(0xFF6B7280),
-            parameter = Color(0xFFE11D48),
-            operator = Color(0xFFDB2777),
-            punctuation = Color(0xFF4B5563),
+        val Dark: SqlSyntaxPalette = fromMindColors(
+            MindExtendedColors.fromThemeColors(BundledThemePresets.Adwaita.dark!!.colors),
+        )
+
+        val Light: SqlSyntaxPalette = fromMindColors(
+            MindExtendedColors.fromThemeColors(BundledThemePresets.Adwaita.light!!.colors),
         )
     }
 }

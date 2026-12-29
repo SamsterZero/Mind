@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -106,6 +107,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SqlWorkspace(
     onRunQuery: (() -> Unit)? = null,
+    onOpenSettings: () -> Unit = {},
     editorViewModel: EditorViewModel = viewModel(),
     databaseViewModel: DatabaseViewModel = viewModel(),
     isImeVisible: Boolean = WindowInsets.isImeVisible,
@@ -414,6 +416,7 @@ fun SqlWorkspace(
             },
             onRemoveRecent = databaseViewModel::removeRecentConnection,
             onContinueWithoutDb = { showWelcome = false },
+            onOpenSettings = onOpenSettings,
             onDismissError = databaseViewModel::clearConnectionError,
         )
         return
@@ -512,6 +515,12 @@ fun SqlWorkspace(
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = "Find and replace",
+                        )
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
                         )
                     }
                     IconButton(onClick = {

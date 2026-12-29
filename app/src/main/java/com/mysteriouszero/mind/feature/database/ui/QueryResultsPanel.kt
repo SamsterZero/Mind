@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,9 +18,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -48,6 +52,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysteriouszero.mind.core.designsystem.LocalMindColors
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
 import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
@@ -229,6 +234,7 @@ private fun ResultsTable(
     columns: List<String>,
     rows: List<List<CellValue>>,
 ) {
+    val mindColors = LocalMindColors.current
     val hScroll = rememberScrollState()
     val cellWidth = 132.dp
 
@@ -240,7 +246,7 @@ private fun ResultsTable(
         // Header
         Row(
             modifier = Modifier
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(mindColors.tableHeader)
                 .padding(vertical = 6.dp, horizontal = 8.dp),
         ) {
             for (col in columns) {
@@ -265,9 +271,9 @@ private fun ResultsTable(
                     modifier = Modifier
                         .background(
                             if (index % 2 == 0) {
-                                MaterialTheme.colorScheme.surface
+                                mindColors.tableRow
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLowest
+                                mindColors.alternateTableRow
                             },
                         )
                         .padding(vertical = 5.dp, horizontal = 8.dp),
@@ -280,9 +286,9 @@ private fun ResultsTable(
                             fontFamily = FontFamily.Monospace,
                             fontStyle = if (isNull) FontStyle.Italic else FontStyle.Normal,
                             color = if (isNull) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                mindColors.nullValue
                             } else {
-                                MaterialTheme.colorScheme.onSurface
+                                mindColors.onSurface
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -360,6 +366,8 @@ fun DatabaseSelectorDialog(
                         },
                         modifier = Modifier.weight(1f),
                     ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
                         Text("Connect")
                     }
                     OutlinedButton(
@@ -369,14 +377,21 @@ fun DatabaseSelectorDialog(
                         },
                         modifier = Modifier.weight(1f),
                     ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
                         Text("Open")
                     }
                 }
-                TextButton(onClick = {
-                    onSelectInMemory()
-                    onDismiss()
-                }) {
-                    Text("Use :memory: scratchpad")
+                OutlinedButton(
+                    onClick = {
+                        onSelectInMemory()
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("In-Memory Scratchpad (:memory:)")
                 }
                 if (recentConnections.isNotEmpty()) {
                     HorizontalDivider()
