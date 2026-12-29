@@ -15,6 +15,7 @@ import com.mysteriouszero.mind.editor.core.LanguageIntelligenceProvider
 import com.mysteriouszero.mind.editor.core.SchemaCompletionSource
 import com.mysteriouszero.mind.editor.core.SearchMatch
 import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
+import com.mysteriouszero.mind.editor.core.SqlDialectProfile
 import com.mysteriouszero.mind.editor.core.SqlLanguageIntelligence
 import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
 import com.mysteriouszero.mind.editor.core.TextDocument
@@ -59,7 +60,7 @@ class EditorSession(
     private val defaultDispatcher: CoroutineDispatcher,
     private val ioDispatcher: CoroutineDispatcher,
     private val scope: CoroutineScope,
-    private val languageIntelligence: LanguageIntelligenceProvider = SqlLanguageIntelligence(),
+    private var languageIntelligence: LanguageIntelligenceProvider = SqlLanguageIntelligence(),
 ) {
     private val userHighlighter = IncrementalHighlighter()
     private val benchmarkHighlighter = IncrementalHighlighter()
@@ -374,6 +375,13 @@ class EditorSession(
                 _bracketMatch.value = bracket
                 _completionItems.value = completions
             }
+        }
+    }
+
+    fun setDialectEngine(engineId: String) {
+        val profile = SqlDialectProfile.forEngine(engineId)
+        if (languageIntelligence.languageId != profile.id) {
+            languageIntelligence = SqlLanguageIntelligence(profile)
         }
     }
 

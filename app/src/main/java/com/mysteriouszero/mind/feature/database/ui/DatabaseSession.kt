@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
  * and optional SQL execution independently of the text editor core.
  */
 class DatabaseSession(
-    private val executor: DatabaseExecutor,
+    private var executor: DatabaseExecutor,
     private val databasesDir: File,
     private val scope: CoroutineScope,
     private val queryLibraryRepository: QueryLibraryRepository? = null,
@@ -63,9 +63,19 @@ class DatabaseSession(
     autoConnectDefault: Boolean = false,
     private val onDatabaseMutated: (() -> Unit)? = null,
 ) {
-    val activeConnection: StateFlow<DatabaseConnectionInfo?> = executor.activeConnection
-    val engine: DatabaseEngine = executor.engine
-    val capabilities: DatabaseCapabilities = executor.capabilities
+    private val _activeConnection = MutableStateFlow(executor.activeConnection.value)
+    val activeConnection: StateFlow<DatabaseConnectionInfo?> = _activeConnection.asStateFlow()
+
+    private val _engineFlow = MutableStateFlow(executor.engine)
+    val engineFlow: StateFlow<DatabaseEngine> = _engineFlow.asStateFlow()
+
+    private val _capabilitiesFlow = MutableStateFlow(executor.capabilities)
+    val capabilitiesFlow: StateFlow<DatabaseCapabilities> = _capabilitiesFlow.asStateFlow()
+
+    val engine: DatabaseEngine get() = executor.engine
+    val capabilities: DatabaseCapabilities get() = executor.capabilities
+
+    private var connectionCollectJob: Job? = null
 
     private val _availableDatabases = MutableStateFlow<List<String>>(emptyList())
     val availableDatabases: StateFlow<List<String>> = _availableDatabases.asStateFlow()
@@ -159,6 +169,7 @@ class DatabaseSession(
     private var cancelHook: (() -> Unit)? = null
 
     init {
+        bindExecutorConnectionFlow()
         if (queryLibraryRepository != null) {
             scope.launch {
                 _queryHistory.value = queryLibraryRepository.loadHistory()
@@ -170,6 +181,34 @@ class DatabaseSession(
                 openDatabase("mind_playground.db")
             }
         }
+    }
+
+    private fun bindExecutorConnectionFlow() {
+        connectionCollectJob?.cancel()
+        _activeConnection.value = executor.activeConnection.value
+        _engineFlow.value = executor.engine
+        _capabilitiesFlow.value = executor.capabilities
+        connectionCollectJob = scope.launch {
+            executor.activeConnection.collect { info ->
+                _activeConnection.value = info
+            }
+        }
+    }
+
+    suspend fun switchExecutor(newExecutor: DatabaseExecutor) {
+        if (newExecutor === executor) return
+        disconnect()
+        executor = newExecutor
+        bindExecutorConnectionFlow()
+    }
+
+    suspend fun adoptOpenedExecutor(openedExecutor: DatabaseExecutor) {
+        if (openedExecutor !== executor) {
+            disconnect()
+            executor = openedExecutor
+            bindExecutorConnectionFlow()
+        }
+        refreshSchemaInternal()
     }
 
     fun refreshDatabaseList() {

@@ -6,11 +6,15 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysteriouszero.mind.feature.database.data.ErdLayoutRepository
+import com.mysteriouszero.mind.feature.database.data.MariadbDriver
+import com.mysteriouszero.mind.feature.database.data.MysqlDriver
+import com.mysteriouszero.mind.feature.database.data.PostgresDriver
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.data.RecentConnectionsRepository
 import com.mysteriouszero.mind.feature.database.data.SqliteDriver
 import com.mysteriouszero.mind.feature.database.data.SqliteExecutor
 import com.mysteriouszero.mind.feature.database.domain.AttachedDatabaseInfo
+import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
 import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
 import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
@@ -20,6 +24,7 @@ import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
 import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
 import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.feature.database.domain.DatabaseExecutor
 import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
@@ -52,8 +57,11 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
 
     private val driverRegistry = DatabaseDriverRegistry().apply {
         register(SqliteDriver)
+        register(PostgresDriver)
+        register(MysqlDriver)
+        register(MariadbDriver)
     }
-    private val activeExecutor = driverRegistry.get("sqlite")!!.createExecutor()
+    private var activeExecutor: DatabaseExecutor = driverRegistry.get("sqlite")!!.createExecutor()
     private val mirrorsDir = File(application.cacheDir, "db_mirrors")
     private val recentConnectionsRepo = RecentConnectionsRepository(
         File(application.filesDir, "connections"),
@@ -67,6 +75,12 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
 
     private val _connectionError = MutableStateFlow<String?>(null)
     val connectionError: StateFlow<String?> = _connectionError.asStateFlow()
+
+    private val _isConnectingRemote = MutableStateFlow(false)
+    val isConnectingRemote: StateFlow<Boolean> = _isConnectingRemote.asStateFlow()
+
+    private val _pendingRemoteReconnect = MutableStateFlow<RecentConnection?>(null)
+    val pendingRemoteReconnect: StateFlow<RecentConnection?> = _pendingRemoteReconnect.asStateFlow()
 
     private val session = DatabaseSession(
         executor = activeExecutor,
@@ -85,9 +99,13 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     }
 
     val activeConnection: StateFlow<DatabaseConnectionInfo?> get() = session.activeConnection
+    val engineFlow: StateFlow<DatabaseEngine> get() = session.engineFlow
+    val capabilitiesFlow: StateFlow<DatabaseCapabilities> get() = session.capabilitiesFlow
     val engine: DatabaseEngine get() = session.engine
     val capabilities: DatabaseCapabilities get() = session.capabilities
     val registeredEngines: List<DatabaseEngine> get() = driverRegistry.registeredEngines()
+    val remoteEngines: List<DatabaseEngine>
+        get() = driverRegistry.registeredEngines().filter { it.supportsRemoteConnections }
     val isExecuting: StateFlow<Boolean> get() = session.isExecuting
     val isResultsVisible: StateFlow<Boolean> get() = session.isResultsVisible
     val executionSummary: StateFlow<QueryExecutionSummary?> get() = session.executionSummary
@@ -141,6 +159,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 if (mirror.exists()) mirror.delete()
             }
             activeDocumentUri = uri
+            ensureSqliteExecutor()
             session.openLocalFileBlocking(mirror, displayName)
             val syncRes = syncActiveDatabaseToFileInternal()
             if (syncRes.isFailure) {
@@ -178,18 +197,90 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
             activeDocumentUri = uri
+            ensureSqliteExecutor()
             session.openLocalFileBlocking(mirror, displayName)
             recordRecent(uri, displayName)
         }
     }
 
     fun openRecentConnection(recent: RecentConnection) {
+        if (recent.isRemote) {
+            _pendingRemoteReconnect.value = recent
+            return
+        }
         val uri = runCatching { Uri.parse(recent.uriString) }.getOrNull()
         if (uri == null) {
             _connectionError.value = "Invalid connection URI for '${recent.displayName}'."
             return
         }
         openDatabaseFile(uri, recent.displayName)
+    }
+
+    fun clearPendingRemoteReconnect() {
+        _pendingRemoteReconnect.value = null
+    }
+
+    fun connectRemote(
+        config: ConnectionConfig.Remote,
+        onConnected: (() -> Unit)? = null,
+    ) {
+        val driver = driverRegistry.get(config.engineId)
+        if (driver == null) {
+            _connectionError.value = "Unsupported database engine '${config.engineId}'."
+            return
+        }
+        _connectionError.value = null
+        _isConnectingRemote.value = true
+        viewModelScope.launch {
+            val candidate = driver.createExecutor()
+            val openRes = runCatching {
+                candidate.open(config)
+            }
+            if (openRes.isFailure) {
+                runCatching { candidate.close() }
+                _isConnectingRemote.value = false
+                _connectionError.value = openRes.exceptionOrNull()?.message
+                    ?: "Failed to connect to ${driver.engine.displayName}."
+                return@launch
+            }
+
+            syncActiveDatabaseToFileInternal()
+            activeDocumentUri = null
+            activeExecutor = candidate
+            session.adoptOpenedExecutor(candidate)
+            recordRemoteRecent(config, openRes.getOrThrow().displayName)
+            _isConnectingRemote.value = false
+            _pendingRemoteReconnect.value = null
+            onConnected?.invoke()
+        }
+    }
+
+    private suspend fun ensureSqliteExecutor() {
+        if (activeExecutor.engine.id == "sqlite") return
+        val sqliteExec = driverRegistry.get("sqlite")!!.createExecutor()
+        activeExecutor = sqliteExec
+        session.switchExecutor(sqliteExec)
+    }
+
+    private suspend fun recordRemoteRecent(
+        config: ConnectionConfig.Remote,
+        displayName: String,
+    ) {
+        val canonicalId = "${config.engineId}://${config.username}@${config.host.trim()}:${config.port}/${config.database.trim()}"
+        val entry = RecentConnection(
+            id = canonicalId,
+            displayName = displayName,
+            uriString = canonicalId,
+            engineId = config.engineId,
+            lastOpenedMillis = System.currentTimeMillis(),
+            isRemote = true,
+            host = config.host.trim(),
+            port = config.port,
+            databaseName = config.database.trim(),
+            username = config.username,
+            tlsMode = config.tlsMode.name,
+        )
+        _recentConnections.value = recentConnectionsRepo.record(entry)
     }
 
     fun removeRecentConnection(id: String) {
@@ -203,6 +294,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             syncActiveDatabaseToFileInternal()
             activeDocumentUri = null
+            ensureSqliteExecutor()
             session.openInMemory()
         }
     }
