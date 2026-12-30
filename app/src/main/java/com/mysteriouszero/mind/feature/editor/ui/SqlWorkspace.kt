@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,11 +71,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.mysteriouszero.mind.core.designsystem.LiquidGlassEdge
@@ -104,6 +103,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -580,66 +580,28 @@ fun SqlWorkspace(
                         )
                     }
                 },
-                bottomContent = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (benchmarkState == null) {
-                            EditorTabBar(
-                                tabs = tabs,
-                                activeTabId = activeTabId,
-                                isErdTabOpen = isErdTabOpen,
-                                isErdTabSelected = isErdTabSelected,
-                                onSelectTab = { tabId ->
-                                    isErdTabSelected = false
-                                    editorViewModel.selectTab(tabId)
-                                },
-                                onSelectErdTab = { isErdTabSelected = true },
-                                onCloseErdTab = {
-                                    isErdTabOpen = false
-                                    isErdTabSelected = false
-                                },
-                                onCreateTab = {
-                                    isErdTabSelected = false
-                                    editorViewModel.createTab()
-                                },
-                                onRenameTab = { renamingTab = it },
-                                onSaveTab = { tab ->
-                                    editorViewModel.saveTab(tab.id)
-                                    val sqlToSave = editorState.text.toString()
-                                    if (sqlToSave.isNotBlank()) {
-                                        databaseViewModel.saveQuery(
-                                            title = tab.title,
-                                            sql = sqlToSave,
-                                            scopeToConnection = false,
-                                        )
-                                    }
-                                },
-                                onOpenHistory = { showQueryLibrary = true },
-                                onOpenFind = {
-                                    if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
-                                },
-                                onCloseTab = { editorViewModel.requestCloseTab(it.id) },
-                            )
-                        }
-                        if (isFindVisible && !(isErdTabOpen && isErdTabSelected && benchmarkState == null)) {
-                            FindReplaceBar(
-                                findQuery = findQuery,
-                                replaceQuery = replaceQuery,
-                                matchCase = matchCase,
-                                isReplaceVisible = isReplaceVisible,
-                                matchCount = searchMatchesState.value.size,
-                                activeIndex = activeMatchIndexState.value,
-                                onFindQueryChange = editorViewModel::updateFindQuery,
-                                onReplaceQueryChange = editorViewModel::updateReplaceQuery,
-                                onToggleMatchCase = editorViewModel::toggleMatchCase,
-                                onToggleReplace = editorViewModel::toggleReplaceVisible,
-                                onFindPrevious = editorViewModel::findPrevious,
-                                onFindNext = editorViewModel::findNext,
-                                onReplaceCurrent = editorViewModel::replaceCurrent,
-                                onReplaceAll = editorViewModel::replaceAll,
-                                onClose = editorViewModel::closeFind,
-                            )
-                        }
+                bottomContent = if (isFindVisible && !(isErdTabOpen && isErdTabSelected && benchmarkState == null)) {
+                    {
+                        FindReplaceBar(
+                            findQuery = findQuery,
+                            replaceQuery = replaceQuery,
+                            matchCase = matchCase,
+                            isReplaceVisible = isReplaceVisible,
+                            matchCount = searchMatchesState.value.size,
+                            activeIndex = activeMatchIndexState.value,
+                            onFindQueryChange = editorViewModel::updateFindQuery,
+                            onReplaceQueryChange = editorViewModel::updateReplaceQuery,
+                            onToggleMatchCase = editorViewModel::toggleMatchCase,
+                            onToggleReplace = editorViewModel::toggleReplaceVisible,
+                            onFindPrevious = editorViewModel::findPrevious,
+                            onFindNext = editorViewModel::findNext,
+                            onReplaceCurrent = editorViewModel::replaceCurrent,
+                            onReplaceAll = editorViewModel::replaceAll,
+                            onClose = editorViewModel::closeFind,
+                        )
                     }
+                } else {
+                    null
                 },
             )
         },
@@ -761,25 +723,76 @@ fun SqlWorkspace(
                     innerPadding.calculateTopPadding() -
                     innerPadding.calculateBottomPadding()
                 ).coerceAtLeast(140.dp)
+            val tabRowHeight = if (benchmarkState == null) 52.dp else 0.dp
             Column(modifier = Modifier.fillMaxSize()) {
             if (isErdTabOpen && isErdTabSelected && benchmarkState == null) {
-                ErdDiagramView(
-                    connectionName = activeConnection?.displayName?.let(::cleanDatabaseDisplayName) ?: "No DB",
-                    diagram = schemaDiagram,
-                    isLoading = isLoadingDiagram,
-                    savedPositions = erdSavedPositions,
-                    onSavePositions = databaseViewModel::saveErdPositions,
-                    onResetLayout = databaseViewModel::resetErdLayout,
-                    onRefresh = databaseViewModel::loadSchemaDiagram,
-                    onNavigateToTable = { tableObj ->
-                        databaseViewModel.inspectObject(tableObj)
-                        showExplorer = true
-                    },
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        .padding(top = innerPadding.calculateTopPadding()),
-                )
+                        .fillMaxWidth(),
+                ) {
+                    ErdDiagramView(
+                        connectionName = activeConnection?.displayName?.let(::cleanDatabaseDisplayName) ?: "No DB",
+                        diagram = schemaDiagram,
+                        isLoading = isLoadingDiagram,
+                        savedPositions = erdSavedPositions,
+                        onSavePositions = databaseViewModel::saveErdPositions,
+                        onResetLayout = databaseViewModel::resetErdLayout,
+                        onRefresh = databaseViewModel::loadSchemaDiagram,
+                        onNavigateToTable = { tableObj ->
+                            databaseViewModel.inspectObject(tableObj)
+                            showExplorer = true
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = innerPadding.calculateTopPadding() + tabRowHeight),
+                    )
+                    if (benchmarkState == null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(top = innerPadding.calculateTopPadding() + 8.dp),
+                        ) {
+                            EditorTabBar(
+                                tabs = tabs,
+                                activeTabId = activeTabId,
+                                backdropState = backdropState,
+                                isErdTabOpen = isErdTabOpen,
+                                isErdTabSelected = isErdTabSelected,
+                                onSelectTab = { tabId ->
+                                    isErdTabSelected = false
+                                    editorViewModel.selectTab(tabId)
+                                },
+                                onSelectErdTab = { isErdTabSelected = true },
+                                onCloseErdTab = {
+                                    isErdTabOpen = false
+                                    isErdTabSelected = false
+                                },
+                                onCreateTab = {
+                                    isErdTabSelected = false
+                                    editorViewModel.createTab()
+                                },
+                                onRenameTab = { renamingTab = it },
+                                onSaveTab = { tab ->
+                                    editorViewModel.saveTab(tab.id)
+                                    val sqlToSave = editorState.text.toString()
+                                    if (sqlToSave.isNotBlank()) {
+                                        databaseViewModel.saveQuery(
+                                            title = tab.title,
+                                            sql = sqlToSave,
+                                            scopeToConnection = false,
+                                        )
+                                    }
+                                },
+                                onOpenHistory = { showQueryLibrary = true },
+                                onOpenFind = {
+                                    if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
+                                },
+                                onCloseTab = { editorViewModel.requestCloseTab(it.id) },
+                            )
+                        }
+                    }
+                }
             } else {
                 val runButtonBackdropState = rememberLiquidGlassBackdropState()
                 Box(
@@ -833,9 +846,54 @@ fun SqlWorkspace(
                         modifier = Modifier
                             .fillMaxSize()
                             .liquidGlassBackdropSource(runButtonBackdropState),
-                        topContentPadding = innerPadding.calculateTopPadding(),
+                        topContentPadding = innerPadding.calculateTopPadding() + tabRowHeight,
                         bottomContentPadding = innerPadding.calculateBottomPadding(),
                     )
+                    if (benchmarkState == null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(top = innerPadding.calculateTopPadding() + 8.dp),
+                        ) {
+                            EditorTabBar(
+                                tabs = tabs,
+                                activeTabId = activeTabId,
+                                backdropState = runButtonBackdropState,
+                                isErdTabOpen = isErdTabOpen,
+                                isErdTabSelected = isErdTabSelected,
+                                onSelectTab = { tabId ->
+                                    isErdTabSelected = false
+                                    editorViewModel.selectTab(tabId)
+                                },
+                                onSelectErdTab = { isErdTabSelected = true },
+                                onCloseErdTab = {
+                                    isErdTabOpen = false
+                                    isErdTabSelected = false
+                                },
+                                onCreateTab = {
+                                    isErdTabSelected = false
+                                    editorViewModel.createTab()
+                                },
+                                onRenameTab = { renamingTab = it },
+                                onSaveTab = { tab ->
+                                    editorViewModel.saveTab(tab.id)
+                                    val sqlToSave = editorState.text.toString()
+                                    if (sqlToSave.isNotBlank()) {
+                                        databaseViewModel.saveQuery(
+                                            title = tab.title,
+                                            sql = sqlToSave,
+                                            scopeToConnection = false,
+                                        )
+                                    }
+                                },
+                                onOpenHistory = { showQueryLibrary = true },
+                                onOpenFind = {
+                                    if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
+                                },
+                                onCloseTab = { editorViewModel.requestCloseTab(it.id) },
+                            )
+                        }
+                    }
                     EditorStatusSubtitle(
                         cursorPositionFlow = editorViewModel.cursorPosition,
                         backdropState = runButtonBackdropState,
@@ -1391,6 +1449,7 @@ private fun EditorStatusSubtitle(
 private fun EditorTabBar(
     tabs: List<EditorTab>,
     activeTabId: String,
+    backdropState: com.mysteriouszero.mind.core.designsystem.LiquidGlassBackdropState,
     isErdTabOpen: Boolean = false,
     isErdTabSelected: Boolean = false,
     onSelectTab: (String) -> Unit,
@@ -1403,173 +1462,225 @@ private fun EditorTabBar(
     onOpenFind: () -> Unit,
     onCloseTab: (EditorTab) -> Unit,
 ) {
-    val selectedIndex = if (isErdTabOpen && isErdTabSelected) {
-        tabs.size
-    } else {
-        tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
-    }
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (tabs.isNotEmpty() || isErdTabOpen) {
-                SecondaryScrollableTabRow(
-                    selectedTabIndex = selectedIndex,
-                    containerColor = Color.Transparent,
-                    edgePadding = 4.dp,
-                    divider = {},
-                    modifier = Modifier.weight(1f),
-                ) {
-                    tabs.forEach { tab ->
-                        val isActive = tab.id == activeTabId && !(isErdTabOpen && isErdTabSelected)
-                        var menuExpanded by remember(tab.id) { mutableStateOf(false) }
-
-                        Tab(
-                            selected = isActive,
-                            onClick = { onSelectTab(tab.id) },
-                            modifier = Modifier
-                                .height(40.dp)
-                                .widthIn(min = 112.dp),
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = if (tab.isDirty) "${tab.title} •" else tab.title,
-                                        maxLines = 1,
-                                    )
-                                    Box(modifier = Modifier.size(20.dp)) {
-                                        if (isActive) {
-                                            IconButton(
-                                                onClick = { menuExpanded = true },
-                                                modifier = Modifier.size(20.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.MoreVert,
-                                                    contentDescription = "Tab options",
-                                                    modifier = Modifier.size(14.dp),
-                                                )
-                                            }
-                                            DropdownMenu(
-                                                expanded = menuExpanded,
-                                                onDismissRequest = { menuExpanded = false },
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Rename") },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Edit,
-                                                            contentDescription = null,
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        onRenameTab(tab)
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Save") },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Save,
-                                                            contentDescription = null,
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        onSaveTab(tab)
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Find & replace") },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.FindReplace,
-                                                            contentDescription = null,
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        onOpenFind()
-                                                    },
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("History") },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.History,
-                                                            contentDescription = null,
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        menuExpanded = false
-                                                        onOpenHistory()
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = { onCloseTab(tab) },
-                                        modifier = Modifier.size(20.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Close ${tab.title}",
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                            },
-                        )
+    val pillShape = androidx.compose.foundation.shape.CircleShape
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (tabs.isNotEmpty() || isErdTabOpen) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEach { tab ->
+                    val isActive = tab.id == activeTabId && !(isErdTabOpen && isErdTabSelected)
+                    var menuExpanded by remember(tab.id) { mutableStateOf(false) }
+                    val contentColor = if (isActive) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
                     }
-                    if (isErdTabOpen) {
-                        Tab(
-                            selected = isErdTabSelected,
-                            onClick = onSelectErdTab,
-                            modifier = Modifier.height(40.dp),
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = "ER Diagram",
-                                        maxLines = 1,
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
+
+                    Box(
+                        modifier = Modifier
+                            .liquidGlassSurface(
+                                backdropState = backdropState,
+                                tintColor = if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                edge = LiquidGlassEdge.ALL,
+                                shape = pillShape,
+                                blurRadius = 16.dp,
+                                shadowElevation = 4.dp,
+                            )
+                            .clickable { onSelectTab(tab.id) },
+                    ) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.material3.LocalContentColor provides contentColor,
+                        ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (tab.isDirty) "${tab.title} •" else tab.title,
+                                maxLines = 1,
+                                color = contentColor,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            )
+                            if (isActive) {
+                                Box(modifier = Modifier.size(20.dp)) {
                                     IconButton(
-                                        onClick = onCloseErdTab,
+                                        onClick = { menuExpanded = true },
                                         modifier = Modifier.size(20.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Close ER Diagram",
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Tab options",
                                             modifier = Modifier.size(14.dp),
                                         )
                                     }
+                                    DropdownMenu(
+                                        expanded = menuExpanded,
+                                        onDismissRequest = { menuExpanded = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Rename") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onRenameTab(tab)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Save") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Save,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onSaveTab(tab)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Find & replace") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.FindReplace,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenFind()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("History") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.History,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenHistory()
+                                            },
+                                        )
+                                    }
                                 }
-                            },
-                        )
+                            }
+                            IconButton(
+                                onClick = { onCloseTab(tab) },
+                                modifier = Modifier.size(20.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close ${tab.title}",
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                        }
+                    }
+                }
+                if (isErdTabOpen) {
+                    val erdContentColor = if (isErdTabSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    Box(
+                        modifier = Modifier
+                            .liquidGlassSurface(
+                                backdropState = backdropState,
+                                tintColor = if (isErdTabSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                edge = LiquidGlassEdge.ALL,
+                                shape = pillShape,
+                                blurRadius = 16.dp,
+                                shadowElevation = 4.dp,
+                            )
+                            .clickable(onClick = onSelectErdTab),
+                    ) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.material3.LocalContentColor provides erdContentColor,
+                        ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "ER Diagram",
+                                maxLines = 1,
+                                color = erdContentColor,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isErdTabSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            )
+                            IconButton(
+                                onClick = onCloseErdTab,
+                                modifier = Modifier.size(20.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close ER Diagram",
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                        }
                     }
                 }
             }
-            IconButton(
-                onClick = onCreateTab,
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(40.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "New tab",
-                )
-            }
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
         }
-        HorizontalDivider(modifier = Modifier.align(Alignment.BottomCenter))
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .liquidGlassSurface(
+                    backdropState = backdropState,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    edge = LiquidGlassEdge.ALL,
+                    shape = pillShape,
+                    blurRadius = 16.dp,
+                    shadowElevation = 4.dp,
+                )
+                .clickable(onClick = onCreateTab),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "New tab",
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

@@ -3,7 +3,6 @@ package com.mysteriouszero.mind.feature.database.ui
 import android.content.res.Configuration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -107,7 +106,7 @@ class CreateIndexDialogInstrumentedTest {
     @Test
     fun `renders full-screen phone layout and centered tablet layout`() {
         composeRule.setContent {
-            val baseConfig = LocalContext.current.resources.configuration
+            val baseConfig = LocalConfiguration.current
             val tabletConfig = Configuration(baseConfig).apply { screenWidthDp = 840 }
             CompositionLocalProvider(LocalConfiguration provides tabletConfig) {
                 MindTheme {
