@@ -216,7 +216,7 @@ class EditorSession(
                 .collect { (tabId, textSeq) ->
                     if (!isRestored) return@collect
                     val baseline = savedSnapshots[tabId]
-                    val dirty = baseline == null || baseline.length != textSeq.length || baseline != textSeq.toString()
+                    val dirty = baseline == null || baseline.length != textSeq.length || !baseline.contentEquals(textSeq)
                     val currentTabs = _tabs.value
                     val idx = currentTabs.indexOfFirst { it.id == tabId }
                     if (idx >= 0 && currentTabs[idx].isDirty != dirty) {
@@ -282,10 +282,15 @@ class EditorSession(
             }
                 .flatMapLatest { active ->
                     snapshotFlow {
-                        EditorBufferOps.offsetToPosition(active.text, active.selection.end)
+                        active.text to active.selection.end
                     }
                 }
                 .distinctUntilChanged()
+                .mapLatest { (text, offset) ->
+                    withContext(defaultDispatcher) {
+                        EditorBufferOps.offsetToPosition(text, offset)
+                    }
+                }
                 .collect { pos ->
                     _cursorPosition.value = pos
                 }
@@ -350,28 +355,35 @@ class EditorSession(
                 bench ?: activeTab
             }.flatMapLatest { active ->
                 snapshotFlow {
-                    Triple(active.text.toString(), active.selection.start, active.selection.end)
+                    Triple(active.text, active.selection.start, active.selection.end)
                 }
             }
 
             combine(
-                cursorStateFlow,
+                cursorStateFlow.debounce(60L),
                 _schemaCompletionSource,
                 _completionsDismissedAtOffset,
             ) { (text, selStart, selEnd), schema, dismissedOffset ->
-                if (selStart != selEnd) {
-                    Pair<BracketMatch?, List<CompletionItem>>(null, emptyList())
-                } else {
-                    val bracket = languageIntelligence.matchBracket(text, selEnd)
-                    val completions = if (dismissedOffset == selEnd) {
-                        emptyList()
+                Triple(Triple(text, selStart, selEnd), schema, dismissedOffset)
+            }
+                .mapLatest { (cursorTriple, schema, dismissedOffset) ->
+                    val (text, selStart, selEnd) = cursorTriple
+                    if (selStart != selEnd) {
+                        Pair<BracketMatch?, List<CompletionItem>>(null, emptyList())
                     } else {
-                        val ctx = languageIntelligence.extractCompletionContext(text, selEnd)
-                        languageIntelligence.complete(ctx, schema)
+                        withContext(defaultDispatcher) {
+                            val bracket = languageIntelligence.matchBracket(text, selEnd)
+                            val completions = if (dismissedOffset == selEnd) {
+                                emptyList()
+                            } else {
+                                val ctx = languageIntelligence.extractCompletionContext(text, selEnd)
+                                languageIntelligence.complete(ctx, schema)
+                            }
+                            Pair(bracket, completions)
+                        }
                     }
-                    Pair(bracket, completions)
                 }
-            }.collect { (bracket, completions) ->
+                .collect { (bracket, completions) ->
                 _bracketMatch.value = bracket
                 _completionItems.value = completions
             }
