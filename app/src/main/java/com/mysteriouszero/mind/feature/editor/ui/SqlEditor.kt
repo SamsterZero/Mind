@@ -82,6 +82,7 @@ fun SqlEditor(
     activeMatchIndex: State<Int> = remember { mutableIntStateOf(-1) },
     diagnostics: State<List<EditorDiagnostic>> = remember { mutableStateOf(emptyList()) },
     bracketMatch: State<BracketMatch?> = remember { mutableStateOf(null) },
+    transientHighlightRange: State<TextRange?> = remember { mutableStateOf(null) },
     onCommand: (EditorCommand) -> Boolean = { false },
     modifier: Modifier = Modifier,
     palette: SqlSyntaxPalette = SqlSyntaxPalette.fromMindColors(LocalMindColors.current),
@@ -116,6 +117,7 @@ fun SqlEditor(
     val activeMatchBg = mindColors.warningDiagnostic.copy(alpha = 0.55f)
     val bracketMatchBg = mindColors.primary.copy(alpha = 0.22f)
     val bracketMismatchBg = mindColors.errorDiagnostic.copy(alpha = 0.28f)
+    val transientHighlightBg = mindColors.primary.copy(alpha = 0.18f)
     val errorColor = mindColors.errorDiagnostic
     val warningColor = mindColors.warningDiagnostic
 
@@ -211,6 +213,19 @@ fun SqlEditor(
                 }
             }
 
+            val transientRange = transientHighlightRange.value
+            if (transientRange != null) {
+                val start = transientRange.start.coerceIn(0, length)
+                val end = transientRange.end.coerceIn(0, length)
+                if (end > start) {
+                    addStyle(
+                        SpanStyle(background = transientHighlightBg),
+                        start,
+                        end,
+                    )
+                }
+            }
+
             val bracket = bracketMatch.value
             if (bracket != null) {
                 val bg = if (bracket.isMatched) bracketMatchBg else bracketMismatchBg
@@ -239,7 +254,7 @@ fun SqlEditor(
         modifier = modifier
             .fillMaxSize()
             .background(mindColors.editorBackground)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(
