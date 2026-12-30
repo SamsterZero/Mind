@@ -460,7 +460,7 @@ private fun createLiquidGlassRenderEffect(
     widthPx: Float,
     heightPx: Float,
     edge: LiquidGlassEdge,
-): AndroidRenderEffect? {
+): AndroidRenderEffect {
     val blur = AndroidRenderEffect.createBlurEffect(
         blurRadiusPx,
         blurRadiusPx,

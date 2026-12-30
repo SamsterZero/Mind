@@ -2,8 +2,8 @@
 agp = "9.5.3"
 kotlin = "2.5.0"
 
-coreKtx = "1.19.1"
-activityCompose = "1.13.0"
+coreKtx = "1.20.0"
+activityCompose = "1.13.1"
 composeBom = "2026.12.00"
 lifecycle = "2.11.1"
 navigationCompose = "2.10.2"
@@ -11,8 +11,8 @@ navigationCompose = "2.10.2"
 junit = "4.13.2"
 junitVersion = "1.3.0"
 espressoCore = "3.7.0"
-postgresJdbc = "42.2.5"
-mariadbJdbc = "2.3.0"
+postgresJdbc = "42.7.15"
+mariadbJdbc = "4.0.0"
 
 [libraries]
 # Android core

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun MindSplashScreen(
@@ -63,14 +64,14 @@ fun MindSplashScreen(
             glowAlpha.animateTo(0.38f, animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing))
             glowAlpha.animateTo(0.16f, animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing))
         }
-        delay(180L)
+        delay(180L.milliseconds)
         launch {
             textAlpha.animateTo(1f, animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing))
         }
         launch {
             textOffsetY.animateTo(0f, animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing))
         }
-        delay(900L)
+        delay(900L.milliseconds)
         onFinished()
     }
 
