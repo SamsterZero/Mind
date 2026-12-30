@@ -9,9 +9,11 @@ import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -22,6 +24,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +36,7 @@ import androidx.core.animation.doOnEnd
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mysteriouszero.mind.core.designsystem.MindSplashScreen
 import com.mysteriouszero.mind.core.designsystem.MindTheme
+import com.mysteriouszero.mind.feature.editor.ui.EditorViewModel
 import com.mysteriouszero.mind.feature.editor.ui.SqlWorkspace
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset
 import com.mysteriouszero.mind.feature.theme.ui.ThemeEditorScreen
@@ -50,6 +54,11 @@ private enum class SettingsRoute {
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -85,14 +94,36 @@ class MainActivity : ComponentActivity() {
             val needsComposeSplash = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
             var showSplash by rememberSaveable { mutableStateOf(needsComposeSplash) }
             val themeViewModel: ThemeViewModel = viewModel()
+            val editorViewModel: EditorViewModel = viewModel()
             val presets by themeViewModel.presets.collectAsState()
             val themeSelection by themeViewModel.selection.collectAsState()
             val feedbackMessage by themeViewModel.feedbackMessage.collectAsState()
+            val beautifyOptions by editorViewModel.beautifyOptions.collectAsState()
+            val uglifyOptions by editorViewModel.uglifyOptions.collectAsState()
+            val editorPreferences by editorViewModel.preferences.collectAsState()
             val resolvedTheme = themeViewModel.resolveActiveTheme(
                 presetsList = presets,
                 selectionState = themeSelection,
                 systemIsDark = isSystemInDarkTheme(),
             )
+            LaunchedEffect(resolvedTheme.isDark) {
+                val barStyle = if (resolvedTheme.isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        scrim = android.graphics.Color.TRANSPARENT,
+                        darkScrim = android.graphics.Color.TRANSPARENT,
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                    window.isStatusBarContrastEnforced = false
+                }
+            }
 
             var settingsRoute by remember { mutableStateOf(SettingsRoute.NONE) }
             var editingDraft by remember { mutableStateOf<ThemePreset?>(null) }
@@ -151,6 +182,16 @@ class MainActivity : ComponentActivity() {
                                     onSelectPreset = themeViewModel::selectPreset,
                                     onOpenThemeManager = { settingsRoute = SettingsRoute.THEME_MANAGER },
                                     onBack = { settingsRoute = SettingsRoute.NONE },
+                                    beautifyOptions = beautifyOptions,
+                                    uglifyOptions = uglifyOptions,
+                                    onUpdateBeautifyOptions = editorViewModel::updateBeautifyOptions,
+                                    onUpdateUglifyOptions = editorViewModel::updateUglifyOptions,
+                                    confirmDestructiveQueries = editorPreferences.confirmDestructiveQueries,
+                                    onUpdateConfirmDestructiveQueries = { enabled ->
+                                        editorViewModel.updatePreferences(
+                                            editorPreferences.copy(confirmDestructiveQueries = enabled),
+                                        )
+                                    },
                                 )
                             }
                             SettingsRoute.THEME_MANAGER -> {
@@ -158,6 +199,7 @@ class MainActivity : ComponentActivity() {
                                     presets = presets,
                                     selectedPresetId = themeSelection.selectedPresetId,
                                     feedbackMessage = feedbackMessage,
+                                    isDarkMode = resolvedTheme.isDark,
                                     onClearFeedback = themeViewModel::clearFeedback,
                                     onSelectPreset = themeViewModel::selectPreset,
                                     onCreateTheme = {

@@ -1,17 +1,23 @@
 package com.mysteriouszero.mind.feature.theme.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -23,16 +29,21 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
+import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,7 +54,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.mysteriouszero.mind.core.designsystem.LocalMindColors
+import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
+import com.mysteriouszero.mind.editor.core.SqlKeywordCasing
+import com.mysteriouszero.mind.editor.core.SqlLanguageIntelligence
+import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
 import com.mysteriouszero.mind.feature.theme.engine.ThemeResolver
 import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset
@@ -59,6 +77,12 @@ fun ThemeSettingsScreen(
     onSelectPreset: (String) -> Unit,
     onOpenThemeManager: () -> Unit,
     onBack: () -> Unit,
+    beautifyOptions: SqlBeautifyOptions = SqlBeautifyOptions(),
+    uglifyOptions: SqlUglifyOptions = SqlUglifyOptions(),
+    onUpdateBeautifyOptions: (SqlBeautifyOptions) -> Unit = {},
+    onUpdateUglifyOptions: (SqlUglifyOptions) -> Unit = {},
+    confirmDestructiveQueries: Boolean = true,
+    onUpdateConfirmDestructiveQueries: (Boolean) -> Unit = {},
 ) {
     val systemDark = isSystemInDarkTheme()
     val activePreset = presets.firstOrNull { it.id == selection.selectedPresetId }
@@ -72,6 +96,7 @@ fun ThemeSettingsScreen(
     var dropdownExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.navigationBars),
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
@@ -102,19 +127,27 @@ fun ThemeSettingsScreen(
                     text = "Appearance Mode",
                     style = MaterialTheme.typography.labelLarge,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AppearanceMode.entries.forEach { mode ->
-                        FilterChip(
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AppearanceMode.entries.forEachIndexed { index, mode ->
+                        SegmentedButton(
                             selected = selection.appearanceMode == mode,
                             onClick = { onSelectAppearanceMode(mode) },
-                            shape = CircleShape,
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = AppearanceMode.entries.size,
+                            ),
                             label = { Text(mode.label) },
                         )
                     }
                 }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Live Preview",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                ThemePreviewCard(resolvedTheme = resolved)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,43 +159,33 @@ fun ThemeSettingsScreen(
                     expanded = dropdownExpanded,
                     onExpandedChange = { dropdownExpanded = it },
                 ) {
-                    OutlinedTextField(
+                    MindCompactTextField(
                         value = activePreset.name,
                         onValueChange = {},
                         readOnly = true,
-                        singleLine = true,
-                        supportingText = {
-                            val variants = buildList {
-                                if (activePreset.hasLight) add("Light")
-                                if (activePreset.hasDark) add("Dark")
-                            }.joinToString(" + ")
-                            Text(
-                                "Variants: $variants • Active: ${if (resolved.isDark) "Dark" else "Light"}",
-                            )
-                        },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                        modifier = Modifier.fillMaxWidth(),
+                        fieldModifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                     )
                     DropdownMenu(
                         expanded = dropdownExpanded,
                         onDismissRequest = { dropdownExpanded = false },
                     ) {
+                        val context = LocalContext.current
                         presets.forEach { preset ->
-                            val swatchColors = (preset.dark ?: preset.light)?.colors
+                            val dots = resolvePresetSwatchDots(preset, resolved.isDark, context)
                             DropdownMenuItem(
                                 text = {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        if (swatchColors != null) {
+                                        if (dots != null) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(12.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color(swatchColors.primary)),
+                                                    .background(dots.second),
                                             )
                                         }
                                         Column {
@@ -190,23 +213,148 @@ fun ThemeSettingsScreen(
                 }
             }
 
-            OutlinedButton(
-                onClick = onOpenThemeManager,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start,
             ) {
-                Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Manage Themes")
+                TextButton(onClick = onOpenThemeManager) {
+                    Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Manage Themes")
+                }
             }
 
             HorizontalDivider()
 
             Text(
-                text = "Live Preview",
-                style = MaterialTheme.typography.labelLarge,
+                text = "Execution",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
             )
-            ThemePreviewCard(resolvedTheme = resolved)
+
+            SettingSwitchRow(
+                title = "Confirm destructive queries",
+                subtitle = "Prompt before DROP, TRUNCATE, or UPDATE/DELETE without WHERE",
+                checked = confirmDestructiveQueries,
+                onCheckedChange = onUpdateConfirmDestructiveQueries,
+            )
+
+            HorizontalDivider()
+
+            Text(
+                text = "SQL Formatting",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Beautify Keyword Casing",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SqlKeywordCasing.entries.forEachIndexed { index, casing ->
+                        val label = when (casing) {
+                            SqlKeywordCasing.UPPERCASE -> "UPPER"
+                            SqlKeywordCasing.LOWERCASE -> "lower"
+                            SqlKeywordCasing.PRESERVE -> "Keep"
+                        }
+                        SegmentedButton(
+                            selected = beautifyOptions.keywordCasing == casing,
+                            onClick = {
+                                onUpdateBeautifyOptions(beautifyOptions.copy(keywordCasing = casing))
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = SqlKeywordCasing.entries.size,
+                            ),
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+
+            SettingSwitchRow(
+                title = "Break major clauses onto new lines",
+                checked = beautifyOptions.breakMajorClauses,
+                onCheckedChange = { checked ->
+                    onUpdateBeautifyOptions(beautifyOptions.copy(breakMajorClauses = checked))
+                },
+            )
+            SettingSwitchRow(
+                title = "Break before commas",
+                checked = beautifyOptions.breakBeforeComma,
+                onCheckedChange = { checked ->
+                    onUpdateBeautifyOptions(beautifyOptions.copy(breakBeforeComma = checked))
+                },
+            )
+            SettingSwitchRow(
+                title = "Preserve SQL comments when minifying",
+                checked = uglifyOptions.preserveComments,
+                onCheckedChange = { checked ->
+                    onUpdateUglifyOptions(uglifyOptions.copy(preserveComments = checked))
+                },
+            )
+
+            val formatter = remember { SqlLanguageIntelligence() }
+            val formattedSample = remember(beautifyOptions) {
+                formatter.beautify(
+                    "Select id, name, email From users Where active = 1 Order By name;",
+                    beautifyOptions,
+                )
+            }
+            val mindColors = LocalMindColors.current
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = mindColors.editorBackground,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = formattedSample,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = mindColors.editorForeground,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+        )
     }
 }
