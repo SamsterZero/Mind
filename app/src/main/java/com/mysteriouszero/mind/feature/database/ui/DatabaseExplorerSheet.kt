@@ -1,13 +1,19 @@
 package com.mysteriouszero.mind.feature.database.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,20 +23,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -42,9 +57,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
@@ -56,6 +72,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +111,7 @@ fun DatabaseExplorerSheet(
     dataError: String?,
     onRefreshSchema: () -> Unit,
     onInspectObject: (DatabaseObject) -> Unit,
+    onClearSelectedDetails: () -> Unit = {},
     onBrowseObject: (DatabaseObject, Int) -> Unit,
     onCloseDataBrowser: () -> Unit,
     onInsertName: (String) -> Unit,
@@ -113,7 +131,7 @@ fun DatabaseExplorerSheet(
     onDropIndex: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var pendingImportDialog by remember { mutableStateOf<Pair<DatabaseObject, DataExchangeFormat>?>(null) }
 
     ModalBottomSheet(
@@ -123,7 +141,7 @@ fun DatabaseExplorerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 260.dp, max = 560.dp)
+                .heightIn(min = 260.dp)
                 .padding(bottom = 16.dp),
         ) {
             if (browsingPage != null) {
@@ -268,11 +286,10 @@ private fun ImportOptionsDialog(
                         )
                     }
                     if (useNullToken) {
-                        OutlinedTextField(
+                        MindCompactTextField(
                             value = nullToken,
                             onValueChange = { nullToken = it },
-                            label = { Text("NULL token") },
-                            singleLine = true,
+                            label = "NULL token",
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -365,6 +382,11 @@ private fun ObjectExplorerContent(
         }
     }
 
+    var filterQuery by remember { mutableStateOf("") }
+    var expandedKinds by remember {
+        mutableStateOf(setOf(DatabaseObjectKind.TABLE, DatabaseObjectKind.COLLECTION))
+    }
+
     if (isLoading || isImportingData) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }
@@ -374,6 +396,40 @@ private fun ObjectExplorerContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+    }
+
+    if (objects.isNotEmpty()) {
+        MindCompactTextField(
+            value = filterQuery,
+            onValueChange = { filterQuery = it },
+            placeholder = "Filter objects",
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon = if (filterQuery.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = { filterQuery = "" },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear filter",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
         )
     }
     HorizontalDivider()
@@ -394,82 +450,177 @@ private fun ObjectExplorerContent(
         return
     }
 
-    val grouped = remember(objects) {
-        objects.groupBy { it.kind }
+    val filteredObjects = remember(objects, filterQuery) {
+        val q = filterQuery.trim()
+        if (q.isEmpty()) {
+            objects
+        } else {
+            objects.filter { obj ->
+                obj.name.contains(q, ignoreCase = true) ||
+                    (obj.schema?.contains(q, ignoreCase = true) == true)
+            }
+        }
     }
+
+    if (filteredObjects.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "No objects matching \"$filterQuery\".",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+
+    val sectionOrder = remember {
+        listOf(
+            DatabaseObjectKind.TABLE,
+            DatabaseObjectKind.INDEX,
+            DatabaseObjectKind.VIEW,
+            DatabaseObjectKind.TRIGGER,
+            DatabaseObjectKind.MATERIALIZED_VIEW,
+            DatabaseObjectKind.SEQUENCE,
+            DatabaseObjectKind.FUNCTION,
+            DatabaseObjectKind.PROCEDURE,
+            DatabaseObjectKind.COLLECTION,
+            DatabaseObjectKind.KEYSPACE,
+            DatabaseObjectKind.OTHER,
+        )
+    }
+
+    val grouped = remember(filteredObjects) {
+        val byKind = filteredObjects.groupBy { it.kind }
+        sectionOrder.mapNotNull { kind ->
+            byKind[kind]?.let { kind to it }
+        }
+    }
+
+    val isFiltering = filterQuery.isNotBlank()
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
     ) {
-        for ((kind, itemsForKind) in grouped) {
+        grouped.forEachIndexed { sectionIndex, (kind, itemsForKind) ->
+            val isExpanded = isFiltering || (kind in expandedKinds)
             item(key = "header_${kind.name}") {
-                Text(
-                    text = kindGroupLabel(kind),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            items(itemsForKind, key = { "${it.kind.name}_${it.schema}_${it.name}" }) { obj ->
-                val isSelected = selectedDetails?.obj == obj
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onInspectObject(obj) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TableChart,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = obj.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (isSelected) {
-                            selectedDetails.rowCountEstimate?.let { count ->
-                                Text(
-                                    text = "$count rows",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                        .defaultMinSize(minHeight = 44.dp)
+                        .clickable {
+                            expandedKinds = if (kind in expandedKinds) {
+                                expandedKinds - kind
+                            } else {
+                                expandedKinds + kind
                             }
                         }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) {
+                            Icons.Rounded.KeyboardArrowDown
+                        } else {
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                        },
+                        contentDescription = if (isExpanded) "Collapse ${kindGroupLabel(kind)}" else "Expand ${kindGroupLabel(kind)}",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "${kindGroupLabel(kind)} (${itemsForKind.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (isExpanded) {
+                items(itemsForKind, key = { "${it.kind.name}_${it.schema}_${it.name}" }) { obj ->
+                    val isSelected = selectedDetails?.obj == obj
+                    val objIcon = when (obj.kind) {
+                        DatabaseObjectKind.INDEX -> Icons.Rounded.Key
+                        DatabaseObjectKind.VIEW, DatabaseObjectKind.MATERIALIZED_VIEW -> Icons.Rounded.Visibility
+                        DatabaseObjectKind.TRIGGER -> Icons.Rounded.Bolt
+                        else -> Icons.Rounded.TableChart
                     }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable { onInspectObject(obj) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = objIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = obj.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isSelected) {
+                                selectedDetails.rowCountEstimate?.let { count ->
+                                    Text(
+                                        text = "$count rows",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
 
-                    if (isSelected) {
-                        ObjectDetailsPanel(
-                            details = selectedDetails,
-                            capabilities = capabilities,
-                            supportsSql = engine.defaultQueryLanguage.startsWith("sql"),
-                            indexes = indexes,
-                            onBrowse = { onBrowseObject(obj) },
-                            onInsertName = { onInsertName(obj.name) },
-                            onGenerateQuery = { onGenerateQuery(obj) },
-                            onExport = onExportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
-                            onImport = onImportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
-                            onCreateIndex = onCreateIndex,
-                            onDropIndex = onDropIndex,
-                        )
+                        if (isSelected) {
+                            ObjectDetailsPanel(
+                                engine = engine,
+                                details = selectedDetails,
+                                capabilities = capabilities,
+                                supportsSql = engine.defaultQueryLanguage.startsWith("sql"),
+                                indexes = indexes,
+                                onBrowse = { onBrowseObject(obj) },
+                                onInsertName = { onInsertName(obj.name) },
+                                onGenerateQuery = { onGenerateQuery(obj) },
+                                onExport = onExportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
+                                onImport = onImportObject?.let { cb -> { fmt -> cb(obj, fmt) } },
+                                onCreateIndex = onCreateIndex,
+                                onDropIndex = onDropIndex,
+                            )
+                        }
                     }
                 }
-                HorizontalDivider(thickness = 0.5.dp)
+            }
+            if (sectionIndex < grouped.lastIndex) {
+                item(key = "divider_${kind.name}") {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ObjectDetailsPanel(
+    engine: DatabaseEngine,
     details: DatabaseObjectDetails,
     capabilities: DatabaseCapabilities,
     supportsSql: Boolean,
@@ -484,6 +635,18 @@ private fun ObjectDetailsPanel(
 ) {
     var showCreateIndexDialog by remember { mutableStateOf(false) }
     var indexPendingDrop by remember { mutableStateOf<String?>(null) }
+    val compactButtonModifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
+    val compactButtonPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+    val browsable = capabilities.supportsDataBrowsing &&
+        details.obj.kind != DatabaseObjectKind.INDEX &&
+        details.obj.kind != DatabaseObjectKind.TRIGGER
+    val browsableForExchange = capabilities.supportsDataBrowsing &&
+        (details.obj.kind == DatabaseObjectKind.TABLE ||
+            details.obj.kind == DatabaseObjectKind.VIEW ||
+            details.obj.kind == DatabaseObjectKind.MATERIALIZED_VIEW)
+    val mutableForExchange = capabilities.supportsDataMutation &&
+        details.obj.kind == DatabaseObjectKind.TABLE
+
     Surface(
         shape = MaterialTheme.shapes.small,
         tonalElevation = 2.dp,
@@ -492,9 +655,122 @@ private fun ObjectDetailsPanel(
             .padding(top = 8.dp),
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (browsable) {
+                Button(
+                    onClick = onBrowse,
+                    modifier = compactButtonModifier,
+                    contentPadding = compactButtonPadding,
+                ) {
+                    Text("Browse")
+                }
+            }
+            if (supportsSql &&
+                details.obj.kind != DatabaseObjectKind.INDEX &&
+                details.obj.kind != DatabaseObjectKind.TRIGGER
+            ) {
+                OutlinedButton(
+                    onClick = onGenerateQuery,
+                    modifier = compactButtonModifier,
+                    contentPadding = compactButtonPadding,
+                ) {
+                    Text("SELECT")
+                }
+            }
+            OutlinedButton(
+                onClick = onInsertName,
+                modifier = compactButtonModifier,
+                contentPadding = compactButtonPadding,
+            ) {
+                Text("Insert")
+            }
+            if (browsableForExchange && onExport != null) {
+                var exportOpen by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(
+                        onClick = { exportOpen = true },
+                        modifier = compactButtonModifier,
+                        contentPadding = compactButtonPadding,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Export")
+                    }
+                    DropdownMenu(
+                        expanded = exportOpen,
+                        onDismissRequest = { exportOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Export CSV") },
+                            onClick = {
+                                exportOpen = false
+                                onExport(DataExchangeFormat.CSV)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Export JSON") },
+                            onClick = {
+                                exportOpen = false
+                                onExport(DataExchangeFormat.JSON)
+                            },
+                        )
+                    }
+                }
+            }
+            if (mutableForExchange && onImport != null) {
+                var importOpen by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(
+                        onClick = { importOpen = true },
+                        modifier = compactButtonModifier,
+                        contentPadding = compactButtonPadding,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Upload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Import")
+                    }
+                    DropdownMenu(
+                        expanded = importOpen,
+                        onDismissRequest = { importOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Import CSV") },
+                            onClick = {
+                                importOpen = false
+                                onImport(DataExchangeFormat.CSV)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Import JSON") },
+                            onClick = {
+                                importOpen = false
+                                onImport(DataExchangeFormat.JSON)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (details.fields.isNotEmpty()) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
             for (field in details.fields) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -521,33 +797,7 @@ private fun ObjectDetailsPanel(
                     )
                 }
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val browsable = capabilities.supportsDataBrowsing &&
-                    details.obj.kind != DatabaseObjectKind.INDEX &&
-                    details.obj.kind != DatabaseObjectKind.TRIGGER
-                if (browsable) {
-                    OutlinedButton(onClick = onBrowse) {
-                        Text("Browse")
-                    }
-                }
-                OutlinedButton(onClick = onInsertName) {
-                    Text("Insert")
-                }
-                if (supportsSql &&
-                    details.obj.kind != DatabaseObjectKind.INDEX &&
-                    details.obj.kind != DatabaseObjectKind.TRIGGER
-                ) {
-                    OutlinedButton(onClick = onGenerateQuery) {
-                        Text("SELECT")
-                    }
-                }
-            }
+        }
             if (details.obj.kind == DatabaseObjectKind.TRIGGER && details.definitionSql != null) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 Text(
@@ -643,92 +893,14 @@ private fun ObjectDetailsPanel(
                     }
                 }
             }
-            val browsableForExchange = capabilities.supportsDataBrowsing &&
-                (details.obj.kind == DatabaseObjectKind.TABLE ||
-                    details.obj.kind == DatabaseObjectKind.VIEW ||
-                    details.obj.kind == DatabaseObjectKind.MATERIALIZED_VIEW)
-            val mutableForExchange = capabilities.supportsDataMutation &&
-                details.obj.kind == DatabaseObjectKind.TABLE
-            if ((browsableForExchange && onExport != null) || (mutableForExchange && onImport != null)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (browsableForExchange && onExport != null) {
-                        var exportOpen by remember { mutableStateOf(false) }
-                        Box {
-                            OutlinedButton(onClick = { exportOpen = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Export")
-                            }
-                            DropdownMenu(
-                                expanded = exportOpen,
-                                onDismissRequest = { exportOpen = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Export CSV") },
-                                    onClick = {
-                                        exportOpen = false
-                                        onExport(DataExchangeFormat.CSV)
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Export JSON") },
-                                    onClick = {
-                                        exportOpen = false
-                                        onExport(DataExchangeFormat.JSON)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    if (mutableForExchange && onImport != null) {
-                        var importOpen by remember { mutableStateOf(false) }
-                        Box {
-                            OutlinedButton(onClick = { importOpen = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Upload,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Import")
-                            }
-                            DropdownMenu(
-                                expanded = importOpen,
-                                onDismissRequest = { importOpen = false },
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Import CSV") },
-                                    onClick = {
-                                        importOpen = false
-                                        onImport(DataExchangeFormat.CSV)
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Import JSON") },
-                                    onClick = {
-                                        importOpen = false
-                                        onImport(DataExchangeFormat.JSON)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
     if (showCreateIndexDialog && onCreateIndex != null) {
         CreateIndexDialog(
             tableName = details.obj.name,
-            availableColumns = details.fields.map { it.name },
+            availableFields = details.fields,
+            engine = engine,
             onConfirm = { request ->
                 showCreateIndexDialog = false
                 onCreateIndex(request)
@@ -760,113 +932,6 @@ private fun ObjectDetailsPanel(
             },
         )
     }
-}
-
-@Composable
-private fun CreateIndexDialog(
-    tableName: String,
-    availableColumns: List<String>,
-    onConfirm: (CreateIndexRequest) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var indexName by remember { mutableStateOf("idx_${tableName}_") }
-    var selectedColumns by remember { mutableStateOf<List<String>>(emptyList()) }
-    var isUnique by remember { mutableStateOf(false) }
-    var whereClause by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Create Index on $tableName") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = indexName,
-                    onValueChange = { indexName = it },
-                    label = { Text("Index name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "Columns (tap in order):",
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 150.dp),
-                ) {
-                    for (col in availableColumns) {
-                        val order = selectedColumns.indexOf(col)
-                        val checked = order >= 0
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedColumns = if (checked) {
-                                        selectedColumns - col
-                                    } else {
-                                        selectedColumns + col
-                                    }
-                                },
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = {
-                                    selectedColumns = if (it) {
-                                        selectedColumns + col
-                                    } else {
-                                        selectedColumns - col
-                                    }
-                                },
-                            )
-                            Text(
-                                text = if (checked) "$col (#${order + 1})" else col,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            )
-                        }
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable { isUnique = !isUnique },
-                ) {
-                    Checkbox(checked = isUnique, onCheckedChange = { isUnique = it })
-                    Text("Unique index", style = MaterialTheme.typography.bodySmall)
-                }
-                OutlinedTextField(
-                    value = whereClause,
-                    onValueChange = { whereClause = it },
-                    label = { Text("Partial WHERE clause (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(
-                        CreateIndexRequest(
-                            indexName = indexName.trim(),
-                            tableName = tableName,
-                            columns = selectedColumns,
-                            isUnique = isUnique,
-                            whereClause = whereClause.trim().ifEmpty { null },
-                        ),
-                    )
-                },
-                enabled = indexName.isNotBlank() && selectedColumns.isNotEmpty(),
-            ) {
-                Text("Create")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
 }
 
 @Composable
@@ -1138,21 +1203,16 @@ private fun RecordEditorDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedTextField(
+                        MindCompactTextField(
                             value = if (isNull) "NULL" else textValues.value[col.name].orEmpty(),
                             onValueChange = { updated ->
                                 textValues.value = textValues.value + (col.name to updated)
                             },
-                            label = {
-                                Text(
-                                    buildString {
-                                        append(col.name)
-                                        if (col.type.isNotBlank()) append(" (${col.type})")
-                                    },
-                                )
+                            label = buildString {
+                                append(col.name)
+                                if (col.type.isNotBlank()) append(" (${col.type})")
                             },
                             enabled = !isNull,
-                            singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {

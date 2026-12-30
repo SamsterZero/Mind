@@ -2,15 +2,19 @@ package com.mysteriouszero.mind.feature.database.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
@@ -28,8 +32,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -48,6 +52,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,26 +73,41 @@ fun QueryLibrarySheet(
     onClearHistory: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var currentConnectionOnly by remember { mutableStateOf(false) }
     var sqlPendingSave by remember { mutableStateOf<String?>(null) }
+    var fullErrorDialogEntry by remember { mutableStateOf<QueryHistoryEntry?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier.size(width = 32.dp, height = 4.dp),
+                    shape = RoundedCornerShape(2.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                ) {}
+            }
+        },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 280.dp, max = 560.dp)
-                .padding(bottom = 16.dp),
+                .heightIn(min = 280.dp)
+                .padding(bottom = 12.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -103,11 +126,13 @@ fun QueryLibrarySheet(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
+                    modifier = Modifier.height(38.dp),
                     text = { Text("History (${history.size})") },
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
+                    modifier = Modifier.height(38.dp),
                     text = { Text("Saved (${savedQueries.size})") },
                 )
             }
@@ -115,30 +140,36 @@ fun QueryLibrarySheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                OutlinedTextField(
+                MindCompactTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search SQL or title...") },
+                    placeholder = "Search SQL or title...",
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
                     },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(28.dp),
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Clear search",
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
+                    } else {
+                        null
                     },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -193,22 +224,39 @@ fun QueryLibrarySheet(
                         modifier = Modifier.padding(16.dp),
                     )
                 } else {
+                    val groupedHistory = remember(filtered) {
+                        val nowMillis = System.currentTimeMillis()
+                        filtered.groupBy { formatHistoryDayBucket(it.executedAtMillis, nowMillis) }
+                    }
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        items(filtered, key = { it.id }) { entry ->
-                            HistoryItemRow(
-                                entry = entry,
-                                onLoad = {
-                                    onLoadSql(entry.sql)
-                                    onDismiss()
-                                },
-                                onOpenInNewTab = {
-                                    onOpenInNewTab(null, entry.sql)
-                                    onDismiss()
-                                },
-                                onSave = { sqlPendingSave = entry.sql },
-                                onDelete = { onDeleteHistoryEntry(entry.id) },
-                            )
-                            HorizontalDivider()
+                        for ((dayHeader, entriesForDay) in groupedHistory) {
+                            item(key = "day_$dayHeader") {
+                                Text(
+                                    text = dayHeader,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                            items(entriesForDay, key = { it.id }) { entry ->
+                                HistoryItemRow(
+                                    entry = entry,
+                                    onLoad = {
+                                        onLoadSql(entry.sql)
+                                        onDismiss()
+                                    },
+                                    onOpenInNewTab = {
+                                        onOpenInNewTab(null, entry.sql)
+                                        onDismiss()
+                                    },
+                                    onSave = { sqlPendingSave = entry.sql },
+                                    onDelete = { onDeleteHistoryEntry(entry.id) },
+                                    onShowFullError = { fullErrorDialogEntry = entry },
+                                )
+                                HorizontalDivider(thickness = 0.5.dp)
+                            }
                         }
                     }
                 }
@@ -266,6 +314,26 @@ fun QueryLibrarySheet(
             onDismiss = { sqlPendingSave = null },
         )
     }
+
+    fullErrorDialogEntry?.let { errEntry ->
+        AlertDialog(
+            onDismissRequest = { fullErrorDialogEntry = null },
+            title = { Text("Query Error") },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = errEntry.summaryText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { fullErrorDialogEntry = null }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -275,16 +343,26 @@ private fun HistoryItemRow(
     onOpenInNewTab: () -> Unit,
     onSave: () -> Unit,
     onDelete: () -> Unit,
+    onShowFullError: () -> Unit,
 ) {
+    val timeLabel = remember(entry.executedAtMillis) {
+        formatHistoryTime(entry.executedAtMillis)
+    }
+    val previewSql = remember(entry.sql) {
+        formatSqlPreview(entry.sql)
+    }
+    val cleanedSummary = remember(entry.summaryText, entry.succeeded) {
+        if (entry.succeeded) entry.summaryText else cleanHistoryErrorText(entry.summaryText)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onLoad)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
-            text = entry.sql.replace('\n', ' ').trim(),
+            text = previewSql,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -295,16 +373,24 @@ private fun HistoryItemRow(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "${entry.connectionName} • ${entry.durationMs} ms • ${entry.summaryText}",
+                text = "$timeLabel • ${entry.connectionName} • ${entry.durationMs} ms • $cleanedSummary",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (entry.succeeded) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     MaterialTheme.colorScheme.error
                 },
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (!entry.succeeded) {
+                            Modifier.clickable(onClick = onShowFullError)
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onOpenInNewTab, modifier = Modifier.size(32.dp)) {
@@ -344,8 +430,8 @@ private fun SavedQueryItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onLoad)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -385,14 +471,93 @@ private fun SavedQueryItemRow(
                 }
             }
         }
+        val previewSql = remember(item.sql) { formatSqlPreview(item.sql) }
         Text(
-            text = item.sql.replace('\n', ' ').trim(),
+            text = previewSql,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+private val sqliteErrorCodeRegex = Regex("""\s*\(code\s+\d+\s+[A-Z0-9_]+\)\s*:?\s*""")
+private val historyDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+private val historyTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+
+internal fun formatHistoryDayBucket(
+    executedAtMillis: Long,
+    nowMillis: Long = System.currentTimeMillis(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    val today = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
+    val entryDate = Instant.ofEpochMilli(executedAtMillis).atZone(zoneId).toLocalDate()
+    return when (entryDate) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> historyDateFormatter.format(entryDate)
+    }
+}
+
+internal fun formatHistoryTime(
+    executedAtMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    val time = Instant.ofEpochMilli(executedAtMillis).atZone(zoneId).toLocalTime()
+    return historyTimeFormatter.format(time)
+}
+
+internal fun cleanHistoryErrorText(summary: String): String =
+    summary.replace(sqliteErrorCodeRegex, ": ").trim().trimStart(':').trim()
+
+internal fun formatSqlPreview(sql: String): String {
+    val stripped = buildString(sql.length) {
+        var i = 0
+        val len = sql.length
+        while (i < len) {
+            val c = sql[i]
+            when {
+                c == '\'' || c == '"' || c == '`' -> {
+                    val quote = c
+                    append(c)
+                    i++
+                    while (i < len) {
+                        val sc = sql[i]
+                        append(sc)
+                        if (sc == quote) {
+                            if (i + 1 < len && sql[i + 1] == quote) {
+                                append(sql[i + 1])
+                                i += 2
+                            } else {
+                                i++
+                                break
+                            }
+                        } else {
+                            i++
+                        }
+                    }
+                }
+                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                    i += 2
+                    while (i < len && sql[i] != '\n') i++
+                    append(' ')
+                }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    i += 2
+                    while (i + 1 < len && !(sql[i] == '*' && sql[i + 1] == '/')) i++
+                    i = if (i + 1 < len) i + 2 else len
+                    append(' ')
+                }
+                else -> {
+                    append(c)
+                    i++
+                }
+            }
+        }
+    }
+    val normalized = stripped.replace(Regex("""\s+"""), " ").trim()
+    return normalized.ifEmpty { sql.replace(Regex("""\s+"""), " ").trim() }
 }
 
 @Composable
@@ -409,11 +574,10 @@ private fun SaveQueryDialog(
         title = { Text("Save query") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                MindCompactTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Query title") },
-                    singleLine = true,
+                    label = "Query title",
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (activeConnectionName != null) {
