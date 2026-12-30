@@ -12,16 +12,22 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -43,12 +49,28 @@ fun MindCompactTextField(
     singleLine: Boolean = true,
     minHeight: Dp = 44.dp,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    maskInput: Boolean = false,
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val state = rememberTextFieldState(value)
+    val currentValue by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+
+    LaunchedEffect(value) {
+        if (state.text.toString() != value) {
+            state.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { text ->
+            if (text != currentValue) {
+                currentOnValueChange(text)
+            }
+        }
+    }
 
     val borderColor = when {
         isError -> MaterialTheme.colorScheme.error
@@ -61,15 +83,17 @@ fun MindCompactTextField(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        @Suppress("DEPRECATION")
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            state = state,
             enabled = enabled,
             readOnly = readOnly,
-            singleLine = singleLine,
+            lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.Default,
             keyboardOptions = keyboardOptions,
-            visualTransformation = visualTransformation,
+            outputTransformation = if (maskInput) {
+                OutputTransformation { replace(0, length, "\u2022".repeat(length)) }
+            } else {
+                null
+            },
             interactionSource = interactionSource,
             textStyle = MaterialTheme.typography.bodyMedium.copy(
                 color = if (enabled) {
@@ -82,7 +106,7 @@ fun MindCompactTextField(
                 if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             ),
             modifier = fieldModifier.fillMaxWidth(),
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (label != null) {
                         Text(

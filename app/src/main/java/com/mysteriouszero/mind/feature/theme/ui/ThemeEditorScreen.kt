@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.mysteriouszero.mind.core.designsystem.LiquidGlassTopAppBar
@@ -67,6 +68,7 @@ import com.mysteriouszero.mind.feature.theme.model.ThemePreset
 import com.mysteriouszero.mind.feature.theme.model.ThemeVariant
 import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
 import com.mysteriouszero.mind.feature.theme.repository.ThemeSerializer
+import kotlin.math.roundToInt
 
 private enum class VariantOption(val label: String) {
     LIGHT("Light"),
@@ -554,16 +556,22 @@ private fun ColorPickerDialog(
     onApply: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var red by remember(initialArgb) { mutableFloatStateOf(((initialArgb ushr 16) and 0xFF).toFloat()) }
-    var green by remember(initialArgb) { mutableFloatStateOf(((initialArgb ushr 8) and 0xFF).toFloat()) }
-    var blue by remember(initialArgb) { mutableFloatStateOf((initialArgb and 0xFF).toFloat()) }
+    val redState = remember(initialArgb) {
+        SliderState(value = ((initialArgb ushr 16) and 0xFF) / 255f)
+    }
+    val greenState = remember(initialArgb) {
+        SliderState(value = ((initialArgb ushr 8) and 0xFF) / 255f)
+    }
+    val blueState = remember(initialArgb) {
+        SliderState(value = (initialArgb and 0xFF) / 255f)
+    }
     var hexText by remember(initialArgb) { mutableStateOf(ThemeColors.formatHexColor(initialArgb)) }
 
     fun syncHexFromRgb() {
         val a = (initialArgb ushr 24) and 0xFFL
-        val r = red.toInt().coerceIn(0, 255)
-        val g = green.toInt().coerceIn(0, 255)
-        val b = blue.toInt().coerceIn(0, 255)
+        val r = (redState.value * 255f).roundToInt().coerceIn(0, 255)
+        val g = (greenState.value * 255f).roundToInt().coerceIn(0, 255)
+        val b = (blueState.value * 255f).roundToInt().coerceIn(0, 255)
         val argb = (a shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
         hexText = ThemeColors.formatHexColor(argb)
     }
@@ -610,9 +618,9 @@ private fun ColorPickerDialog(
                         onValueChange = { input ->
                             hexText = input
                             ThemeColors.parseHexColor(input)?.let { argb ->
-                                red = ((argb ushr 16) and 0xFF).toFloat()
-                                green = ((argb ushr 8) and 0xFF).toFloat()
-                                blue = (argb and 0xFF).toFloat()
+                                redState.value = ((argb ushr 16) and 0xFF) / 255f
+                                greenState.value = ((argb ushr 8) and 0xFF) / 255f
+                                blueState.value = (argb and 0xFF) / 255f
                             }
                         },
                         label = "Hex (#RRGGBB)",
@@ -621,32 +629,29 @@ private fun ColorPickerDialog(
                     )
                 }
 
-                Text("Red: ${red.toInt()}", style = MaterialTheme.typography.labelSmall)
+                Text("Red: ${(redState.value * 255f).roundToInt()}", style = MaterialTheme.typography.labelSmall)
                 Slider(
-                    value = red,
+                    state = redState,
                     onValueChange = {
-                        red = it
+                        redState.value = it
                         syncHexFromRgb()
                     },
-                    valueRange = 0f..255f,
                 )
-                Text("Green: ${green.toInt()}", style = MaterialTheme.typography.labelSmall)
+                Text("Green: ${(greenState.value * 255f).roundToInt()}", style = MaterialTheme.typography.labelSmall)
                 Slider(
-                    value = green,
+                    state = greenState,
                     onValueChange = {
-                        green = it
+                        greenState.value = it
                         syncHexFromRgb()
                     },
-                    valueRange = 0f..255f,
                 )
-                Text("Blue: ${blue.toInt()}", style = MaterialTheme.typography.labelSmall)
+                Text("Blue: ${(blueState.value * 255f).roundToInt()}", style = MaterialTheme.typography.labelSmall)
                 Slider(
-                    value = blue,
+                    state = blueState,
                     onValueChange = {
-                        blue = it
+                        blueState.value = it
                         syncHexFromRgb()
                     },
-                    valueRange = 0f..255f,
                 )
             }
         },
@@ -662,9 +667,9 @@ private fun ColorPickerDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = {
-                        red = ((resetArgb ushr 16) and 0xFF).toFloat()
-                        green = ((resetArgb ushr 8) and 0xFF).toFloat()
-                        blue = (resetArgb and 0xFF).toFloat()
+                        redState.value = ((resetArgb ushr 16) and 0xFF) / 255f
+                        greenState.value = ((resetArgb ushr 8) and 0xFF) / 255f
+                        blueState.value = (resetArgb and 0xFF) / 255f
                         hexText = ThemeColors.formatHexColor(resetArgb)
                     },
                 ) {
