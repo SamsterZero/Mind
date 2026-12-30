@@ -14,6 +14,7 @@ import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
 import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
+import com.mysteriouszero.mind.feature.editor.data.SqlFormattingPreferencesStore
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         defaultDispatcher = Dispatchers.Default,
         ioDispatcher = Dispatchers.IO,
         scope = viewModelScope,
+        formattingPreferencesStore = SqlFormattingPreferencesStore(
+            File(application.filesDir, "sql_formatting_prefs.json"),
+        ),
     )
 
     val textFieldState: TextFieldState get() = session.textFieldState
@@ -90,6 +94,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         session.beautifySelectionOrDocument(options)
     fun uglifySelectionOrDocument(options: SqlUglifyOptions = uglifyOptions.value) =
         session.uglifySelectionOrDocument(options)
+    fun minifySelectionOrDocument(options: SqlUglifyOptions = uglifyOptions.value) =
+        session.minifySelectionOrDocument(options)
     fun updateBeautifyOptions(options: SqlBeautifyOptions) = session.updateBeautifyOptions(options)
     fun updateUglifyOptions(options: SqlUglifyOptions) = session.updateUglifyOptions(options)
     fun loadSqlInActiveTab(sql: String) = session.loadSqlInActiveTab(sql)

@@ -1,7 +1,11 @@
 package com.mysteriouszero.mind.core.designsystem
 
 import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -11,8 +15,19 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import com.mysteriouszero.mind.feature.theme.engine.ThemeResolver
 import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
@@ -127,14 +142,106 @@ data class MindExtendedColors(
     }
 }
 
-val LocalMindColors = staticCompositionLocalOf {
+val LocalMindColors = compositionLocalOf {
     MindExtendedColors.fromThemeColors(BundledThemePresets.Adwaita.light!!.colors)
+}
+
+private val ThemeTransitionSpec = tween<Float>(
+    durationMillis = 220,
+    easing = FastOutSlowInEasing,
+)
+
+private class ThemeTransitionHolder(
+    val layers: List<GraphicsLayer>,
+) {
+    var recordingIndex: Int = 0
+    var outgoingIndex: Int = -1
+    var hasRenderedFirstFrame: Boolean = false
+    var settledThemeKey: Any? = null
+    var pendingSnap: Boolean = false
+}
+
+@Composable
+private fun ThemeTransitionOverlay(
+    themeKey: Any,
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
+    if (!enabled) {
+        content()
+        return
+    }
+
+    val layer0 = rememberGraphicsLayer()
+    val layer1 = rememberGraphicsLayer()
+    val layer2 = rememberGraphicsLayer()
+    val holder = remember { ThemeTransitionHolder(listOf(layer0, layer1, layer2)) }
+    val fadeAlpha = remember { Animatable(0f) }
+    var transitionGeneration by remember { mutableIntStateOf(0) }
+
+    SideEffect {
+        if (holder.settledThemeKey != themeKey) {
+            if (holder.hasRenderedFirstFrame) {
+                val prevRecording = holder.recordingIndex
+                val nextRecording = (0..2).first { it != prevRecording && it != holder.outgoingIndex }
+                holder.outgoingIndex = prevRecording
+                holder.recordingIndex = nextRecording
+                holder.pendingSnap = true
+                transitionGeneration++
+            }
+            holder.settledThemeKey = themeKey
+        }
+    }
+
+    LaunchedEffect(transitionGeneration) {
+        if (transitionGeneration > 0) {
+            fadeAlpha.snapTo(1f)
+            holder.pendingSnap = false
+            fadeAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = ThemeTransitionSpec,
+            )
+            holder.outgoingIndex = -1
+        }
+    }
+
+    Box(
+        modifier = Modifier.drawWithContent {
+            val recLayer = holder.layers[holder.recordingIndex]
+            val outIdx = holder.outgoingIndex
+            val overlayAlpha = if (holder.pendingSnap) 1f else fadeAlpha.value
+            val canRecord = size.width >= 1f && size.height >= 1f
+            if (!canRecord) {
+                drawContent()
+            } else {
+                val recorded = runCatching {
+                    recLayer.record {
+                        this@drawWithContent.drawContent()
+                        if (outIdx in holder.layers.indices && overlayAlpha > 0.001f) {
+                            val outLayer = holder.layers[outIdx]
+                            outLayer.alpha = overlayAlpha
+                            drawLayer(outLayer)
+                        }
+                    }
+                }.isSuccess
+                if (recorded) {
+                    holder.hasRenderedFirstFrame = true
+                    drawLayer(recLayer)
+                } else {
+                    drawContent()
+                }
+            }
+        },
+    ) {
+        content()
+    }
 }
 
 @Composable
 fun MindTheme(
     resolvedTheme: ResolvedTheme? = null,
     themeMode: ThemeMode = ThemeMode.System,
+    animateTransitions: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -207,13 +314,19 @@ fun MindTheme(
         )
     }
 
-    CompositionLocalProvider(LocalMindColors provides ext) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = MindTypography,
-            shapes = MindShapes,
-            content = content,
-        )
+    val themeKey = Triple(active.preset.id, active.isDark, active.variant.colors)
+    ThemeTransitionOverlay(
+        themeKey = themeKey,
+        enabled = animateTransitions,
+    ) {
+        CompositionLocalProvider(LocalMindColors provides ext) {
+            MaterialTheme(
+                colorScheme = colorScheme,
+                typography = MindTypography,
+                shapes = MindShapes,
+                content = content,
+            )
+        }
     }
 }
 

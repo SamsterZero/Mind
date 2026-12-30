@@ -455,8 +455,35 @@ class SqlLanguageIntelligence(
 
         val sb = StringBuilder()
         var indentLevel = 0
+        var parenDepth = 0
+        val selectColumnDepths = HashSet<Int>()
+        val awaitingFirstSelectExpr = HashSet<Int>()
+        val setClauseDepths = HashSet<Int>()
+        val conditionDepths = HashSet<Int>()
+        val expandedParenDepths = HashSet<Int>()
+        val caseParenDepths = ArrayList<Int>()
+        var inCreateDdl = false
+        var inWithClause = false
+        var inValuesClause = false
+        var afterJoin = false
+        var awaitingBetweenAnd = false
         var needSpace = false
         var prevToken: FormatToken? = null
+        var prevPrevWordUpper: String? = null
+        var prevWordUpper: String? = null
+
+        fun currentIndentLevel(): Int =
+            indentLevel +
+                (if (parenDepth in selectColumnDepths) 1 else 0) +
+                (if (parenDepth in setClauseDepths) 1 else 0)
+
+        fun emitNewline(extraIndent: Int = 0) {
+            if (sb.isNotEmpty() && !endsWithNewline(sb)) {
+                sb.append('\n')
+                appendIndent(sb, indentUnit, (currentIndentLevel() + extraIndent).coerceAtLeast(0))
+                needSpace = false
+            }
+        }
 
         var i = 0
         while (i < tokens.size) {
@@ -469,7 +496,64 @@ class SqlLanguageIntelligence(
                     } else {
                         null
                     }
+                    val threeWordClause = if (
+                        i + 2 < tokens.size &&
+                        tokens[i + 1].type == FormatTokenType.WORD &&
+                        tokens[i + 2].type == FormatTokenType.WORD
+                    ) {
+                        "$upper ${tokens[i + 1].text.uppercase()} ${tokens[i + 2].text.uppercase()}"
+                    } else {
+                        null
+                    }
                     val formattedWord = applyKeywordCasing(tok.text, options.keywordCasing)
+
+                    val isDistinctFrom = upper == "FROM" &&
+                        prevWordUpper == "DISTINCT" &&
+                        (prevPrevWordUpper == "IS" || prevPrevWordUpper == "NOT")
+
+                    if (upper in SELECT_TERMINATING_KEYWORDS && !isDistinctFrom) {
+                        selectColumnDepths.remove(parenDepth)
+                        awaitingFirstSelectExpr.remove(parenDepth)
+                    } else if (twoWordClause != null && twoWordClause in SELECT_TERMINATING_TWO_WORD) {
+                        selectColumnDepths.remove(parenDepth)
+                        awaitingFirstSelectExpr.remove(parenDepth)
+                    }
+
+                    if (upper in SET_TERMINATING_KEYWORDS && !isDistinctFrom) {
+                        setClauseDepths.remove(parenDepth)
+                    } else if (twoWordClause != null && twoWordClause in SELECT_TERMINATING_TWO_WORD) {
+                        setClauseDepths.remove(parenDepth)
+                    }
+
+                    if (upper in CONDITION_TERMINATING_KEYWORDS && !isDistinctFrom) {
+                        conditionDepths.remove(parenDepth)
+                    } else if (twoWordClause != null && twoWordClause in CONDITION_TERMINATING_TWO_WORD) {
+                        conditionDepths.remove(parenDepth)
+                    }
+
+                    if (parenDepth == 0 && (upper == "SELECT" || upper == "INSERT" || upper == "UPDATE" || upper == "DELETE")) {
+                        inWithClause = false
+                    }
+
+                    if (options.breakMajorClauses &&
+                        threeWordClause != null &&
+                        threeWordClause in MAJOR_THREE_WORD_CLAUSES
+                    ) {
+                        val cased1 = applyKeywordCasing(tok.text, options.keywordCasing)
+                        val cased2 = applyKeywordCasing(tokens[i + 1].text, options.keywordCasing)
+                        val cased3 = applyKeywordCasing(tokens[i + 2].text, options.keywordCasing)
+                        val casedThree = "$cased1 $cased2 $cased3"
+                        emitNewline()
+                        if (needSpace && prevToken?.text != ".") sb.append(' ')
+                        sb.append(casedThree)
+                        needSpace = true
+                        afterJoin = threeWordClause.endsWith("JOIN")
+                        prevToken = FormatToken(FormatTokenType.WORD, casedThree)
+                        prevPrevWordUpper = tokens[i + 1].text.uppercase()
+                        prevWordUpper = tokens[i + 2].text.uppercase()
+                        i += 3
+                        continue
+                    }
 
                     if (options.breakMajorClauses &&
                         twoWordClause != null &&
@@ -478,39 +562,119 @@ class SqlLanguageIntelligence(
                         val casedFirst = applyKeywordCasing(tok.text, options.keywordCasing)
                         val casedSecond = applyKeywordCasing(tokens[i + 1].text, options.keywordCasing)
                         val casedTwoWord = "$casedFirst $casedSecond"
-                        if (sb.isNotEmpty() && !endsWithNewline(sb)) {
-                            sb.append('\n')
-                            appendIndent(sb, indentUnit, indentLevel)
-                        }
+                        emitNewline()
+                        if (needSpace && prevToken?.text != ".") sb.append(' ')
                         sb.append(casedTwoWord)
                         needSpace = true
+                        afterJoin = twoWordClause.endsWith("JOIN")
+                        if (twoWordClause == "WITH RECURSIVE") inWithClause = true
                         prevToken = FormatToken(FormatTokenType.WORD, casedTwoWord)
+                        prevPrevWordUpper = upper
+                        prevWordUpper = tokens[i + 1].text.uppercase()
                         i += 2
                         continue
                     }
 
-                    if (options.breakMajorClauses &&
+                    if (parenDepth in awaitingFirstSelectExpr &&
+                        upper != "DISTINCT" &&
+                        upper != "ALL" &&
+                        upper != "TOP"
+                    ) {
+                        awaitingFirstSelectExpr.remove(parenDepth)
+                        if (options.breakMajorClauses && sb.isNotEmpty() && !endsWithNewline(sb)) {
+                            emitNewline()
+                        } else if (needSpace && prevToken?.text != ".") {
+                            sb.append(' ')
+                        }
+                    } else if (options.breakMajorClauses && upper == "CASE") {
+                        if (needSpace && prevToken?.text != ".") sb.append(' ')
+                    } else if (options.breakMajorClauses &&
+                        (upper == "WHEN" || upper == "ELSE") &&
+                        caseParenDepths.lastOrNull() == parenDepth
+                    ) {
+                        emitNewline()
+                    } else if (options.breakMajorClauses &&
+                        upper == "END" &&
+                        caseParenDepths.lastOrNull() == parenDepth
+                    ) {
+                        caseParenDepths.removeAt(caseParenDepths.lastIndex)
+                        indentLevel = (indentLevel - 1).coerceAtLeast(0)
+                        emitNewline()
+                    } else if (options.breakMajorClauses &&
+                        upper == "ON" &&
+                        afterJoin
+                    ) {
+                        afterJoin = false
+                        emitNewline(extraIndent = 1)
+                        conditionDepths.add(parenDepth)
+                    } else if (options.breakMajorClauses &&
+                        (upper == "AND" || upper == "OR") &&
+                        parenDepth in conditionDepths
+                    ) {
+                        if (upper == "AND" && awaitingBetweenAnd) {
+                            awaitingBetweenAnd = false
+                            if (needSpace && prevToken?.text != ".") sb.append(' ')
+                        } else {
+                            emitNewline(extraIndent = 1)
+                        }
+                    } else if (options.breakMajorClauses &&
                         upper in MAJOR_CLAUSE_KEYWORDS &&
+                        !isDistinctFrom &&
                         sb.isNotEmpty() &&
                         !endsWithNewline(sb)
                     ) {
-                        sb.append('\n')
-                        appendIndent(sb, indentUnit, indentLevel)
-                        needSpace = false
+                        emitNewline()
                     } else if (needSpace && prevToken?.text != ".") {
                         sb.append(' ')
                     }
 
                     sb.append(formattedWord)
                     needSpace = true
+
+                    when (upper) {
+                        "SELECT" -> {
+                            selectColumnDepths.add(parenDepth)
+                            awaitingFirstSelectExpr.add(parenDepth)
+                            inValuesClause = false
+                        }
+                        "SET" -> setClauseDepths.add(parenDepth)
+                        "WHERE", "HAVING" -> {
+                            conditionDepths.add(parenDepth)
+                            inValuesClause = false
+                        }
+                        "ON" -> if (afterJoin) {
+                            afterJoin = false
+                            conditionDepths.add(parenDepth)
+                        }
+                        "JOIN" -> afterJoin = true
+                        "BETWEEN" -> awaitingBetweenAnd = true
+                        "CASE" -> {
+                            caseParenDepths.add(parenDepth)
+                            indentLevel++
+                        }
+                        "CREATE" -> if (parenDepth == 0) inCreateDdl = true
+                        "WITH" -> if (parenDepth == 0) inWithClause = true
+                        "VALUES" -> inValuesClause = true
+                    }
+                    prevPrevWordUpper = prevWordUpper
+                    prevWordUpper = upper
                 }
                 FormatTokenType.STRING,
                 FormatTokenType.NUMBER -> {
-                    if (needSpace && prevToken?.text != ".") {
+                    if (parenDepth in awaitingFirstSelectExpr) {
+                        awaitingFirstSelectExpr.remove(parenDepth)
+                        if (options.breakMajorClauses && sb.isNotEmpty() && !endsWithNewline(sb)) {
+                            emitNewline()
+                        } else if (needSpace && prevToken?.text != ".") {
+                            sb.append(' ')
+                        }
+                    } else if (needSpace && prevToken?.text != ".") {
                         sb.append(' ')
                     }
                     sb.append(tok.text)
                     needSpace = true
+                    prevPrevWordUpper = prevWordUpper
+                    prevWordUpper = null
                 }
                 FormatTokenType.LINE_COMMENT -> {
                     if (sb.isNotEmpty() && !endsWithNewline(sb)) {
@@ -518,7 +682,7 @@ class SqlLanguageIntelligence(
                     }
                     sb.append(tok.text.trimEnd())
                     sb.append('\n')
-                    appendIndent(sb, indentUnit, indentLevel)
+                    appendIndent(sb, indentUnit, currentIndentLevel())
                     needSpace = false
                 }
                 FormatTokenType.BLOCK_COMMENT -> {
@@ -527,29 +691,81 @@ class SqlLanguageIntelligence(
                     needSpace = true
                 }
                 FormatTokenType.PUNCTUATION -> {
+                    if (parenDepth in awaitingFirstSelectExpr && tok.text != "(") {
+                        awaitingFirstSelectExpr.remove(parenDepth)
+                        if (options.breakMajorClauses && sb.isNotEmpty() && !endsWithNewline(sb)) {
+                            emitNewline()
+                        }
+                    }
                     when (tok.text) {
                         "(" -> {
+                            val prevUpper = prevToken?.text?.uppercase()
                             val isFunctionCall = prevToken?.type == FormatTokenType.WORD &&
-                                prevToken.text.uppercase() in dialect.functions
+                                prevUpper != "VALUES" &&
+                                (prevUpper in dialect.functions || prevUpper in TYPE_WITH_PAREN_KEYWORDS)
+                            val blockInfo = analyzeParenBlock(tokens, i)
+                            val shouldExpand = options.breakMajorClauses && (
+                                blockInfo.containsQueryKeyword ||
+                                    (inCreateDdl && parenDepth == 0 && blockInfo.topLevelCommaCount >= 1)
+                                )
+                            if (parenDepth in awaitingFirstSelectExpr) {
+                                awaitingFirstSelectExpr.remove(parenDepth)
+                                if (options.breakMajorClauses && sb.isNotEmpty() && !endsWithNewline(sb)) {
+                                    emitNewline()
+                                }
+                            }
                             if (needSpace && !isFunctionCall) sb.append(' ')
                             sb.append('(')
                             indentLevel++
-                            needSpace = false
+                            parenDepth++
+                            if (shouldExpand) {
+                                expandedParenDepths.add(parenDepth)
+                                sb.append('\n')
+                                appendIndent(sb, indentUnit, currentIndentLevel())
+                                needSpace = false
+                            } else {
+                                needSpace = false
+                            }
                         }
                         ")" -> {
+                            val wasExpanded = expandedParenDepths.remove(parenDepth)
+                            selectColumnDepths.remove(parenDepth)
+                            awaitingFirstSelectExpr.remove(parenDepth)
+                            setClauseDepths.remove(parenDepth)
+                            conditionDepths.remove(parenDepth)
+                            parenDepth = (parenDepth - 1).coerceAtLeast(0)
                             indentLevel = (indentLevel - 1).coerceAtLeast(0)
-                            if (endsWithNewline(sb)) {
+                            if (wasExpanded && sb.isNotEmpty() && !endsWithNewline(sb)) {
+                                sb.append('\n')
+                                appendIndent(sb, indentUnit, currentIndentLevel())
+                            } else if (endsWithNewline(sb)) {
                                 trimTrailingIndent(sb)
-                                appendIndent(sb, indentUnit, indentLevel)
+                                appendIndent(sb, indentUnit, currentIndentLevel())
                             }
                             sb.append(')')
                             needSpace = true
                         }
                         "," -> {
-                            if (options.breakBeforeComma) {
-                                sb.append('\n')
-                                appendIndent(sb, indentUnit, indentLevel)
-                                sb.append(", ")
+                            val inSelectCols = parenDepth in selectColumnDepths
+                            val inSetCols = parenDepth in setClauseDepths
+                            val inExpandedBlock = parenDepth in expandedParenDepths
+                            val inWithCtes = parenDepth == 0 && inWithClause
+                            val inMultiValuesRows = parenDepth == 0 && inValuesClause && prevToken?.text == ")"
+                            val shouldBreak = when {
+                                inSelectCols && options.breakMajorClauses -> true
+                                inSelectCols && options.breakBeforeComma -> true
+                                options.breakMajorClauses && (inSetCols || inExpandedBlock || inWithCtes || inMultiValuesRows) -> true
+                                else -> false
+                            }
+                            if (shouldBreak) {
+                                if (options.breakBeforeComma) {
+                                    sb.append('\n')
+                                    appendIndent(sb, indentUnit, currentIndentLevel())
+                                    sb.append(", ")
+                                } else {
+                                    sb.append(",\n")
+                                    appendIndent(sb, indentUnit, currentIndentLevel())
+                                }
                                 needSpace = false
                             } else {
                                 sb.append(',')
@@ -558,7 +774,19 @@ class SqlLanguageIntelligence(
                         }
                         ";" -> {
                             sb.append(';')
+                            selectColumnDepths.clear()
+                            awaitingFirstSelectExpr.clear()
+                            setClauseDepths.clear()
+                            conditionDepths.clear()
+                            expandedParenDepths.clear()
+                            caseParenDepths.clear()
+                            inCreateDdl = false
+                            inWithClause = false
+                            inValuesClause = false
+                            afterJoin = false
+                            awaitingBetweenAnd = false
                             indentLevel = 0
+                            parenDepth = 0
                             if (i + 1 < tokens.size) {
                                 sb.append("\n\n")
                             }
@@ -568,12 +796,18 @@ class SqlLanguageIntelligence(
                             sb.append('.')
                             needSpace = false
                         }
+                        "::" -> {
+                            sb.append("::")
+                            needSpace = false
+                        }
                         else -> {
-                            if (needSpace) sb.append(' ')
+                            if (needSpace && prevToken?.text != "::") sb.append(' ')
                             sb.append(tok.text)
                             needSpace = true
                         }
                     }
+                    prevPrevWordUpper = prevWordUpper
+                    prevWordUpper = null
                 }
             }
             prevToken = tok
@@ -586,8 +820,26 @@ class SqlLanguageIntelligence(
     override fun uglify(
         text: CharSequence,
         options: SqlUglifyOptions,
+    ): String = compactTokens(
+        raw = text.toString(),
+        options = options,
+        preserveStatementLines = true,
+    )
+
+    override fun minify(
+        text: CharSequence,
+        options: SqlUglifyOptions,
+    ): String = compactTokens(
+        raw = text.toString(),
+        options = options,
+        preserveStatementLines = false,
+    )
+
+    private fun compactTokens(
+        raw: String,
+        options: SqlUglifyOptions,
+        preserveStatementLines: Boolean,
     ): String {
-        val raw = text.toString()
         if (raw.isBlank()) return ""
 
         val tokens = tokenizeForFormatting(raw)
@@ -595,40 +847,100 @@ class SqlLanguageIntelligence(
 
         val sb = StringBuilder(raw.length)
         var prevEmitted: FormatToken? = null
-        var endedWithLineComment = false
 
-        for (tok in tokens) {
+        for (index in tokens.indices) {
+            val tok = tokens[index]
             when (tok.type) {
                 FormatTokenType.LINE_COMMENT -> {
                     if (!options.preserveComments) continue
-                    if (sb.isNotEmpty() && !endedWithLineComment) {
+                    val rawBody = when {
+                        tok.text.startsWith("--") -> tok.text.substring(2)
+                        tok.text.startsWith("#") -> tok.text.substring(1)
+                        else -> tok.text
+                    }.trim()
+                    val safeBody = rawBody
+                        .replace("/*", "/ *")
+                        .replace("*/", "* /")
+                    val blockText = if (safeBody.isEmpty()) "/**/" else "/* $safeBody */"
+                    val blockToken = FormatToken(FormatTokenType.BLOCK_COMMENT, blockText)
+                    if (sb.isNotEmpty() && !sb.endsWith('\n') && needsSeparatorBetween(prevEmitted, blockToken)) {
                         sb.append(' ')
                     }
-                    sb.append(tok.text.trimEnd())
-                    sb.append('\n')
-                    prevEmitted = tok
-                    endedWithLineComment = true
+                    sb.append(blockText)
+                    prevEmitted = blockToken
                 }
                 FormatTokenType.BLOCK_COMMENT -> {
                     if (!options.preserveComments) continue
-                    if (sb.isNotEmpty() && !endedWithLineComment && needsSeparatorBetween(prevEmitted, tok)) {
+                    if (sb.isNotEmpty() && !sb.endsWith('\n') && needsSeparatorBetween(prevEmitted, tok)) {
                         sb.append(' ')
                     }
                     sb.append(tok.text)
                     prevEmitted = tok
-                    endedWithLineComment = false
                 }
                 else -> {
-                    if (sb.isNotEmpty() && !endedWithLineComment && needsSeparatorBetween(prevEmitted, tok)) {
+                    if (sb.isNotEmpty() && !sb.endsWith('\n') && needsSeparatorBetween(prevEmitted, tok)) {
                         sb.append(' ')
                     }
                     sb.append(tok.text)
                     prevEmitted = tok
-                    endedWithLineComment = false
+                    if (preserveStatementLines && tok.type == FormatTokenType.PUNCTUATION && tok.text == ";") {
+                        val hasMoreEmitable = hasRemainingTokens(tokens, index + 1, options.preserveComments)
+                        if (hasMoreEmitable) {
+                            sb.append('\n')
+                            prevEmitted = null
+                        }
+                    }
                 }
             }
         }
         return sb.toString().trim()
+    }
+
+    private fun hasRemainingTokens(
+        tokens: List<FormatToken>,
+        startIndex: Int,
+        preserveComments: Boolean,
+    ): Boolean {
+        for (idx in startIndex until tokens.size) {
+            val type = tokens[idx].type
+            if (preserveComments || (type != FormatTokenType.LINE_COMMENT && type != FormatTokenType.BLOCK_COMMENT)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private data class ParenBlockInfo(
+        val containsQueryKeyword: Boolean,
+        val topLevelCommaCount: Int,
+    )
+
+    private fun analyzeParenBlock(tokens: List<FormatToken>, openIndex: Int): ParenBlockInfo {
+        var depth = 1
+        var containsQueryKeyword = false
+        var topLevelCommaCount = 0
+        var idx = openIndex + 1
+        while (idx < tokens.size && depth > 0) {
+            val t = tokens[idx]
+            when (t.type) {
+                FormatTokenType.PUNCTUATION -> when (t.text) {
+                    "(" -> depth++
+                    ")" -> depth--
+                    "," -> if (depth == 1) topLevelCommaCount++
+                }
+                FormatTokenType.WORD -> if (depth == 1) {
+                    when (t.text.uppercase()) {
+                        "SELECT", "WITH", "VALUES", "UNION", "INTERSECT", "EXCEPT" -> containsQueryKeyword = true
+                    }
+                }
+                else -> Unit
+            }
+            idx++
+        }
+        return ParenBlockInfo(
+            containsQueryKeyword = containsQueryKeyword,
+            topLevelCommaCount = topLevelCommaCount,
+        )
     }
 
     private fun applyKeywordCasing(word: String, casing: SqlKeywordCasing): String {
@@ -699,6 +1011,7 @@ class SqlLanguageIntelligence(
 
     private fun tokenizeForFormatting(input: String): List<FormatToken> {
         val tokens = ArrayList<FormatToken>()
+        val isMysqlFamily = dialect.id == "mysql" || dialect.id == "mariadb"
         var i = 0
         val len = input.length
         while (i < len) {
@@ -711,19 +1024,69 @@ class SqlLanguageIntelligence(
                     while (i < len && input[i] != '\n') i++
                     tokens.add(FormatToken(FormatTokenType.LINE_COMMENT, input.substring(start, i)))
                 }
+                isMysqlFamily && ch == '#' -> {
+                    val start = i
+                    i++
+                    while (i < len && input[i] != '\n') i++
+                    tokens.add(FormatToken(FormatTokenType.LINE_COMMENT, input.substring(start, i)))
+                }
                 ch == '/' && i + 1 < len && input[i + 1] == '*' -> {
                     val start = i
                     i += 2
-                    while (i + 1 < len && !(input[i] == '*' && input[i + 1] == '/')) i++
-                    i = if (i + 1 < len) i + 2 else len
+                    var depth = 1
+                    while (i < len && depth > 0) {
+                        if (input[i] == '/' && i + 1 < len && input[i + 1] == '*') {
+                            depth++
+                            i += 2
+                        } else if (input[i] == '*' && i + 1 < len && input[i + 1] == '/') {
+                            depth--
+                            i += 2
+                        } else {
+                            i++
+                        }
+                    }
                     tokens.add(FormatToken(FormatTokenType.BLOCK_COMMENT, input.substring(start, i)))
+                }
+                ch == '$' -> {
+                    val tag = matchDollarTagForFormat(input, i)
+                    if (tag != null) {
+                        val start = i
+                        val closeIdx = input.indexOf(tag, i + tag.length)
+                        i = if (closeIdx >= 0) closeIdx + tag.length else len
+                        tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i)))
+                    } else {
+                        tokens.add(FormatToken(FormatTokenType.PUNCTUATION, ch.toString()))
+                        i++
+                    }
+                }
+                (ch == 'E' || ch == 'e') && i + 1 < len && input[i + 1] == '\'' -> {
+                    val start = i
+                    i += 2
+                    while (i < len) {
+                        if (input[i] == '\\' && i + 1 < len) {
+                            i += 2
+                        } else if (input[i] == '\'') {
+                            if (i + 1 < len && input[i + 1] == '\'') {
+                                i += 2
+                            } else {
+                                i++
+                                break
+                            }
+                        } else {
+                            i++
+                        }
+                    }
+                    tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i)))
                 }
                 ch == '\'' || ch == '"' || ch == '`' -> {
                     val start = i
                     val quote = ch
+                    val allowBackslash = isMysqlFamily && ch == '\''
                     i++
                     while (i < len) {
-                        if (input[i] == quote) {
+                        if (allowBackslash && input[i] == '\\' && i + 1 < len) {
+                            i += 2
+                        } else if (input[i] == quote) {
                             if (i + 1 < len && input[i + 1] == quote) {
                                 i += 2
                             } else {
@@ -776,17 +1139,57 @@ class SqlLanguageIntelligence(
         return tokens
     }
 
+    private fun matchDollarTagForFormat(input: String, start: Int): String? {
+        if (start >= input.length || input[start] != '$') return null
+        if (start + 1 < input.length && input[start + 1] == '$') return "$$"
+        var i = start + 1
+        if (i >= input.length || !(input[i].isLetter() || input[i] == '_')) return null
+        i++
+        while (i < input.length && (input[i].isLetterOrDigit() || input[i] == '_')) i++
+        if (i < input.length && input[i] == '$') {
+            return input.substring(start, i + 1)
+        }
+        return null
+    }
+
     private companion object {
         val OBJECT_PRECEDING_TOKENS = setOf("FROM", "JOIN", "INTO", "UPDATE", "TABLE", "VIEW", "DESCRIBE")
         val COLUMN_PRECEDING_TOKENS = setOf("SELECT", "WHERE", "ON", "SET", "AND", "OR", "BY", "HAVING")
         val MAJOR_CLAUSE_KEYWORDS = setOf(
             "SELECT", "FROM", "WHERE", "HAVING", "LIMIT", "OFFSET",
             "UNION", "EXCEPT", "INTERSECT", "VALUES", "SET", "RETURNING",
+            "JOIN",
         )
         val MAJOR_TWO_WORD_CLAUSES = setOf(
             "ORDER BY", "GROUP BY", "LEFT JOIN", "INNER JOIN", "RIGHT JOIN",
-            "CROSS JOIN", "INSERT INTO", "DELETE FROM", "ON CONFLICT",
+            "FULL JOIN", "CROSS JOIN", "NATURAL JOIN", "INSERT INTO", "DELETE FROM",
+            "ON CONFLICT", "WITH RECURSIVE",
         )
-        val TWO_CHAR_OPERATORS = setOf("!=", "<>", "<=", ">=", "||")
+        val MAJOR_THREE_WORD_CLAUSES = setOf(
+            "LEFT OUTER JOIN", "RIGHT OUTER JOIN", "FULL OUTER JOIN",
+        )
+        val SELECT_TERMINATING_KEYWORDS = setOf(
+            "FROM", "INTO", "WHERE", "HAVING", "LIMIT", "OFFSET",
+            "UNION", "EXCEPT", "INTERSECT", "FOR",
+        )
+        val SELECT_TERMINATING_TWO_WORD = setOf("GROUP BY", "ORDER BY")
+        val SET_TERMINATING_KEYWORDS = setOf(
+            "WHERE", "FROM", "RETURNING", "LIMIT", "OFFSET",
+        )
+        val CONDITION_TERMINATING_KEYWORDS = setOf(
+            "WHERE", "HAVING", "LIMIT", "OFFSET", "UNION", "EXCEPT", "INTERSECT",
+            "RETURNING", "SET", "JOIN",
+        )
+        val CONDITION_TERMINATING_TWO_WORD = setOf(
+            "GROUP BY", "ORDER BY", "LEFT JOIN", "INNER JOIN", "RIGHT JOIN",
+            "FULL JOIN", "CROSS JOIN", "NATURAL JOIN",
+        )
+        val TWO_CHAR_OPERATORS = setOf("!=", "<>", "<=", ">=", "||", "::")
+        val TYPE_WITH_PAREN_KEYWORDS = setOf(
+            "VARCHAR", "NVARCHAR", "CHAR", "NCHAR", "VARBINARY", "BINARY",
+            "DECIMAL", "NUMERIC", "DEC", "FLOAT", "DOUBLE", "INT", "INTEGER",
+            "BIGINT", "SMALLINT", "TINYINT", "BIT", "TIMESTAMP", "DATETIME",
+            "TIME", "NUMBER", "RAW", "VARCHAR2", "NVARCHAR2",
+        )
     }
 }

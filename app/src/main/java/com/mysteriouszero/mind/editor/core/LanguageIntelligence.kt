@@ -105,6 +105,11 @@ interface LanguageIntelligenceProvider {
         options: SqlUglifyOptions = SqlUglifyOptions(),
     ): String = text.toString()
 
+    fun minify(
+        text: CharSequence,
+        options: SqlUglifyOptions = SqlUglifyOptions(),
+    ): String = uglify(text, options)
+
     fun matchBracket(
         text: CharSequence,
         cursorOffset: Int,

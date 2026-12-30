@@ -32,6 +32,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.core.animation.doOnEnd
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mysteriouszero.mind.core.designsystem.MindSplashScreen
@@ -128,6 +133,16 @@ class MainActivity : ComponentActivity() {
             var settingsRoute by remember { mutableStateOf(SettingsRoute.NONE) }
             var editingDraft by remember { mutableStateOf<ThemePreset?>(null) }
             var pendingExportPreset by remember { mutableStateOf<ThemePreset?>(null) }
+            val isSettingsOpen = settingsRoute != SettingsRoute.NONE
+            val focusManager = LocalFocusManager.current
+            val keyboardController = LocalSoftwareKeyboardController.current
+
+            LaunchedEffect(isSettingsOpen) {
+                if (isSettingsOpen) {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                }
+            }
 
             BackHandler(enabled = settingsRoute != SettingsRoute.NONE) {
                 when (settingsRoute) {
@@ -168,9 +183,29 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        SqlWorkspace(
-                            onOpenSettings = { settingsRoute = SettingsRoute.SETTINGS },
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusProperties {
+                                    canFocus = !isSettingsOpen
+                                    if (isSettingsOpen) {
+                                        onEnter = { cancelFocusChange() }
+                                    }
+                                }
+                                .semantics {
+                                    if (isSettingsOpen) {
+                                        hideFromAccessibility()
+                                    }
+                                },
+                        ) {
+                            SqlWorkspace(
+                                onOpenSettings = {
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    settingsRoute = SettingsRoute.SETTINGS
+                                },
+                            )
+                        }
 
                         when (settingsRoute) {
                             SettingsRoute.NONE -> Unit

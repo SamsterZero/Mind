@@ -22,6 +22,8 @@ import com.mysteriouszero.mind.editor.core.TextDocument
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
 import com.mysteriouszero.mind.feature.editor.data.PersistedTab
+import com.mysteriouszero.mind.feature.editor.data.SqlFormattingPreferencesStore
+import com.mysteriouszero.mind.feature.editor.data.SqlFormattingSettings
 import com.mysteriouszero.mind.feature.editor.data.WorkspaceTabsState
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -61,6 +63,7 @@ class EditorSession(
     private val ioDispatcher: CoroutineDispatcher,
     private val scope: CoroutineScope,
     private var languageIntelligence: LanguageIntelligenceProvider = SqlLanguageIntelligence(),
+    private val formattingPreferencesStore: SqlFormattingPreferencesStore? = null,
 ) {
     private val userHighlighter = IncrementalHighlighter()
     private val benchmarkHighlighter = IncrementalHighlighter()
@@ -164,6 +167,10 @@ class EditorSession(
             try {
                 val loadedPrefs = draftRepository.loadPreferences()
                 _preferences.value = loadedPrefs
+                formattingPreferencesStore?.load()?.let { formatting ->
+                    _beautifyOptions.value = formatting.beautify
+                    _uglifyOptions.value = formatting.uglify
+                }
 
                 val savedWorkspace = draftRepository.loadWorkspaceTabs()
                 if (savedWorkspace != null && savedWorkspace.tabs.isNotEmpty()) {
@@ -436,10 +443,23 @@ class EditorSession(
 
     fun updateBeautifyOptions(options: SqlBeautifyOptions) {
         _beautifyOptions.value = options
+        persistFormattingSettings()
     }
 
     fun updateUglifyOptions(options: SqlUglifyOptions) {
         _uglifyOptions.value = options
+        persistFormattingSettings()
+    }
+
+    private fun persistFormattingSettings() {
+        val store = formattingPreferencesStore ?: return
+        val snapshot = SqlFormattingSettings(
+            beautify = _beautifyOptions.value,
+            uglify = _uglifyOptions.value,
+        )
+        scope.launch {
+            store.save(snapshot)
+        }
     }
 
     fun formatDocument() {
@@ -448,10 +468,8 @@ class EditorSession(
 
     fun beautifySelectionOrDocument(options: SqlBeautifyOptions = _beautifyOptions.value) {
         if (_isRestoring.value) return
-        val prefs = _preferences.value
-        val resolved = options.copy(tabSize = prefs.tabSize, useSpaces = prefs.useSpaces)
         applyTextTransform { target ->
-            languageIntelligence.beautify(target, resolved)
+            languageIntelligence.beautify(target, options)
         }
     }
 
@@ -459,6 +477,13 @@ class EditorSession(
         if (_isRestoring.value) return
         applyTextTransform { target ->
             languageIntelligence.uglify(target, options)
+        }
+    }
+
+    fun minifySelectionOrDocument(options: SqlUglifyOptions = _uglifyOptions.value) {
+        if (_isRestoring.value) return
+        applyTextTransform { target ->
+            languageIntelligence.minify(target, options)
         }
     }
 

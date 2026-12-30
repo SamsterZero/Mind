@@ -140,8 +140,7 @@ fun DatabaseExplorerSheet(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 260.dp)
+                .fillMaxSize()
                 .padding(bottom = 16.dp),
         ) {
             if (browsingPage != null) {

@@ -37,13 +37,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import com.mysteriouszero.mind.core.designsystem.MindSegmentedPillSelector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -223,44 +221,37 @@ fun ThemeEditorScreen(
                                 text = "Variants",
                                 style = MaterialTheme.typography.labelLarge,
                             )
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                VariantOption.entries.forEachIndexed { index, option ->
-                                    SegmentedButton(
-                                        selected = variantOption == option,
-                                        onClick = {
-                                            when (option) {
-                                                VariantOption.LIGHT -> {
-                                                    if (lightVariant == null) {
-                                                        lightVariant = initialPreset.light ?: BundledThemePresets.Adwaita.light
-                                                    }
-                                                    darkVariant = null
-                                                    editingDark = false
-                                                }
-                                                VariantOption.DARK -> {
-                                                    if (darkVariant == null) {
-                                                        darkVariant = initialPreset.dark ?: BundledThemePresets.Adwaita.dark
-                                                    }
-                                                    lightVariant = null
-                                                    editingDark = true
-                                                }
-                                                VariantOption.BOTH -> {
-                                                    if (lightVariant == null) {
-                                                        lightVariant = initialPreset.light ?: BundledThemePresets.Adwaita.light
-                                                    }
-                                                    if (darkVariant == null) {
-                                                        darkVariant = initialPreset.dark ?: BundledThemePresets.Adwaita.dark
-                                                    }
-                                                }
+                            MindSegmentedPillSelector(
+                                options = VariantOption.entries,
+                                selectedOption = variantOption,
+                                onSelectOption = { option ->
+                                    when (option) {
+                                        VariantOption.LIGHT -> {
+                                            if (lightVariant == null) {
+                                                lightVariant = initialPreset.light ?: BundledThemePresets.Adwaita.light
                                             }
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(
-                                            index = index,
-                                            count = VariantOption.entries.size,
-                                        ),
-                                        label = { Text(option.label) },
-                                    )
-                                }
-                            }
+                                            darkVariant = null
+                                            editingDark = false
+                                        }
+                                        VariantOption.DARK -> {
+                                            if (darkVariant == null) {
+                                                darkVariant = initialPreset.dark ?: BundledThemePresets.Adwaita.dark
+                                            }
+                                            lightVariant = null
+                                            editingDark = true
+                                        }
+                                        VariantOption.BOTH -> {
+                                            if (lightVariant == null) {
+                                                lightVariant = initialPreset.light ?: BundledThemePresets.Adwaita.light
+                                            }
+                                            if (darkVariant == null) {
+                                                darkVariant = initialPreset.dark ?: BundledThemePresets.Adwaita.dark
+                                            }
+                                        }
+                                    }
+                                },
+                                labelFor = { it.label },
+                            )
                         }
                     }
 

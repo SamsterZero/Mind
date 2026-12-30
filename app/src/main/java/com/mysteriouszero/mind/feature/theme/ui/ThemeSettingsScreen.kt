@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.theme.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,9 +38,7 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.mysteriouszero.mind.core.designsystem.MindSegmentedPillSelector
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -55,13 +54,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.core.designsystem.LocalMindColors
+import com.mysteriouszero.mind.editor.core.LexerLineState
 import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
 import com.mysteriouszero.mind.editor.core.SqlKeywordCasing
 import com.mysteriouszero.mind.editor.core.SqlLanguageIntelligence
+import com.mysteriouszero.mind.editor.core.SqlLexer
 import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
+import com.mysteriouszero.mind.feature.editor.ui.SqlSyntaxPalette
 import com.mysteriouszero.mind.feature.theme.engine.ThemeResolver
 import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset
@@ -127,19 +131,12 @@ fun ThemeSettingsScreen(
                     text = "Appearance Mode",
                     style = MaterialTheme.typography.labelLarge,
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    AppearanceMode.entries.forEachIndexed { index, mode ->
-                        SegmentedButton(
-                            selected = selection.appearanceMode == mode,
-                            onClick = { onSelectAppearanceMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = AppearanceMode.entries.size,
-                            ),
-                            label = { Text(mode.label) },
-                        )
-                    }
-                }
+                MindSegmentedPillSelector(
+                    options = AppearanceMode.entries,
+                    selectedOption = selection.appearanceMode,
+                    onSelectOption = onSelectAppearanceMode,
+                    labelFor = { it.label },
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,29 +246,38 @@ fun ThemeSettingsScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Beautify Keyword Casing",
+                    text = "Keyword casing",
                     style = MaterialTheme.typography.labelLarge,
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SqlKeywordCasing.entries.forEachIndexed { index, casing ->
-                        val label = when (casing) {
+                MindSegmentedPillSelector(
+                    options = SqlKeywordCasing.entries,
+                    selectedOption = beautifyOptions.keywordCasing,
+                    onSelectOption = { casing ->
+                        onUpdateBeautifyOptions(beautifyOptions.copy(keywordCasing = casing))
+                    },
+                    labelFor = { casing ->
+                        when (casing) {
                             SqlKeywordCasing.UPPERCASE -> "UPPER"
                             SqlKeywordCasing.LOWERCASE -> "lower"
-                            SqlKeywordCasing.PRESERVE -> "Keep"
+                            SqlKeywordCasing.PRESERVE -> "As typed"
                         }
-                        SegmentedButton(
-                            selected = beautifyOptions.keywordCasing == casing,
-                            onClick = {
-                                onUpdateBeautifyOptions(beautifyOptions.copy(keywordCasing = casing))
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = SqlKeywordCasing.entries.size,
-                            ),
-                            label = { Text(label) },
-                        )
-                    }
-                }
+                    },
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Indent width",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                MindSegmentedPillSelector(
+                    options = listOf(2, 4),
+                    selectedOption = beautifyOptions.tabSize,
+                    onSelectOption = { spaces ->
+                        onUpdateBeautifyOptions(beautifyOptions.copy(tabSize = spaces))
+                    },
+                    labelFor = { "$it spaces" },
+                )
             }
 
             SettingSwitchRow(
@@ -282,11 +288,17 @@ fun ThemeSettingsScreen(
                 },
             )
             SettingSwitchRow(
-                title = "Break before commas",
+                title = "Leading commas",
                 checked = beautifyOptions.breakBeforeComma,
                 onCheckedChange = { checked ->
                     onUpdateBeautifyOptions(beautifyOptions.copy(breakBeforeComma = checked))
                 },
+            )
+
+            Text(
+                text = "Minify",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
             )
             SettingSwitchRow(
                 title = "Preserve SQL comments when minifying",
@@ -299,23 +311,52 @@ fun ThemeSettingsScreen(
             val formatter = remember { SqlLanguageIntelligence() }
             val formattedSample = remember(beautifyOptions) {
                 formatter.beautify(
-                    "Select id, name, email From users Where active = 1 Order By name;",
+                    "-- Active user emails\nSelect id, name, email, COALESCE(note, 'a, b -- c') From users Where active = 1 Order By name;",
                     beautifyOptions,
                 )
             }
             val mindColors = LocalMindColors.current
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = mindColors.editorBackground,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            val palette = remember(mindColors) { SqlSyntaxPalette.fromMindColors(mindColors) }
+            val highlightedSample = remember(formattedSample, palette, mindColors.editorForeground) {
+                buildAnnotatedString {
+                    append(formattedSample)
+                    var lineState = LexerLineState.NORMAL
+                    var lineStart = 0
+                    for (line in formattedSample.split('\n')) {
+                        val lexed = SqlLexer.lexLine(line, lineState)
+                        for (tok in lexed.tokens) {
+                            addStyle(
+                                SpanStyle(color = palette.colorFor(tok.type, mindColors.editorForeground)),
+                                lineStart + tok.start,
+                                lineStart + tok.end,
+                            )
+                        }
+                        lineState = lexed.endState
+                        lineStart += line.length + 1
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = formattedSample,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = mindColors.editorForeground,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    text = "Preview",
+                    style = MaterialTheme.typography.labelLarge,
                 )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = mindColors.editorBackground,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = highlightedSample,
+                        softWrap = false,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = mindColors.editorForeground,
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
             }
 
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
