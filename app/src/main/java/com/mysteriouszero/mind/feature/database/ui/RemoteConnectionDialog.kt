@@ -25,8 +25,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -160,11 +160,10 @@ fun RemoteConnectionDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
+                    MindCompactTextField(
                         value = sqliteFileName,
                         onValueChange = { sqliteFileName = it },
-                        label = { Text("File name") },
-                        singleLine = true,
+                        label = "File name",
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -173,57 +172,56 @@ fun RemoteConnectionDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    MindCompactTextField(
                         value = host,
                         onValueChange = { host = it },
-                        label = { Text("Host") },
-                        placeholder = { Text("db.example.com") },
-                        singleLine = true,
+                        label = "Host",
+                        placeholder = "db.example.com",
                         enabled = !isConnecting,
                         modifier = Modifier.weight(2f),
                     )
-                    OutlinedTextField(
+                    MindCompactTextField(
                         value = portText,
                         onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Port") },
-                        singleLine = true,
+                        label = "Port",
                         enabled = !isConnecting,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                     )
                 }
 
-                OutlinedTextField(
+                MindCompactTextField(
                     value = database,
                     onValueChange = { database = it },
-                    label = { Text("Database") },
-                    singleLine = true,
+                    label = "Database",
                     enabled = !isConnecting,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                OutlinedTextField(
+                MindCompactTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Username") },
-                    singleLine = true,
+                    label = "Username",
                     enabled = !isConnecting,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                OutlinedTextField(
+                MindCompactTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Password") },
-                    singleLine = true,
+                    label = "Password",
                     enabled = !isConnecting,
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.size(28.dp),
+                        ) {
                             Icon(
                                 imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     },
@@ -258,23 +256,22 @@ fun RemoteConnectionDialog(
                 }
 
                 if (tlsMode == TlsMode.VERIFY_CA || tlsMode == TlsMode.VERIFY_FULL) {
-                    OutlinedTextField(
+                    MindCompactTextField(
                         value = caCertificatePem,
                         onValueChange = { caCertificatePem = it },
-                        label = { Text("CA Certificate PEM (optional)") },
-                        placeholder = { Text("-----BEGIN CERTIFICATE-----") },
-                        minLines = 2,
-                        maxLines = 4,
+                        label = "CA Certificate PEM (optional)",
+                        placeholder = "-----BEGIN CERTIFICATE-----",
+                        singleLine = false,
+                        minHeight = 68.dp,
                         enabled = !isConnecting && !isTesting,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                OutlinedTextField(
+                MindCompactTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
-                    label = { Text("Label (optional)") },
-                    singleLine = true,
+                    label = "Label (optional)",
                     enabled = !isConnecting && !isTesting,
                     modifier = Modifier.fillMaxWidth(),
                 )

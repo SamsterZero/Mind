@@ -35,10 +35,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -484,14 +484,13 @@ fun ParameterInputDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedTextField(
+                        MindCompactTextField(
                             value = if (isNull) "NULL" else textValues.value[param].orEmpty(),
                             onValueChange = { updated ->
                                 textValues.value = textValues.value + (param to updated)
                             },
-                            label = { Text(param) },
+                            label = param,
                             enabled = !isNull,
-                            singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {

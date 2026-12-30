@@ -92,6 +92,7 @@ class DocumentDraftRepository(
                 useSpaces = parts[1].toBooleanStrictOrNull() ?: true,
                 autoIndent = parts[2].toBooleanStrictOrNull() ?: true,
                 autoClosePairs = parts[3].toBooleanStrictOrNull() ?: true,
+                confirmDestructiveQueries = parts.getOrNull(4)?.toBooleanStrictOrNull() ?: true,
             )
         }
     }
@@ -101,7 +102,7 @@ class DocumentDraftRepository(
             if (!draftsDir.exists()) {
                 draftsDir.mkdirs()
             }
-            val payload = "${preferences.tabSize},${preferences.useSpaces},${preferences.autoIndent},${preferences.autoClosePairs}"
+            val payload = "${preferences.tabSize},${preferences.useSpaces},${preferences.autoIndent},${preferences.autoClosePairs},${preferences.confirmDestructiveQueries}"
             writeAtomically(
                 target = prefsFile,
                 tmp = File(draftsDir, "editor_prefs.meta.tmp"),

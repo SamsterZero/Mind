@@ -158,4 +158,72 @@ class SqlStatementSplitterTest {
         assertEquals(true, SqlStatementSplitter.requiresAutocommit("ATTACH 'x.db' AS aux;"))
         assertEquals(false, SqlStatementSplitter.requiresAutocommit("INSERT INTO t VALUES (1);"))
     }
+
+    @Test
+    fun `statementAtCursor resolves statement containing cursor and ignores selection`() {
+        val script = "SELECT 1;\nSELECT 2;\nSELECT 3;"
+        val stmt1 = SqlStatementSplitter.statementAtCursor(script, cursorOffset = 3)
+        assertEquals("SELECT 1", stmt1?.sql)
+
+        // Immediately after semicolon on first statement
+        val afterSemi = SqlStatementSplitter.statementAtCursor(script, cursorOffset = 9)
+        assertEquals("SELECT 1", afterSemi?.sql)
+
+        // Inside second statement
+        val stmt2 = SqlStatementSplitter.statementAtCursor(script, cursorOffset = 14)
+        assertEquals("SELECT 2", stmt2?.sql)
+
+        // Trailing whitespace after last statement
+        val tail = SqlStatementSplitter.statementAtCursor("$script   ", cursorOffset = script.length + 3)
+        assertEquals("SELECT 3", tail?.sql)
+    }
+
+    @Test
+    fun `findDestructiveKeywords detects DROP TRUNCATE DELETE UPDATE outside comments and literals`() {
+        val safeScript = """
+            -- DELETE FROM users;
+            /* UPDATE users SET a = 1; */
+            SELECT 'DROP TABLE x', "TRUNCATE";
+        """.trimIndent()
+        assertEquals(emptySet<String>(), SqlStatementSplitter.findDestructiveKeywords(safeScript))
+
+        val destructiveScript = """
+            SELECT 1;
+            UPDATE users SET active = 0;
+            DELETE FROM logs WHERE age > 30;
+            TRUNCATE TABLE temp;
+            DROP TABLE old_data;
+        """.trimIndent()
+        assertEquals(
+            setOf("UPDATE", "DELETE", "TRUNCATE", "DROP"),
+            SqlStatementSplitter.findDestructiveKeywords(destructiveScript),
+        )
+    }
+
+    @Test
+    fun `findDestructiveReasons flags DROP TRUNCATE and UPDATE or DELETE without top-level WHERE`() {
+        val safeWithWhere = """
+            UPDATE users SET active = 0 WHERE id = 1;
+            DELETE FROM logs WHERE created_at < '2025-01-01';
+            SELECT 1;
+        """.trimIndent()
+        assertEquals(emptySet<String>(), SqlStatementSplitter.findDestructiveReasons(safeWithWhere))
+
+        // Subquery WHERE inside UPDATE must not count as top-level WHERE
+        val subqueryWithoutTopWhere = "UPDATE users SET role = (SELECT name FROM roles WHERE id = 1);"
+        assertEquals(
+            setOf("UPDATE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(subqueryWithoutTopWhere),
+        )
+
+        val mixed = """
+            DELETE FROM temp_items;
+            TRUNCATE TABLE archive;
+            DROP TABLE legacy;
+        """.trimIndent()
+        assertEquals(
+            setOf("DELETE without WHERE", "TRUNCATE", "DROP"),
+            SqlStatementSplitter.findDestructiveReasons(mixed),
+        )
+    }
 }

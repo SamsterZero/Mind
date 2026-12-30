@@ -662,4 +662,154 @@ object SqlStatementSplitter {
         }
         return true
     }
+
+    /**
+     * Resolves the single SQL statement containing [cursorOffset], ignoring any active selection.
+     * When the cursor sits immediately after a delimiter on the same line or in trailing whitespace,
+     * the adjacent statement is selected; otherwise the nearest statement is returned.
+     */
+    fun statementAtCursor(
+        source: CharSequence,
+        cursorOffset: Int,
+        dialect: SqlDialect = SqlDialect.SQLITE,
+    ): SqlStatement? {
+        val statements = split(source, dialect)
+        if (statements.isEmpty()) return null
+        val pos = cursorOffset.coerceIn(0, source.length)
+
+        statements.firstOrNull { pos in it.startOffset..it.endOffset }?.let { return it }
+
+        for (i in statements.indices) {
+            val current = statements[i]
+            val next = statements.getOrNull(i + 1)
+            if (pos > current.endOffset && (next == null || pos < next.startOffset)) {
+                val gap = source.subSequence(current.endOffset, pos)
+                val hasNewlineBeforeCursor = gap.any { it == '\n' }
+                return if (!hasNewlineBeforeCursor || next == null) current else next
+            }
+        }
+
+        return statements.first()
+    }
+
+    private val destructiveKeywords = setOf("DROP", "TRUNCATE", "DELETE", "UPDATE")
+
+    /**
+     * Returns any destructive SQL keywords (`DROP`, `TRUNCATE`, `DELETE`, `UPDATE`) appearing
+     * outside comments, string literals, and quoted identifiers across [source].
+     */
+    fun findDestructiveKeywords(
+        source: CharSequence,
+        dialect: SqlDialect = SqlDialect.SQLITE,
+    ): Set<String> {
+        val found = LinkedHashSet<String>()
+        for (stmt in split(source, dialect)) {
+            for ((word, _) in tokenizeTopLevelWords(stmt.sql, dialect)) {
+                if (word in destructiveKeywords) {
+                    found.add(word)
+                }
+            }
+        }
+        return found
+    }
+
+    /**
+     * Returns human-readable confirmation reasons for statements in [source] that are
+     * destructive: `DROP`, `TRUNCATE`, or `DELETE` / `UPDATE` without a top-level `WHERE` clause.
+     */
+    fun findDestructiveReasons(
+        source: CharSequence,
+        dialect: SqlDialect = SqlDialect.SQLITE,
+    ): Set<String> {
+        val reasons = LinkedHashSet<String>()
+        for (stmt in split(source, dialect)) {
+            val words = tokenizeTopLevelWords(stmt.sql, dialect)
+            if (words.isEmpty()) continue
+            var hasTopLevelWhere = false
+            var sawDelete = false
+            var sawUpdate = false
+            for ((word, parenDepth) in words) {
+                if (parenDepth != 0) continue
+                when (word) {
+                    "DROP" -> reasons.add("DROP")
+                    "TRUNCATE" -> reasons.add("TRUNCATE")
+                    "DELETE" -> sawDelete = true
+                    "UPDATE" -> sawUpdate = true
+                    "WHERE" -> hasTopLevelWhere = true
+                }
+            }
+            if (sawDelete && !hasTopLevelWhere) {
+                reasons.add("DELETE without WHERE")
+            }
+            if (sawUpdate && !hasTopLevelWhere) {
+                reasons.add("UPDATE without WHERE")
+            }
+        }
+        return reasons
+    }
+
+    private fun tokenizeTopLevelWords(
+        sql: String,
+        dialect: SqlDialect,
+    ): List<Pair<String, Int>> {
+        val words = ArrayList<Pair<String, Int>>()
+        val len = sql.length
+        var i = 0
+        var parenDepth = 0
+        while (i < len) {
+            val c = sql[i]
+            when {
+                c.isWhitespace() -> i++
+                c == '(' -> {
+                    parenDepth++
+                    i++
+                }
+                c == ')' -> {
+                    if (parenDepth > 0) parenDepth--
+                    i++
+                }
+                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                    i += 2
+                    while (i < len && sql[i] != '\n') i++
+                }
+                dialect.isMysqlFamily && c == '#' -> {
+                    i++
+                    while (i < len && sql[i] != '\n') i++
+                }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    if (dialect.isMysqlFamily && i + 2 < len && sql[i + 2] == '!') {
+                        i += 3
+                    } else {
+                        i = skipBlockComment(sql, i)
+                    }
+                }
+                c == '\'' || c == '"' || (dialect.isMysqlFamily && c == '`') -> {
+                    i = skipQuoted(
+                        source = sql,
+                        startIndex = i,
+                        quote = c,
+                        allowBackslashEscape = (dialect.isMysqlFamily && c == '\'') ||
+                            (dialect == SqlDialect.POSTGRESQL && c == '\'' && i > 0 && (sql[i - 1] == 'E' || sql[i - 1] == 'e')),
+                    )
+                }
+                dialect == SqlDialect.SQLITE && c == '[' -> {
+                    i++
+                    while (i < len && sql[i] != ']') i++
+                    if (i < len) i++
+                }
+                dialect == SqlDialect.POSTGRESQL && c == '$' -> {
+                    val tag = matchDollarTag(sql, i)
+                    i = if (tag != null) skipDollarQuoted(sql, i, tag) else i + 1
+                }
+                c.isLetter() || c == '_' -> {
+                    val start = i
+                    i++
+                    while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                    words.add(sql.subSequence(start, i).toString().uppercase() to parenDepth)
+                }
+                else -> i++
+            }
+        }
+        return words
+    }
 }
