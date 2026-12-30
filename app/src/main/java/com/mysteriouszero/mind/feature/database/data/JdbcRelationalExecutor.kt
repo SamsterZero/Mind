@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.database.data
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexSqlBuilder
 import com.mysteriouszero.mind.feature.database.domain.DataExchange
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
@@ -458,17 +459,13 @@ class JdbcRelationalExecutor(
                 return@withLock Result.failure(IllegalArgumentException("Index name, table, and columns are required."))
             }
             runCatching {
-                val uniqueSql = if (request.isUnique) "UNIQUE " else ""
-                val ifNotExistsSql = if (request.ifNotExists && dialect.supportsIfNotExistsOnCreateIndex) "IF NOT EXISTS " else ""
-                val colsSql = request.columns.joinToString(", ") { quoteIdent(it) }
-                val whereSql = if (dialect.supportsPartialIndexWhere && !request.whereClause.isNullOrBlank()) {
-                    " WHERE ${request.whereClause.trim()}"
-                } else {
-                    ""
-                }
-                val quotedTable = quoteQualifiedTableName(request.tableName)
-                val sql = "CREATE ${uniqueSql}INDEX $ifNotExistsSql${quoteIdent(request.indexName)} " +
-                    "ON $quotedTable ($colsSql)$whereSql"
+                val sql = CreateIndexSqlBuilder.buildSql(
+                    request = request,
+                    quoteIdentifier = ::quoteIdent,
+                    quoteTableName = ::quoteQualifiedTableName,
+                    supportsIfNotExists = dialect.supportsIfNotExistsOnCreateIndex,
+                    supportsPartialWhere = dialect.supportsPartialIndexWhere,
+                )
                 conn.createStatement().use { it.execute(sql) }
                 Unit
             }
