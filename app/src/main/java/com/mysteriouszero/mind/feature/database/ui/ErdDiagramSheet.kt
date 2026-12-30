@@ -92,7 +92,7 @@ fun ErdDiagramSheet(
     onNavigateToTable: (DatabaseObject) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -108,8 +108,7 @@ fun ErdDiagramSheet(
             onNavigateToTable = onNavigateToTable,
             onClose = onDismiss,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(580.dp)
+                .fillMaxSize()
                 .padding(bottom = 8.dp),
         )
     }

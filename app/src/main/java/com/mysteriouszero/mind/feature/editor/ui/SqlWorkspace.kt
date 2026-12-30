@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CodeOff
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.History
@@ -640,7 +641,7 @@ fun SqlWorkspace(
                                 )
                             }
                             IconButton(
-                                onClick = { editorViewModel.beautifySelectionOrDocument() },
+                                onClick = { editorViewModel.beautifySelectionOrDocument(beautifyOptions) },
                                 enabled = !isRestoring,
                             ) {
                                 Icon(
@@ -649,12 +650,21 @@ fun SqlWorkspace(
                                 )
                             }
                             IconButton(
-                                onClick = { editorViewModel.uglifySelectionOrDocument() },
+                                onClick = { editorViewModel.uglifySelectionOrDocument(uglifyOptions) },
                                 enabled = !isRestoring,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Compress,
-                                    contentDescription = "Uglify SQL",
+                                    contentDescription = "Uglify SQL (single line per query)",
+                                )
+                            }
+                            IconButton(
+                                onClick = { editorViewModel.minifySelectionOrDocument(uglifyOptions) },
+                                enabled = !isRestoring,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UnfoldLess,
+                                    contentDescription = "Minify SQL (single line)",
                                 )
                             }
                         }

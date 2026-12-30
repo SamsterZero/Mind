@@ -96,7 +96,7 @@ class SqlLanguageIntelligenceTest {
         val raw = "select [select], [from table], [a (b] from [order] where [where] = 1;"
         val formatted = intel.format(raw)
         assertEquals(
-            "SELECT [select], [from table], [a (b]\nFROM [order]\nWHERE [where] = 1;",
+            "SELECT\n    [select],\n    [from table],\n    [a (b]\nFROM [order]\nWHERE [where] = 1;",
             formatted,
         )
         assertTrue(intel.diagnose(raw).isEmpty())
@@ -117,7 +117,7 @@ class SqlLanguageIntelligenceTest {
     fun `format uppercases keywords and breaks major clauses while preserving comments and strings`() {
         val raw = "select id, 'hello world' from users where active = 1 order by id desc; -- keep me"
         val formatted = intel.format(raw)
-        assertTrue(formatted.startsWith("SELECT id, 'hello world'\nFROM users\nWHERE active = 1\nORDER BY id DESC;"))
+        assertTrue(formatted.startsWith("SELECT\n    id,\n    'hello world'\nFROM users\nWHERE active = 1\nORDER BY id DESC;"))
         assertTrue(formatted.contains("-- keep me"))
     }
 
@@ -127,43 +127,149 @@ class SqlLanguageIntelligenceTest {
         val lower = intel.beautify(
             raw,
             SqlBeautifyOptions(
+                tabSize = 4,
                 keywordCasing = SqlKeywordCasing.LOWERCASE,
                 breakBeforeComma = true,
             ),
         )
         assertEquals(
-            "select id\n, name\nfrom [select]\nwhere active = 1;",
+            "select\n    id\n    , name\nfrom [select]\nwhere active = 1;",
             lower,
         )
 
+        val trailing2 = intel.beautify(
+            "select id, name from users;",
+            SqlBeautifyOptions(
+                tabSize = 2,
+                keywordCasing = SqlKeywordCasing.UPPERCASE,
+                breakBeforeComma = false,
+            ),
+        )
+        assertEquals(
+            "SELECT\n  id,\n  name\nFROM users;",
+            trailing2,
+        )
+
         val preserved = intel.beautify(
-            "SeLeCt id FrOm users;",
+            "SeLeCt id, name FrOm users;",
             SqlBeautifyOptions(
                 keywordCasing = SqlKeywordCasing.PRESERVE,
                 breakMajorClauses = false,
+                breakBeforeComma = false,
             ),
         )
-        assertEquals("SeLeCt id FrOm users;", preserved)
+        assertEquals("SeLeCt id, name FrOm users;", preserved)
+
+        val noClauseBreakLeading = intel.beautify(
+            "SELECT id, name FROM users;",
+            SqlBeautifyOptions(
+                tabSize = 2,
+                breakMajorClauses = false,
+                breakBeforeComma = true,
+            ),
+        )
+        assertEquals("SELECT id\n  , name FROM users;", noClauseBreakLeading)
     }
 
     @Test
-    fun `uglify compacts whitespace and handles comments according to options`() {
+    fun `beautify handles subqueries CTEs set ops function calls IS DISTINCT FROM and is idempotent`() {
+        val sql = """
+            WITH active_users AS (SELECT id, COALESCE(name, 'a, b -- c') FROM users WHERE status IS DISTINCT FROM 'deleted')
+            SELECT ALL id, (SELECT COUNT(*) FROM orders WHERE orders.user_id = active_users.id)
+            FROM active_users
+            UNION
+            SELECT id, 0 FROM archive;
+        """.trimIndent()
+
+        val once = intel.beautify(sql, SqlBeautifyOptions(tabSize = 2, breakBeforeComma = false))
+        val twice = intel.beautify(once, SqlBeautifyOptions(tabSize = 2, breakBeforeComma = false))
+        assertEquals(once, twice)
+        assertTrue(once.contains("'a, b -- c'"))
+        assertTrue(once.contains("COALESCE(name, 'a, b -- c')"))
+        assertTrue(once.contains("IS DISTINCT FROM 'deleted'"))
+        assertTrue(once.contains("SELECT ALL\n  id,"))
+    }
+
+    @Test
+    fun `beautify and uglify preserve PostgreSQL dollar-quoted and E-escape strings`() {
+        val pg = SqlLanguageIntelligence(SqlDialectProfile.POSTGRESQL)
+        val sql = "SELECT ${'$'}${'$'}select a, b -- keep${'$'}${'$'}, ${'$'}tag${'$'}from t${'$'}tag${'$'}, E'it\\'s -- ok' FROM t;"
+        val beautified = pg.beautify(sql, SqlBeautifyOptions(keywordCasing = SqlKeywordCasing.LOWERCASE))
+        assertTrue(beautified.contains("${'$'}${'$'}select a, b -- keep${'$'}${'$'}"))
+        assertTrue(beautified.contains("${'$'}tag${'$'}from t${'$'}tag${'$'}"))
+        assertTrue(beautified.contains("E'it\\'s -- ok'"))
+
+        val minified = pg.uglify(sql, SqlUglifyOptions(preserveComments = true))
+        assertTrue(minified.contains("${'$'}${'$'}select a, b -- keep${'$'}${'$'}"))
+        assertTrue(minified.contains("${'$'}tag${'$'}from t${'$'}tag${'$'}"))
+        assertTrue(minified.contains("E'it\\'s -- ok'"))
+    }
+
+    @Test
+    fun `uglify compacts whitespace and safely converts line comments to block comments`() {
         val raw = """
-            -- header comment
-            SELECT   id,  'a   b', [from table] /* inline */
+            -- header /* nested */ comment
+            SELECT   id,  'a   b -- c', [from table] /* inline */
             FROM   users
             WHERE  id = 1 AND status = 'ok';
         """.trimIndent()
 
         val stripped = intel.uglify(raw, SqlUglifyOptions(preserveComments = false))
         assertEquals(
-            "SELECT id,'a   b',[from table] FROM users WHERE id=1 AND status='ok';",
+            "SELECT id,'a   b -- c',[from table] FROM users WHERE id=1 AND status='ok';",
             stripped,
         )
 
         val kept = intel.uglify(raw, SqlUglifyOptions(preserveComments = true))
-        assertTrue(kept.startsWith("-- header comment\nSELECT id,'a   b',[from table] /* inline */ FROM users"))
+        assertTrue(kept.startsWith("/* header / * nested * / comment */ SELECT id,'a   b -- c',[from table] /* inline */ FROM users"))
         assertTrue(kept.endsWith("WHERE id=1 AND status='ok';"))
+        assertTrue(!kept.contains("\n"))
+    }
+
+    @Test
+    fun `beautify formats DDL DML JOIN AND OR and CASE with proper indentation`() {
+        val ddlAndDml = """
+            create table users (id integer primary key, name varchar(255) not null, active integer default 1);
+            insert into users (id, name) values (1, 'Alice'), (2, 'Bob');
+            update users set name = 'Alicia', active = 0 where id = 1 and active = 1;
+            select u.id, case when u.active = 1 then 'yes' else 'no' end from users u left join orders o on o.user_id = u.id and o.total > 10 where u.id between 1 and 5 or u.name = 'Alice';
+        """.trimIndent()
+
+        val formatted = intel.beautify(ddlAndDml, SqlBeautifyOptions(tabSize = 2))
+        assertTrue(formatted.contains("CREATE TABLE users (\n  id integer PRIMARY KEY,\n  name varchar(255) NOT NULL,\n  active integer DEFAULT 1\n);"))
+        assertTrue(formatted.contains("INSERT INTO users (id, name)\nVALUES (1, 'Alice'),\n(2, 'Bob');"))
+        assertTrue(formatted.contains("UPDATE users\nSET name = 'Alicia',\n  active = 0\nWHERE id = 1\n  AND active = 1;"))
+        assertTrue(formatted.contains("CASE\n    WHEN u.active = 1 THEN 'yes'\n    ELSE 'no'\n  END"))
+        assertTrue(formatted.contains("LEFT JOIN orders o\n  ON o.user_id = u.id\n  AND o.TOTAL > 10"))
+        assertTrue(formatted.contains("WHERE u.id BETWEEN 1 AND 5\n  OR u.name = 'Alice';"))
+        assertTrue(formatted.contains(";\n\nINSERT INTO"))
+    }
+
+    @Test
+    fun `uglify keeps one line per query while minify collapses multi-query scripts`() {
+        val multi = """
+            SELECT id,
+                   name
+            FROM users
+            WHERE active = 1;
+            -- second query
+            UPDATE users
+            SET active = 0
+            WHERE id = 2;
+        """.trimIndent()
+
+        val uglified = intel.uglify(multi, SqlUglifyOptions(preserveComments = false))
+        assertEquals(
+            "SELECT id,name FROM users WHERE active=1;\nUPDATE users SET active=0 WHERE id=2;",
+            uglified,
+        )
+
+        val minified = intel.minify(multi, SqlUglifyOptions(preserveComments = true))
+        assertEquals(
+            "SELECT id,name FROM users WHERE active=1;/* second query */ UPDATE users SET active=0 WHERE id=2;",
+            minified,
+        )
+        assertFalse(minified.contains("\n"))
     }
 
     @Test
