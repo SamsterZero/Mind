@@ -619,13 +619,17 @@ class DatabaseSession(
         val cleanSql = sql.trim()
         if (cleanTitle.isEmpty() || cleanSql.isEmpty()) return
         val now = System.currentTimeMillis()
+        val scopedConnectionId = if (scopeToConnection) activeConnection.value?.id else null
+        val existing = _savedQueries.value.firstOrNull {
+            it.title.equals(cleanTitle, ignoreCase = true) && it.connectionId == scopedConnectionId
+        }
         val entry = SavedQuery(
-            id = UUID.randomUUID().toString(),
+            id = existing?.id ?: UUID.randomUUID().toString(),
             title = cleanTitle,
             sql = sql,
             engineId = engine.id,
-            connectionId = if (scopeToConnection) activeConnection.value?.id else null,
-            createdAtMillis = now,
+            connectionId = scopedConnectionId,
+            createdAtMillis = existing?.createdAtMillis ?: now,
             updatedAtMillis = now,
         )
         scope.launch {

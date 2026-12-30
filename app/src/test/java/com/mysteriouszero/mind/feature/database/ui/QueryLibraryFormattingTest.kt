@@ -1,0 +1,49 @@
+package com.mysteriouszero.mind.feature.database.ui
+
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class QueryLibraryFormattingTest {
+    @Test
+    fun `formatHistoryDayBucket labels Today Yesterday and older dates`() {
+        val zone = ZoneOffset.UTC
+        val now = LocalDate.of(2026, 12, 30).atTime(10, 0).toInstant(zone).toEpochMilli()
+        val todayMs = LocalDate.of(2026, 12, 30).atTime(8, 15).toInstant(zone).toEpochMilli()
+        val yesterdayMs = LocalDate.of(2026, 12, 29).atTime(22, 45).toInstant(zone).toEpochMilli()
+        val olderMs = LocalDate.of(2026, 12, 25).atTime(12, 0).toInstant(zone).toEpochMilli()
+
+        assertEquals("Today", formatHistoryDayBucket(todayMs, now, zone))
+        assertEquals("Yesterday", formatHistoryDayBucket(yesterdayMs, now, zone))
+        assertEquals("Dec 25, 2026", formatHistoryDayBucket(olderMs, now, zone))
+    }
+
+    @Test
+    fun `cleanHistoryErrorText strips SQLite error code noise`() {
+        val raw = "no such table: missing_tbl (code 1 SQLITE_ERROR): , while compiling: SELECT * FROM missing_tbl"
+        val cleaned = cleanHistoryErrorText(raw)
+        assertEquals(
+            "no such table: missing_tbl: , while compiling: SELECT * FROM missing_tbl",
+            cleaned,
+        )
+    }
+
+    @Test
+    fun `formatSqlPreview strips comments and collapses whitespace while preserving literals`() {
+        val sql = """
+            -- Header comment
+            /* Block
+               comment */
+            WITH   cte  AS (
+                SELECT  '-- not a comment' AS txt
+            )
+            SELECT  *  FROM  cte;
+        """.trimIndent()
+
+        assertEquals(
+            "WITH cte AS ( SELECT '-- not a comment' AS txt ) SELECT * FROM cte;",
+            formatSqlPreview(sql),
+        )
+    }
+}

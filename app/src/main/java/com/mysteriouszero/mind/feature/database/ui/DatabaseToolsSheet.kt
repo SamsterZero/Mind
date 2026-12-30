@@ -24,10 +24,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,7 +65,7 @@ fun DatabaseToolsSheet(
     onDetachDatabase: (alias: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var showRestoreConfirm by remember { mutableStateOf(false) }
     var showAttachDialog by remember { mutableStateOf(false) }
 
@@ -76,7 +76,7 @@ fun DatabaseToolsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 260.dp, max = 580.dp)
+                .heightIn(min = 260.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
@@ -291,11 +291,10 @@ fun DatabaseToolsSheet(
             onDismissRequest = { showAttachDialog = false },
             title = { Text("Attach SQLite Database") },
             text = {
-                OutlinedTextField(
+                MindCompactTextField(
                     value = alias,
                     onValueChange = { alias = it },
-                    label = { Text("Schema alias") },
-                    singleLine = true,
+                    label = "Schema alias",
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
