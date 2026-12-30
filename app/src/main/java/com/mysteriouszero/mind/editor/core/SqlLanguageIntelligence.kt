@@ -593,13 +593,16 @@ class SqlLanguageIntelligence(
                         caseParenDepths.lastOrNull() == parenDepth
                     ) {
                         emitNewline()
-                    } else if (options.breakMajorClauses &&
-                        upper == "END" &&
+                    } else if (upper == "END" &&
                         caseParenDepths.lastOrNull() == parenDepth
                     ) {
                         caseParenDepths.removeAt(caseParenDepths.lastIndex)
                         indentLevel = (indentLevel - 1).coerceAtLeast(0)
-                        emitNewline()
+                        if (options.breakMajorClauses) {
+                            emitNewline()
+                        } else if (needSpace && prevToken?.text != ".") {
+                            sb.append(' ')
+                        }
                     } else if (options.breakMajorClauses &&
                         upper == "ON" &&
                         afterJoin

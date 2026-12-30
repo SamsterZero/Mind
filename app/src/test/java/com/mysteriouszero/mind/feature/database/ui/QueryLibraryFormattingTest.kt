@@ -2,6 +2,8 @@ package com.mysteriouszero.mind.feature.database.ui
 
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -16,7 +18,9 @@ class QueryLibraryFormattingTest {
 
         assertEquals("Today", formatHistoryDayBucket(todayMs, now, zone))
         assertEquals("Yesterday", formatHistoryDayBucket(yesterdayMs, now, zone))
-        assertEquals("Dec 25, 2026", formatHistoryDayBucket(olderMs, now, zone))
+        val expectedOlder = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+            .format(LocalDate.of(2026, 12, 25))
+        assertEquals(expectedOlder, formatHistoryDayBucket(olderMs, now, zone))
     }
 
     @Test

@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
             }
             var settingsRoute by rememberSaveable { mutableStateOf(SettingsRoute.NONE) }
             var editingDraft by rememberSaveable(stateSaver = themePresetSaver) { mutableStateOf(null) }
-            var pendingExportPreset by remember { mutableStateOf<ThemePreset?>(null) }
+            var pendingExportPreset by rememberSaveable(stateSaver = themePresetSaver) { mutableStateOf(null) }
             val isSettingsOpen = settingsRoute != SettingsRoute.NONE
             val focusManager = LocalFocusManager.current
             val keyboardController = LocalSoftwareKeyboardController.current
@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
                                 },
                         ) {
                             SqlWorkspace(
+                                isOverlayOpen = isSettingsOpen,
                                 onOpenSettings = {
                                     focusManager.clearFocus(force = true)
                                     keyboardController?.hide()

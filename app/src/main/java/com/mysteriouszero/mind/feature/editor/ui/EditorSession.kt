@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
@@ -143,6 +145,8 @@ class EditorSession(
 
     private val _uglifyOptions = MutableStateFlow(SqlUglifyOptions())
     val uglifyOptions: StateFlow<SqlUglifyOptions> = _uglifyOptions.asStateFlow()
+
+    private val formattingSaveMutex = Mutex()
 
     @Volatile
     private var isRestored = false
@@ -453,12 +457,14 @@ class EditorSession(
 
     private fun persistFormattingSettings() {
         val store = formattingPreferencesStore ?: return
-        val snapshot = SqlFormattingSettings(
-            beautify = _beautifyOptions.value,
-            uglify = _uglifyOptions.value,
-        )
         scope.launch {
-            store.save(snapshot)
+            formattingSaveMutex.withLock {
+                val snapshot = SqlFormattingSettings(
+                    beautify = _beautifyOptions.value,
+                    uglify = _uglifyOptions.value,
+                )
+                store.save(snapshot)
+            }
         }
     }
 

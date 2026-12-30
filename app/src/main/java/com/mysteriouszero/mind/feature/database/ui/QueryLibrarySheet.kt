@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
@@ -320,11 +322,17 @@ fun QueryLibrarySheet(
             onDismissRequest = { fullErrorDialogEntry = null },
             title = { Text("Query Error") },
             text = {
-                SelectionContainer {
-                    Text(
-                        text = errEntry.summaryText,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    )
+                Box(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = errEntry.summaryText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -512,13 +520,22 @@ internal fun cleanHistoryErrorText(summary: String): String =
     summary.replace(sqliteErrorCodeRegex, ": ").trim().trimStart(':').trim()
 
 internal fun formatSqlPreview(sql: String): String {
-    val stripped = buildString(sql.length) {
+    val normalized = buildString(sql.length) {
         var i = 0
         val len = sql.length
+        var pendingSpace = false
         while (i < len) {
             val c = sql[i]
             when {
+                c.isWhitespace() -> {
+                    if (isNotEmpty()) pendingSpace = true
+                    i++
+                }
                 c == '\'' || c == '"' || c == '`' -> {
+                    if (pendingSpace) {
+                        append(' ')
+                        pendingSpace = false
+                    }
                     val quote = c
                     append(c)
                     i++
@@ -538,25 +555,42 @@ internal fun formatSqlPreview(sql: String): String {
                         }
                     }
                 }
+                c == '[' -> {
+                    if (pendingSpace) {
+                        append(' ')
+                        pendingSpace = false
+                    }
+                    append(c)
+                    i++
+                    while (i < len) {
+                        val bc = sql[i]
+                        append(bc)
+                        i++
+                        if (bc == ']') break
+                    }
+                }
                 c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
-                    append(' ')
+                    if (isNotEmpty()) pendingSpace = true
                 }
                 c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
                     i += 2
                     while (i + 1 < len && !(sql[i] == '*' && sql[i + 1] == '/')) i++
                     i = if (i + 1 < len) i + 2 else len
-                    append(' ')
+                    if (isNotEmpty()) pendingSpace = true
                 }
                 else -> {
+                    if (pendingSpace) {
+                        append(' ')
+                        pendingSpace = false
+                    }
                     append(c)
                     i++
                 }
             }
         }
-    }
-    val normalized = stripped.replace(Regex("""\s+"""), " ").trim()
+    }.trim()
     return normalized.ifEmpty { sql.replace(Regex("""\s+"""), " ").trim() }
 }
 

@@ -1,7 +1,7 @@
 package com.mysteriouszero.mind.core.designsystem
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,7 +71,11 @@ fun <T> MindSegmentedPillSelector(
                         .weight(1f)
                         .height(36.dp)
                         .clip(CircleShape)
-                        .clickable { onSelectOption(option) },
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = { onSelectOption(option) },
+                        ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(

@@ -55,7 +55,7 @@ flowchart LR
 
 ## Token Categories
 
-`ThemeColors` (exposed to Compose via `LocalMindColors` as `MindExtendedColors`) models 44 strongly typed color tokens across six categories:
+`ThemeColors` (exposed to Compose via `LocalMindColors` as `MindExtendedColors`) models 46 strongly typed color tokens across six categories:
 
 - **Application**: `background`, `surface`, `primary`, `secondary`, `accent`, `onBackground`, `onSurface`, `outline`
 - **Navigation & Components**: `toolbar`, `sidebar`, `navigationSelected`, `card`, `dialog`, `button`, `onButton`
