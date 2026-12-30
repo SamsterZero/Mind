@@ -349,4 +349,46 @@ class EditorViewModelTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `pasting large multi-table SQL script preserves full content and special characters`() {
+        val tempDir = Files.createTempDirectory("mind-paste-test").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = DocumentDraftRepository(tempDir, ioDispatcher = Dispatchers.Unconfined)
+            val session = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope,
+            )
+
+            val largeScript = buildString {
+                appendLine("-- Multi-table schema & bulk inserts")
+                appendLine("CREATE TABLE departments (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
+                appendLine("CREATE TABLE employees (")
+                appendLine("    id INTEGER PRIMARY KEY,")
+                appendLine("    dept_id INTEGER REFERENCES departments(id),")
+                appendLine("    note TEXT")
+                appendLine(");")
+                for (i in 1..1000) {
+                    appendLine("INSERT INTO employees (id, dept_id, note) VALUES ($i, ${(i % 5) + 1}, 'Row #$i — O''Brien''s \"test\" \\n');")
+                }
+            }
+
+            val state = session.activeState
+            state.edit {
+                replace(0, length, largeScript)
+                selection = androidx.compose.ui.text.TextRange(length)
+            }
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+
+            assertEquals(largeScript.length, state.text.length)
+            assertEquals(largeScript, state.text.toString())
+            assertEquals(true, session.tabs.value.first().isDirty)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }

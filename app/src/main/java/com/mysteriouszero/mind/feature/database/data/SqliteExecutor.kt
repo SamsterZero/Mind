@@ -10,6 +10,7 @@ import android.os.OperationCanceledException
 import com.mysteriouszero.mind.feature.database.domain.AttachedDatabaseInfo
 import com.mysteriouszero.mind.feature.database.domain.CellValue
 import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
+import com.mysteriouszero.mind.feature.database.domain.CreateIndexSqlBuilder
 import com.mysteriouszero.mind.feature.database.domain.DataImportResult
 import com.mysteriouszero.mind.feature.database.domain.DataRecord
 import com.mysteriouszero.mind.feature.database.domain.DataValue
@@ -93,6 +94,7 @@ class SqliteExecutor(
             database?.close()
             file.parentFile?.mkdirs()
             val db = SQLiteDatabase.openOrCreateDatabase(file, null)
+            db.enableWriteAheadLogging()
             db.setForeignKeyConstraintsEnabled(true)
             database = db
             val info = DatabaseConnectionInfo(
@@ -162,13 +164,13 @@ class SqliteExecutor(
             runCatching {
                 stagedFile.writeBytes(bytes)
                 // Validate the staged SQLite file before touching the live database
-                val probe = SQLiteDatabase.openDatabase(
+                SQLiteDatabase.openDatabase(
                     stagedFile.absolutePath,
                     null,
                     SQLiteDatabase.OPEN_READONLY,
-                )
-                probe.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() }
-                probe.close()
+                ).use { probe ->
+                    probe.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() }
+                }
 
                 var backupCreated = false
                 var restoredSuccessfully = false
@@ -188,6 +190,7 @@ class SqliteExecutor(
                     stagedFile.copyTo(targetFile, overwrite = true)
                     stagedFile.delete()
                     val reopened = SQLiteDatabase.openOrCreateDatabase(targetFile, null)
+                    reopened.enableWriteAheadLogging()
                     reopened.setForeignKeyConstraintsEnabled(true)
                     database = reopened
                     restoredSuccessfully = true
@@ -213,6 +216,7 @@ class SqliteExecutor(
                         File("${targetFile.absolutePath}-wal").delete()
                         File("${targetFile.absolutePath}-shm").delete()
                         val recovered = SQLiteDatabase.openOrCreateDatabase(targetFile, null)
+                        recovered.enableWriteAheadLogging()
                         recovered.setForeignKeyConstraintsEnabled(true)
                         database = recovered
                     }
@@ -862,23 +866,10 @@ class SqliteExecutor(
                 return@withLock Result.failure(IllegalArgumentException("Select at least one column to index."))
             }
             try {
-                val sql = buildString {
-                    append("CREATE ")
-                    if (request.isUnique) append("UNIQUE ")
-                    append("INDEX ")
-                    if (request.ifNotExists) append("IF NOT EXISTS ")
-                    append(quoteIdentifier(idxName))
-                    append(" ON ")
-                    append(quoteIdentifier(tblName))
-                    append(" (")
-                    append(cols.joinToString(", ") { quoteIdentifier(it) })
-                    append(")")
-                    val where = request.whereClause?.trim()
-                    if (!where.isNullOrEmpty()) {
-                        append(" WHERE ")
-                        append(where)
-                    }
-                }
+                val sql = CreateIndexSqlBuilder.buildSql(
+                    request = request,
+                    quoteIdentifier = ::quoteIdentifier,
+                )
                 db.execSQL(sql)
                 Result.success(Unit)
             } catch (e: SQLiteException) {
