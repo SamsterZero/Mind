@@ -217,16 +217,16 @@ private fun ThemeTransitionOverlay(
                 val recorded = runCatching {
                     recLayer.record {
                         this@drawWithContent.drawContent()
-                        if (outIdx in holder.layers.indices && overlayAlpha > 0.001f) {
-                            val outLayer = holder.layers[outIdx]
-                            outLayer.alpha = overlayAlpha
-                            drawLayer(outLayer)
-                        }
                     }
                 }.isSuccess
                 if (recorded) {
                     holder.hasRenderedFirstFrame = true
                     drawLayer(recLayer)
+                    if (outIdx in holder.layers.indices && overlayAlpha > 0.001f) {
+                        val outLayer = holder.layers[outIdx]
+                        outLayer.alpha = overlayAlpha
+                        drawLayer(outLayer)
+                    }
                 } else {
                     drawContent()
                 }

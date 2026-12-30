@@ -1,6 +1,7 @@
 package com.mysteriouszero.mind.feature.database.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,22 +9,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -47,10 +51,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.core.designsystem.LocalMindColors
 import com.mysteriouszero.mind.feature.database.domain.CellValue
@@ -71,11 +79,18 @@ fun QueryResultsPanel(
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onExportResult: ((QueryResult.Rows, DataExchangeFormat) -> Unit)? = null,
+    maxHeight: Dp = 600.dp,
     modifier: Modifier = Modifier,
 ) {
     val results = summary?.results.orEmpty()
     var selectedIndex by remember(summary) { mutableIntStateOf((results.lastIndex).coerceAtLeast(0)) }
     val currentResult = results.getOrNull(selectedIndex)
+    val density = LocalDensity.current
+    val minHeight = 140.dp.coerceAtMost(maxHeight)
+    val defaultHeight = 260.dp.coerceIn(minHeight, maxHeight)
+    var panelHeight by remember { mutableStateOf(defaultHeight) }
+    val clampedHeight = panelHeight.coerceIn(minHeight, maxHeight)
+    val isFullScreen = clampedHeight >= maxHeight - 8.dp
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -84,16 +99,40 @@ fun QueryResultsPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 120.dp, max = 280.dp),
+                .height(clampedHeight),
         ) {
             HorizontalDivider()
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .pointerInput(minHeight, maxHeight) {
+                        detectVerticalDragGestures { change, dragAmount ->
+                            change.consume()
+                            val deltaDp = with(density) { dragAmount.toDp() }
+                            panelHeight = (panelHeight - deltaDp).coerceIn(minHeight, maxHeight)
+                        }
+                    },
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                 val statusText = when {
                     isExecuting -> "Executing query..."
                     currentResult == null -> "Results"
@@ -178,10 +217,25 @@ fun QueryResultsPanel(
                             }
                         }
                     }
+                    IconButton(
+                        onClick = {
+                            panelHeight = if (isFullScreen) defaultHeight else maxHeight
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (isFullScreen) {
+                                Icons.Rounded.CloseFullscreen
+                            } else {
+                                Icons.Rounded.OpenInFull
+                            },
+                            contentDescription = if (isFullScreen) "Restore results size" else "Expand results to full screen",
+                        )
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close results")
                     }
                 }
+            }
             }
 
             if (isExecuting) {
