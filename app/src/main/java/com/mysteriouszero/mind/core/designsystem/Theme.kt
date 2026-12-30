@@ -221,6 +221,7 @@ private fun ThemeTransitionOverlay(
                 }.isSuccess
                 if (recorded) {
                     holder.hasRenderedFirstFrame = true
+                    recLayer.alpha = 1f
                     drawLayer(recLayer)
                     if (outIdx in holder.layers.indices && overlayAlpha > 0.001f) {
                         val outLayer = holder.layers[outIdx]

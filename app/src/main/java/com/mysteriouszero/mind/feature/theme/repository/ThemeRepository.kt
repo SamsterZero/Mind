@@ -7,10 +7,13 @@ import com.mysteriouszero.mind.feature.theme.model.ThemePreset
 import com.mysteriouszero.mind.feature.theme.model.ThemeSelectionState
 import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
 import java.io.File
+import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.Base64
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -33,8 +36,10 @@ class ThemeRepository(
         mutex.withLock { readSelectionLocked() }
     }
 
-    suspend fun saveSelection(selection: ThemeSelectionState) = withContext(ioDispatcher) {
-        mutex.withLock { writeSelectionLocked(selection) }
+    suspend fun saveSelection(selection: ThemeSelectionState): Result<Unit> = withContext(ioDispatcher) {
+        mutex.withLock {
+            runIoResult { writeSelectionLocked(selection) }
+        }
     }
 
     suspend fun loadAllPresets(): List<ThemePreset> = withContext(ioDispatcher) {
@@ -56,8 +61,10 @@ class ThemeRepository(
             }
             val clean = preset.copy(isBuiltIn = false)
             ThemeValidator.validate(clean).getOrElse { return@withLock Result.failure(it) }
-            writeCustomThemeFileLocked(clean)
-            Result.success(clean)
+            runIoResult {
+                writeCustomThemeFileLocked(clean)
+                clean
+            }
         }
     }
 
@@ -73,8 +80,10 @@ class ThemeRepository(
                     isBuiltIn = false,
                 )
                 ThemeValidator.validate(copy).getOrElse { return@withLock Result.failure(it) }
-                writeCustomThemeFileLocked(copy)
-                Result.success(copy)
+                runIoResult {
+                    writeCustomThemeFileLocked(copy)
+                    copy
+                }
             }
         }
 
@@ -88,19 +97,29 @@ class ThemeRepository(
             if (id in builtInIds) {
                 return@withLock Result.failure(IllegalArgumentException("Built-in themes cannot be deleted."))
             }
-            val targetFile = customThemeFile(id)
-            if (targetFile.exists()) {
-                targetFile.delete()
-            }
-            val currentSelection = readSelectionLocked()
-            val updatedSelection = if (currentSelection.selectedPresetId == id) {
-                currentSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID).also {
-                    writeSelectionLocked(it)
+            runIoResult {
+                val targetFile = customThemeFile(id)
+                if (targetFile.exists() && !targetFile.delete()) {
+                    throw IOException("Failed to delete custom theme file: ${targetFile.name}")
                 }
-            } else {
-                currentSelection
+                val legacyFile = legacyCustomThemeFile(id)
+                if (legacyFile != targetFile && legacyFile.exists()) {
+                    val legacyId = runCatching {
+                        ThemeSerializer.decode(legacyFile.readText(Charsets.UTF_8), markBuiltIn = false).getOrNull()?.id
+                    }.getOrNull()
+                    if (legacyId == id && !legacyFile.delete()) {
+                        throw IOException("Failed to delete custom theme file: ${legacyFile.name}")
+                    }
+                }
+                val currentSelection = readSelectionLocked()
+                if (currentSelection.selectedPresetId == id) {
+                    currentSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID).also {
+                        writeSelectionLocked(it)
+                    }
+                } else {
+                    currentSelection
+                }
             }
-            Result.success(updatedSelection)
         }
     }
 
@@ -117,10 +136,13 @@ class ThemeRepository(
             val existingIds = allExisting.map { it.id }.toSet()
             val existingNames = allExisting.map { it.name }.toSet()
 
-            val resolvedId = if (decoded.id in existingIds) {
+            var resolvedId = if (decoded.id in existingIds || customThemeFile(decoded.id).exists()) {
                 "custom_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             } else {
                 decoded.id
+            }
+            while (resolvedId in existingIds || customThemeFile(resolvedId).exists()) {
+                resolvedId = "custom_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             }
             val resolvedName = if (decoded.name in existingNames) {
                 generateUniqueName(decoded.name, existingNames)
@@ -133,8 +155,10 @@ class ThemeRepository(
                 name = resolvedName,
                 isBuiltIn = false,
             )
-            writeCustomThemeFileLocked(imported)
-            Result.success(imported)
+            runIoResult {
+                writeCustomThemeFileLocked(imported)
+                imported
+            }
         }
     }
 
@@ -148,6 +172,11 @@ class ThemeRepository(
     }
 
     private fun customThemeFile(id: String): File {
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(id.toByteArray(Charsets.UTF_8))
+        return File(customThemesDir, "$encoded.json")
+    }
+
+    private fun legacyCustomThemeFile(id: String): File {
         val safeId = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
         return File(customThemesDir, "$safeId.json")
     }
@@ -192,22 +221,42 @@ class ThemeRepository(
         atomicWrite(prefsFile, json)
     }
 
+    private inline fun <T> runIoResult(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     private fun atomicWrite(target: File, content: String) {
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeText(content, Charsets.UTF_8)
+        val parent = target.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Failed to create directory: $parent")
+        }
+        val tmp = File(parent, "${target.name}.tmp")
+        var moved = false
         try {
-            Files.move(
-                tmp.toPath(),
-                target.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE,
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(
-                tmp.toPath(),
-                target.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-            )
+            tmp.writeText(content, Charsets.UTF_8)
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            moved = true
+        } finally {
+            if (!moved && tmp.exists()) {
+                tmp.delete()
+            }
         }
     }
 }

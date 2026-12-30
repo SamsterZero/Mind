@@ -9,7 +9,8 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 - **Custom SQL Editor (`BasicTextField` + `TextFieldState`)** with **JetBrains Mono** query typography, native Android IME / Gboard support, and explicit restoration lock (`isRestoring`)
 - **Incremental Line-Stateful SQL Lexer** (`Dispatchers.Default`) with monotonic revision guards and viewport-scoped syntax highlighting
 - **Zero-Allocation Line Number Gutter** using pre-measured digit glyphs
-- **Find & Replace Bar** with case-sensitive toggle, wrap-around match navigation, `replaceCurrent`, and `replaceAll`
+- **Find & Replace Bar** with case-sensitive toggle, wrap-around match navigation, `replaceCurrent`, and `replaceAll` on a Liquid Glass surface
+- **Liquid Glass Workspace Chrome:** Real-time backdrop blur (API 31+) and AGSL edge lens refraction (API 33+) across edge-to-edge top app bars (`LiquidGlassTopAppBar`), `LineNumberGutter`, floating query tab pills, floating autocomplete suggestion pills, editing toolbar, `Ln/Col` pill, and Run button, plus a draggable full-screen `QueryResultsPanel`
 - **Smart Editing:** auto-indentation on newline, context-aware bracket/quote auto-pairing & skip-over, word/line selection, indent/outdent, indentation-preserving `-- ` line commenting, and line duplication
 - **Hardware Keyboard Shortcuts** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Y`, `Ctrl/Cmd+F`, `Ctrl/Cmd+H`, `Ctrl/Cmd+L`, `Ctrl/Cmd+/`, `Ctrl/Cmd+D`, `Tab`, `Shift+Tab`)
 - **Multi-Tab Workspace & Unsaved-Change Protection:** Create, rename, save, and close query tabs with dirty indicators and atomic file-backed session recovery (`DocumentDraftRepository` + `EditorSession`)
@@ -24,7 +25,7 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 - **Interactive ER Diagrams (ERD):** Capability-gated `ErdDiagramSheet` (`DatabaseDiagramProvider` + pure-Kotlin `ErdLayoutEngine` + `ErdLayoutRepository`) with crow's-foot notation (`1:1`, `1:N`, `N:M` junction detection, optional vs mandatory participation, self-referencing loops), draggable entities with per-connection persisted positions, pinch/wheel zoom, pan, fit-to-screen, and auto/reset layout
 - **Query History & Saved Queries:** Searchable `QueryLibrarySheet` with per-connection filtering, automatic execution history (`QueryLibraryRepository`), and reusable saved query bookmarks
 - **CSV / JSON Import & Export:** Strict RFC 4180 CSV and RFC 8259 JSON export/import (`DataExchange` + `JsonCodec`) with explicit NULL/atomicity policies and lossless BLOB round-tripping, rejecting inconsistent row widths, malformed quoting, and unescaped JSON control characters
-- **Settings & Custom Theme Management:** `ThemeSettingsScreen`, `ThemeManagerScreen`, and `ThemeEditorScreen` with 9 built-in presets (**Adwaita**, **Dynamic (Material You)**, **Dracula**, **Nord**, **Tokyo Night**, **Catppuccin**, **GitHub**, **Solarized**, **Monokai**), independent Light/Dark variants, 44 live color tokens (including SQL syntax highlighting, Data Browser, and ERD), and versioned JSON import/export (`ThemeSerializer`)
+- **Settings & Custom Theme Management:** `ThemeSettingsScreen`, `ThemeManagerScreen`, and `ThemeEditorScreen` with 9 built-in presets (**Adwaita**, **Dynamic (Material You)**, **Dracula**, **Nord**, **Tokyo Night**, **Catppuccin**, **GitHub**, **Solarized**, **Monokai**), independent Light/Dark variants, 44 live color tokens (including SQL syntax highlighting, Data Browser, and ERD), recreation-safe draft restoration, and versioned JSON import/export (`ThemeSerializer`)
 
 ## Tech Stack
 

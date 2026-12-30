@@ -6,6 +6,7 @@ import com.mysteriouszero.mind.feature.theme.model.ThemePreset
 import com.mysteriouszero.mind.feature.theme.model.ThemeSelectionState
 import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
 import com.mysteriouszero.mind.feature.theme.repository.ThemeRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,13 +28,19 @@ class ThemeManager(
 
     init {
         scope.launch {
-            _presets.value = repository.loadAllPresets()
-            val loadedSelection = repository.loadSelection()
-            val exists = _presets.value.any { it.id == loadedSelection.selectedPresetId }
-            _selection.value = if (exists) {
-                loadedSelection
-            } else {
-                loadedSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID)
+            try {
+                _presets.value = repository.loadAllPresets()
+                val loadedSelection = repository.loadSelection()
+                val exists = _presets.value.any { it.id == loadedSelection.selectedPresetId }
+                _selection.value = if (exists) {
+                    loadedSelection
+                } else {
+                    loadedSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep default in-memory presets/selection if storage read fails.
             }
         }
     }
@@ -54,13 +61,25 @@ class ThemeManager(
         if (_presets.value.none { it.id == presetId }) return
         val updated = _selection.value.copy(selectedPresetId = presetId)
         _selection.value = updated
-        scope.launch { repository.saveSelection(updated) }
+        persistSelection(updated)
     }
 
     fun setAppearanceMode(mode: AppearanceMode) {
         val updated = _selection.value.copy(appearanceMode = mode)
         _selection.value = updated
-        scope.launch { repository.saveSelection(updated) }
+        persistSelection(updated)
+    }
+
+    private fun persistSelection(updated: ThemeSelectionState) {
+        scope.launch {
+            try {
+                repository.saveSelection(updated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Selection stays active in memory if disk persistence fails.
+            }
+        }
     }
 
     suspend fun saveCustomTheme(preset: ThemePreset, selectAfterSave: Boolean = false): Result<ThemePreset> {

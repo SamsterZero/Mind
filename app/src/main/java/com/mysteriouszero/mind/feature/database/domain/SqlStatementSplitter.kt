@@ -721,28 +721,52 @@ object SqlStatementSplitter {
         source: CharSequence,
         dialect: SqlDialect = SqlDialect.SQLITE,
     ): Set<String> {
+        data class BodyState(val kind: String, var hasWhere: Boolean = false)
+
         val reasons = LinkedHashSet<String>()
         for (stmt in split(source, dialect)) {
             val words = tokenizeTopLevelWords(stmt.sql, dialect)
             if (words.isEmpty()) continue
-            var hasTopLevelWhere = false
-            var sawDelete = false
-            var sawUpdate = false
+            val activeBodies = HashMap<Int, BodyState>()
+            var prevDepth = 0
+            var prevWord: String? = null
+
+            fun flushDepthAbove(targetDepth: Int) {
+                val closed = activeBodies.keys.filter { it > targetDepth }
+                for (depth in closed) {
+                    val body = activeBodies.remove(depth) ?: continue
+                    if (!body.hasWhere) {
+                        reasons.add("${body.kind} without WHERE")
+                    }
+                }
+            }
+
             for ((word, parenDepth) in words) {
-                if (parenDepth != 0) continue
+                if (parenDepth < prevDepth) {
+                    flushDepthAbove(parenDepth)
+                }
+                prevDepth = parenDepth
                 when (word) {
                     "DROP" -> reasons.add("DROP")
                     "TRUNCATE" -> reasons.add("TRUNCATE")
-                    "DELETE" -> sawDelete = true
-                    "UPDATE" -> sawUpdate = true
-                    "WHERE" -> hasTopLevelWhere = true
+                    "DELETE", "UPDATE" -> {
+                        if (prevWord != "ON" && prevWord != "DO") {
+                            val previous = activeBodies.put(parenDepth, BodyState(word))
+                            if (previous != null && !previous.hasWhere) {
+                                reasons.add("${previous.kind} without WHERE")
+                            }
+                        }
+                    }
+                    "WHERE" -> {
+                        activeBodies[parenDepth]?.hasWhere = true
+                    }
                 }
+                prevWord = word
             }
-            if (sawDelete && !hasTopLevelWhere) {
-                reasons.add("DELETE without WHERE")
-            }
-            if (sawUpdate && !hasTopLevelWhere) {
-                reasons.add("UPDATE without WHERE")
+            for (body in activeBodies.values) {
+                if (!body.hasWhere) {
+                    reasons.add("${body.kind} without WHERE")
+                }
             }
         }
         return reasons
@@ -798,8 +822,8 @@ object SqlStatementSplitter {
                     if (i < len) i++
                 }
                 dialect == SqlDialect.POSTGRESQL && c == '$' -> {
-                    val tag = matchDollarTag(sql, i)
-                    i = if (tag != null) skipDollarQuoted(sql, i, tag) else i + 1
+                    val tagEnd = matchDollarTag(sql, i)
+                    i = if (tagEnd != -1) skipDollarQuoted(sql, i, tagEnd) else i + 1
                 }
                 c.isLetter() || c == '_' -> {
                     val start = i

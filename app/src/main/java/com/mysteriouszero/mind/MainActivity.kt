@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import com.mysteriouszero.mind.core.designsystem.MindTheme
 import com.mysteriouszero.mind.feature.editor.ui.EditorViewModel
 import com.mysteriouszero.mind.feature.editor.ui.SqlWorkspace
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset
+import com.mysteriouszero.mind.feature.theme.repository.ThemeSerializer
 import com.mysteriouszero.mind.feature.theme.ui.ThemeEditorScreen
 import com.mysteriouszero.mind.feature.theme.ui.ThemeManagerScreen
 import com.mysteriouszero.mind.feature.theme.ui.ThemeSettingsScreen
@@ -130,8 +132,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            var settingsRoute by remember { mutableStateOf(SettingsRoute.NONE) }
-            var editingDraft by remember { mutableStateOf<ThemePreset?>(null) }
+            val themePresetSaver = remember {
+                Saver<ThemePreset?, String>(
+                    save = { preset ->
+                        preset?.let { ThemeSerializer.encode(it, pretty = false) } ?: ""
+                    },
+                    restore = { encoded ->
+                        if (encoded.isEmpty()) null else ThemeSerializer.decode(encoded).getOrNull()
+                    },
+                )
+            }
+            var settingsRoute by rememberSaveable { mutableStateOf(SettingsRoute.NONE) }
+            var editingDraft by rememberSaveable(stateSaver = themePresetSaver) { mutableStateOf(null) }
             var pendingExportPreset by remember { mutableStateOf<ThemePreset?>(null) }
             val isSettingsOpen = settingsRoute != SettingsRoute.NONE
             val focusManager = LocalFocusManager.current
