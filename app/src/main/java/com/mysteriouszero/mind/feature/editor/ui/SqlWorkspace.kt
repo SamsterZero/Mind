@@ -147,6 +147,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SqlWorkspace(
     onRunQuery: (() -> Unit)? = null,
+    isOverlayOpen: Boolean = false,
     onOpenSettings: () -> Unit = {},
     editorViewModel: EditorViewModel = viewModel(),
     databaseViewModel: DatabaseViewModel = viewModel(),
@@ -398,15 +399,24 @@ fun SqlWorkspace(
         editorViewModel.setDialectEngine(activeEngine.id)
     }
 
-    BackHandler(enabled = isErdTabOpen && isErdTabSelected) {
+    LaunchedEffect(activeConnection?.id) {
+        if (activeConnection == null || !databaseViewModel.capabilities.supportsSchemaInspection) {
+            isErdTabOpen = false
+            isErdTabSelected = false
+        } else if (isErdTabOpen) {
+            databaseViewModel.loadSchemaDiagram()
+        }
+    }
+
+    BackHandler(enabled = !isOverlayOpen && isErdTabOpen && isErdTabSelected) {
         isErdTabSelected = false
     }
 
-    BackHandler(enabled = isFindVisible && !(isErdTabOpen && isErdTabSelected)) {
+    BackHandler(enabled = !isOverlayOpen && isFindVisible && !(isErdTabOpen && isErdTabSelected)) {
         editorViewModel.closeFind()
     }
 
-    BackHandler(enabled = isResultsVisible && !isFindVisible && !(isErdTabOpen && isErdTabSelected)) {
+    BackHandler(enabled = !isOverlayOpen && isResultsVisible && !isFindVisible && !(isErdTabOpen && isErdTabSelected)) {
         databaseViewModel.dismissResults()
     }
 
@@ -950,16 +960,17 @@ fun SqlWorkspace(
                                         if (stmt != null) {
                                             transientHighlightState.value = TextRange(stmt.startOffset, stmt.endOffset)
                                             transientHighlightVersion++
+                                            val executableSql = stmt.toExecutableSql(dialect)
                                             val reasons = if (preferences.confirmDestructiveQueries) {
-                                                SqlStatementSplitter.findDestructiveReasons(stmt.sql, dialect)
+                                                SqlStatementSplitter.findDestructiveReasons(executableSql, dialect)
                                             } else {
                                                 emptySet()
                                             }
                                             if (reasons.isNotEmpty()) {
-                                                pendingRunAllConfirmation = Triple(stmt.sql, reasons, false)
+                                                pendingRunAllConfirmation = Triple(executableSql, reasons, false)
                                             } else {
                                                 databaseViewModel.runSql(
-                                                    fullText = stmt.sql,
+                                                    fullText = executableSql,
                                                     selectionStart = 0,
                                                     selectionEnd = 0,
                                                 )

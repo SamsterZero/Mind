@@ -140,7 +140,7 @@ object CreateIndexSqlBuilder {
     ): String {
         val idxName = request.indexName.trim()
         val tblName = request.tableName.trim()
-        val cols = request.columns.map { it.trim() }.filter { it.isNotEmpty() }
+        val cols = request.columns.filter { it.isNotEmpty() }
         require(idxName.isNotEmpty()) { "Index name must not be blank." }
         require(tblName.isNotEmpty()) { "Target table must not be blank." }
         require(cols.isNotEmpty()) { "Select at least one column to index." }
@@ -187,7 +187,7 @@ object CreateIndexSqlBuilder {
 
         val idxName = request.indexName.trim()
         val tblName = request.tableName.trim().ifEmpty { "<table_name>" }
-        val cols = request.columns.map { it.trim() }.filter { it.isNotEmpty() }
+        val cols = request.columns.filter { it.isNotEmpty() }
 
         if (idxName.isEmpty() || cols.isEmpty()) {
             val colPlaceholder = if (cols.isEmpty()) {

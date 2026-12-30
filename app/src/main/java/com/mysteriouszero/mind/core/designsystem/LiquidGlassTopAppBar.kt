@@ -390,13 +390,14 @@ fun LiquidGlassTopAppBar(
     blurRadius: Dp = 20.dp,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val mindColors = LocalMindColors.current
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .liquidGlassSurface(
                 backdropState = backdropState,
-                tintColor = colorScheme.surface,
+                tintColor = mindColors.toolbar,
                 backdropBaseColor = colorScheme.background,
                 edge = LiquidGlassEdge.BOTTOM,
                 blurRadius = blurRadius,

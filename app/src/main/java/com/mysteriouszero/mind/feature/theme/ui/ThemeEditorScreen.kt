@@ -135,6 +135,12 @@ fun ThemeEditorScreen(
     var darkVariant by rememberSaveable(initialPreset.id, stateSaver = variantSaver) {
         mutableStateOf(initialPreset.dark)
     }
+    var cachedLightVariant by rememberSaveable(initialPreset.id, stateSaver = variantSaver) {
+        mutableStateOf(initialPreset.light)
+    }
+    var cachedDarkVariant by rememberSaveable(initialPreset.id, stateSaver = variantSaver) {
+        mutableStateOf(initialPreset.dark)
+    }
     var editingDark by rememberSaveable(initialPreset.id) {
         mutableStateOf(initialPreset.dark != null || initialPreset.light == null)
     }
@@ -270,25 +276,31 @@ fun ThemeEditorScreen(
                                 onSelectOption = { option ->
                                     when (option) {
                                         VariantOption.LIGHT -> {
+                                            if (darkVariant != null) {
+                                                cachedDarkVariant = darkVariant
+                                            }
                                             if (lightVariant == null) {
-                                                lightVariant = initialPreset.light ?: BundledThemePresets.Adwaita.light
+                                                lightVariant = cachedLightVariant ?: initialPreset.light ?: BundledThemePresets.Adwaita.light
                                             }
                                             darkVariant = null
                                             editingDark = false
                                         }
                                         VariantOption.DARK -> {
+                                            if (lightVariant != null) {
+                                                cachedLightVariant = lightVariant
+                                            }
                                             if (darkVariant == null) {
-                                                darkVariant = initialPreset.dark ?: BundledThemePresets.Adwaita.dark
+                                                darkVariant = cachedDarkVariant ?: initialPreset.dark ?: BundledThemePresets.Adwaita.dark
                                             }
                                             lightVariant = null
                                             editingDark = true
                                         }
                                         VariantOption.BOTH -> {
                                             if (lightVariant == null) {
-                                                lightVariant = initialPreset.light ?: BundledThemePresets.Adwaita.light
+                                                lightVariant = cachedLightVariant ?: initialPreset.light ?: BundledThemePresets.Adwaita.light
                                             }
                                             if (darkVariant == null) {
-                                                darkVariant = initialPreset.dark ?: BundledThemePresets.Adwaita.dark
+                                                darkVariant = cachedDarkVariant ?: initialPreset.dark ?: BundledThemePresets.Adwaita.dark
                                             }
                                         }
                                     }
@@ -548,10 +560,11 @@ private fun ColorPickerDialog(
     var hexText by remember(initialArgb) { mutableStateOf(ThemeColors.formatHexColor(initialArgb)) }
 
     fun syncHexFromRgb() {
+        val a = (initialArgb ushr 24) and 0xFFL
         val r = red.toInt().coerceIn(0, 255)
         val g = green.toInt().coerceIn(0, 255)
         val b = blue.toInt().coerceIn(0, 255)
-        val argb = (0xFFL shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
+        val argb = (a shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
         hexText = ThemeColors.formatHexColor(argb)
     }
 

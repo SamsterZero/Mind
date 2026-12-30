@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Coordinates theme presets, active preset/appearance selection, persistence, and import/export.
@@ -26,11 +28,16 @@ class ThemeManager(
     private val _selection = MutableStateFlow(ThemeSelectionState())
     val selection: StateFlow<ThemeSelectionState> = _selection.asStateFlow()
 
+    private val selectionSaveMutex = Mutex()
+    private var selectionRevision = 0L
+
     init {
+        val startRevision = selectionRevision
         scope.launch {
             try {
                 _presets.value = repository.loadAllPresets()
                 val loadedSelection = repository.loadSelection()
+                if (selectionRevision != startRevision) return@launch
                 val exists = _presets.value.any { it.id == loadedSelection.selectedPresetId }
                 _selection.value = if (exists) {
                     loadedSelection
@@ -59,21 +66,25 @@ class ThemeManager(
 
     fun selectPreset(presetId: String) {
         if (_presets.value.none { it.id == presetId }) return
+        selectionRevision++
         val updated = _selection.value.copy(selectedPresetId = presetId)
         _selection.value = updated
-        persistSelection(updated)
+        persistSelection()
     }
 
     fun setAppearanceMode(mode: AppearanceMode) {
+        selectionRevision++
         val updated = _selection.value.copy(appearanceMode = mode)
         _selection.value = updated
-        persistSelection(updated)
+        persistSelection()
     }
 
-    private fun persistSelection(updated: ThemeSelectionState) {
+    private fun persistSelection() {
         scope.launch {
             try {
-                repository.saveSelection(updated)
+                selectionSaveMutex.withLock {
+                    repository.saveSelection(_selection.value)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -102,10 +113,13 @@ class ThemeManager(
     }
 
     suspend fun deleteCustomTheme(id: String): Result<Unit> {
+        val startRevision = selectionRevision
         val result = repository.deleteCustomTheme(id)
         if (result.isSuccess) {
             _presets.value = repository.loadAllPresets()
-            _selection.value = result.getOrThrow()
+            if (selectionRevision == startRevision) {
+                _selection.value = result.getOrThrow()
+            }
         }
         return result.map { }
     }

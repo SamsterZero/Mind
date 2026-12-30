@@ -23,7 +23,11 @@ data class SqlStatement(
     val sql: String,
     val startOffset: Int,
     val endOffset: Int,
-)
+    val delimiter: String = ";",
+) {
+    fun toExecutableSql(dialect: SqlDialect): String =
+        if (dialect.isMysqlFamily && delimiter != ";") "DELIMITER $delimiter\n$sql" else sql
+}
 
 data class BoundSql(
     val sql: String,
@@ -77,7 +81,7 @@ object SqlStatementSplitter {
             if (e > s) {
                 val sql = source.subSequence(s, e).toString()
                 if (!isCommentOnly(sql, dialect)) {
-                    result.add(SqlStatement(sql = sql, startOffset = s, endOffset = e))
+                    result.add(SqlStatement(sql = sql, startOffset = s, endOffset = e, delimiter = activeDelimiter))
                 }
             }
             stmtStart = rawEnd + delimiterLength

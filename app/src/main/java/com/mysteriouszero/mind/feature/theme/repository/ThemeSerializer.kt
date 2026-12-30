@@ -29,13 +29,15 @@ object ThemeSerializer {
         val root = JsonCodec.parse(jsonText) as? Map<*, *>
             ?: throw IllegalArgumentException("Theme JSON root must be an object.")
 
-        val schemaVersion = (root["schemaVersion"] as? Number)?.toInt()
+        val rawVersion = root["schemaVersion"] as? Number
             ?: throw IllegalArgumentException("Missing or invalid 'schemaVersion'.")
-        if (schemaVersion < 1 || schemaVersion > ThemePreset.CURRENT_SCHEMA_VERSION) {
+        val versionDouble = rawVersion.toDouble()
+        if (!versionDouble.isFinite() || versionDouble % 1.0 != 0.0 || versionDouble < 1.0 || versionDouble > ThemePreset.CURRENT_SCHEMA_VERSION) {
             throw IllegalArgumentException(
-                "Unsupported schemaVersion $schemaVersion (supported: 1..${ThemePreset.CURRENT_SCHEMA_VERSION}).",
+                "Unsupported schemaVersion $rawVersion (supported: 1..${ThemePreset.CURRENT_SCHEMA_VERSION}).",
             )
         }
+        val schemaVersion = versionDouble.toInt()
 
         val id = (root["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
             ?: throw IllegalArgumentException("Missing or blank 'id'.")

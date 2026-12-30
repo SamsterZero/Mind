@@ -251,6 +251,7 @@ data class ThemeColors(
 
         fun parseHexColor(hex: String): Long? {
             val clean = hex.trim().removePrefix("#")
+            if (!clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
             return when (clean.length) {
                 6 -> clean.toLongOrNull(16)?.let { 0xFF000000L or it }
                 8 -> clean.toLongOrNull(16)
