@@ -40,7 +40,9 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.mysteriouszero.mind.core.designsystem.LiquidGlassTopAppBar
+import com.mysteriouszero.mind.core.designsystem.liquidGlassBackdropSource
+import com.mysteriouszero.mind.core.designsystem.rememberLiquidGlassBackdropState
 import com.mysteriouszero.mind.core.designsystem.MindSegmentedPillSelector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -167,10 +169,13 @@ fun ThemeEditorScreen(
         else -> VariantOption.LIGHT
     }
 
+    val backdropState = rememberLiquidGlassBackdropState()
+
     Scaffold(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.navigationBars),
         topBar = {
-            TopAppBar(
+            LiquidGlassTopAppBar(
+                backdropState = backdropState,
                 title = { Text("Edit Theme") },
                 navigationIcon = {
                     IconButton(onClick = attemptBack) {
@@ -194,9 +199,13 @@ fun ThemeEditorScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .liquidGlassBackdropSource(backdropState)
+                .padding(bottom = padding.calculateBottomPadding())
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp + navBottomPadding),
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 10.dp,
+                bottom = 16.dp + navBottomPadding,
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {

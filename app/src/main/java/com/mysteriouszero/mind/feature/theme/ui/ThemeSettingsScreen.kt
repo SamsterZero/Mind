@@ -43,7 +43,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.mysteriouszero.mind.core.designsystem.LiquidGlassTopAppBar
+import com.mysteriouszero.mind.core.designsystem.liquidGlassBackdropSource
+import com.mysteriouszero.mind.core.designsystem.rememberLiquidGlassBackdropState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,10 +101,13 @@ fun ThemeSettingsScreen(
     )
     var dropdownExpanded by remember { mutableStateOf(false) }
 
+    val backdropState = rememberLiquidGlassBackdropState()
+
     Scaffold(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.navigationBars),
         topBar = {
-            TopAppBar(
+            LiquidGlassTopAppBar(
+                backdropState = backdropState,
                 title = { Text("Settings") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -115,9 +120,15 @@ fun ThemeSettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .liquidGlassBackdropSource(backdropState)
+                .padding(bottom = padding.calculateBottomPadding())
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = padding.calculateTopPadding() + 12.dp,
+                    bottom = 12.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(

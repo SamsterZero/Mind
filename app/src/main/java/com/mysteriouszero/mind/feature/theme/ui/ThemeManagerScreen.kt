@@ -48,7 +48,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.mysteriouszero.mind.core.designsystem.LiquidGlassTopAppBar
+import com.mysteriouszero.mind.core.designsystem.liquidGlassBackdropSource
+import com.mysteriouszero.mind.core.designsystem.rememberLiquidGlassBackdropState
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -96,11 +98,14 @@ fun ThemeManagerScreen(
         }
     }
 
+    val backdropState = rememberLiquidGlassBackdropState()
+
     Scaffold(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.navigationBars),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
+            LiquidGlassTopAppBar(
+                backdropState = backdropState,
                 title = { Text("Manage Themes") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -128,9 +133,13 @@ fun ThemeManagerScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .liquidGlassBackdropSource(backdropState)
+                .padding(bottom = padding.calculateBottomPadding())
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp + navBottomPadding),
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = 16.dp + navBottomPadding,
+            ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {

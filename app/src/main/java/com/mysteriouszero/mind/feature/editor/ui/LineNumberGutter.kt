@@ -25,6 +25,7 @@ fun LineNumberGutter(
     scrollOffset: Int,
     color: Color,
     modifier: Modifier = Modifier,
+    topPaddingPx: Float = 0f,
 ) {
     val textMeasurer = rememberTextMeasurer()
 
@@ -57,8 +58,8 @@ fun LineNumberGutter(
         var lastDrawnLineNumber = 0
 
         for (visualLine in 0 until layout.lineCount) {
-            val topY = layout.getLineTop(visualLine) - scrollOffset
-            val bottomY = layout.getLineBottom(visualLine) - scrollOffset
+            val topY = topPaddingPx + layout.getLineTop(visualLine) - scrollOffset
+            val bottomY = topPaddingPx + layout.getLineBottom(visualLine) - scrollOffset
             if (bottomY < 0f) continue
             if (topY > size.height) break
 
@@ -69,7 +70,7 @@ fun LineNumberGutter(
             if (lineNumber == lastDrawnLineNumber) continue
             lastDrawnLineNumber = lineNumber
 
-            val baseline = layout.getLineBaseline(visualLine) - scrollOffset
+            val baseline = topPaddingPx + layout.getLineBaseline(visualLine) - scrollOffset
             val y = baseline - digitFirstBaseline
 
             var remaining = lineNumber

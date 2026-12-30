@@ -56,9 +56,14 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mysteriouszero.mind.core.designsystem.LiquidGlassEdge
 import com.mysteriouszero.mind.core.designsystem.LocalMindColors
+import com.mysteriouszero.mind.core.designsystem.liquidGlassBackdropSource
+import com.mysteriouszero.mind.core.designsystem.liquidGlassSurface
+import com.mysteriouszero.mind.core.designsystem.rememberLiquidGlassBackdropState
 import com.mysteriouszero.mind.editor.core.BracketMatch
 import com.mysteriouszero.mind.editor.core.DefaultKeyBindings
 import com.mysteriouszero.mind.editor.core.DiagnosticSeverity
@@ -85,6 +90,8 @@ fun SqlEditor(
     transientHighlightRange: State<TextRange?> = remember { mutableStateOf(null) },
     onCommand: (EditorCommand) -> Boolean = { false },
     modifier: Modifier = Modifier,
+    topContentPadding: Dp = 0.dp,
+    bottomContentPadding: Dp = 0.dp,
     palette: SqlSyntaxPalette = SqlSyntaxPalette.fromMindColors(LocalMindColors.current),
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -98,6 +105,7 @@ fun SqlEditor(
     val snapshot = highlightSnapshot.value
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val topPaddingPx = with(density) { topContentPadding.toPx() }
     val digitCount = GutterMetrics.digitCount(snapshot.document.lineCount)
 
     val gutterWidth = remember(digitCount, density) {
@@ -176,8 +184,8 @@ fun SqlEditor(
             val doc = currentSnapshot.document
             val layout = textLayoutResult
             val (visStart, visEnd) = if (layout != null && viewportHeightPx > 0 && layout.lineCount > 0) {
-                val topY = verticalScroll.value.toFloat().coerceAtLeast(0f)
-                val bottomY = (topY + viewportHeightPx).coerceAtLeast(topY + 1f)
+                val topY = (verticalScroll.value.toFloat() - topPaddingPx).coerceAtLeast(0f)
+                val bottomY = (verticalScroll.value.toFloat() - topPaddingPx + viewportHeightPx).coerceAtLeast(topY + 1f)
                 val firstLine = layout.getLineForVerticalPosition(topY).coerceIn(0, layout.lineCount - 1)
                 val lastLine = layout.getLineForVerticalPosition(bottomY).coerceIn(firstLine, layout.lineCount - 1)
                 layout.getLineStart(firstLine) to layout.getLineEnd(lastLine)
@@ -250,33 +258,17 @@ fun SqlEditor(
         }
     }
 
-    Row(
+    val gutterBackdropState = rememberLiquidGlassBackdropState()
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(mindColors.editorBackground)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.Top,
+            .background(mindColors.editorBackground),
     ) {
         Box(
             modifier = Modifier
-                .width(gutterWidth)
-                .fillMaxHeight()
-                .clipToBounds(),
-        ) {
-            LineNumberGutter(
-                document = snapshot.document,
-                textLayout = textLayoutResult,
-                scrollOffset = verticalScroll.value,
-                color = mindColors.lineNumbers,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(start = 12.dp)
+                .fillMaxSize()
+                .liquidGlassBackdropSource(gutterBackdropState)
                 .onSizeChanged { viewportHeightPx = it.height }
                 .horizontalScroll(horizontalScroll)
                 .onPreviewKeyEvent { keyEvent ->
@@ -307,7 +299,13 @@ fun SqlEditor(
                 enabled = enabled,
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(verticalScroll),
+                    .verticalScroll(verticalScroll)
+                    .padding(
+                        start = 12.dp + gutterWidth + 16.dp,
+                        end = 12.dp,
+                        top = topContentPadding,
+                        bottom = bottomContentPadding,
+                    ),
                 textStyle = TextStyle(
                     color = defaultTextColor,
                     fontFamily = JetBrainsMonoFontFamily,
@@ -374,6 +372,30 @@ fun SqlEditor(
                 },
             )
         }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(12.dp + gutterWidth + 8.dp)
+                .fillMaxHeight()
+                .liquidGlassSurface(
+                    backdropState = gutterBackdropState,
+                    tintColor = mindColors.editorBackground,
+                    edge = LiquidGlassEdge.END,
+                    blurRadius = 16.dp,
+                    shadowElevation = 4.dp,
+                )
+                .padding(start = 12.dp, end = 8.dp),
+        ) {
+            LineNumberGutter(
+                document = snapshot.document,
+                textLayout = textLayoutResult,
+                scrollOffset = verticalScroll.value,
+                color = mindColors.lineNumbers,
+                modifier = Modifier.fillMaxSize(),
+                topPaddingPx = topPaddingPx,
+            )
         }
     }
 }
