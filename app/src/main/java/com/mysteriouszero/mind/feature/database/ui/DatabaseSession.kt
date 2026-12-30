@@ -621,7 +621,9 @@ class DatabaseSession(
         val now = System.currentTimeMillis()
         val scopedConnectionId = if (scopeToConnection) activeConnection.value?.id else null
         val existing = _savedQueries.value.firstOrNull {
-            it.title.equals(cleanTitle, ignoreCase = true) && it.connectionId == scopedConnectionId
+            it.title.equals(cleanTitle, ignoreCase = true) &&
+                it.engineId == engine.id &&
+                it.connectionId == scopedConnectionId
         }
         val entry = SavedQuery(
             id = existing?.id ?: UUID.randomUUID().toString(),

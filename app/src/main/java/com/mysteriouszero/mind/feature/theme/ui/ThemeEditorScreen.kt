@@ -49,6 +49,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +66,7 @@ import com.mysteriouszero.mind.feature.theme.model.ThemeColors
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset
 import com.mysteriouszero.mind.feature.theme.model.ThemeVariant
 import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
+import com.mysteriouszero.mind.feature.theme.repository.ThemeSerializer
 
 private enum class VariantOption(val label: String) {
     LIGHT("Light"),
@@ -97,17 +100,48 @@ fun ThemeEditorScreen(
     onSave: (ThemePreset) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var name by remember(initialPreset.id) { mutableStateOf(initialPreset.name) }
-    var description by remember(initialPreset.id) { mutableStateOf(initialPreset.description.orEmpty()) }
-    var lightVariant by remember(initialPreset.id) { mutableStateOf(initialPreset.light) }
-    var darkVariant by remember(initialPreset.id) { mutableStateOf(initialPreset.dark) }
-    var editingDark by remember(initialPreset.id) {
+    val variantSaver = remember {
+        Saver<ThemeVariant?, String>(
+            save = { variant ->
+                variant?.let {
+                    ThemeSerializer.encode(ThemePreset(id = "v", name = "v", light = it), pretty = false)
+                } ?: ""
+            },
+            restore = { encoded ->
+                if (encoded.isEmpty()) null else ThemeSerializer.decode(encoded).getOrNull()?.light
+            },
+        )
+    }
+    val tokenSetSaver = remember {
+        Saver<Set<ThemeColorToken>, String>(
+            save = { tokens -> tokens.joinToString(",") { it.name } },
+            restore = { encoded ->
+                if (encoded.isEmpty()) {
+                    emptySet()
+                } else {
+                    encoded.split(",").mapNotNull { tokenName ->
+                        runCatching { ThemeColorToken.valueOf(tokenName) }.getOrNull()
+                    }.toSet()
+                }
+            },
+        )
+    }
+
+    var name by rememberSaveable(initialPreset.id) { mutableStateOf(initialPreset.name) }
+    var description by rememberSaveable(initialPreset.id) { mutableStateOf(initialPreset.description.orEmpty()) }
+    var lightVariant by rememberSaveable(initialPreset.id, stateSaver = variantSaver) {
+        mutableStateOf(initialPreset.light)
+    }
+    var darkVariant by rememberSaveable(initialPreset.id, stateSaver = variantSaver) {
+        mutableStateOf(initialPreset.dark)
+    }
+    var editingDark by rememberSaveable(initialPreset.id) {
         mutableStateOf(initialPreset.dark != null || initialPreset.light == null)
     }
-    var overriddenLight by remember(initialPreset.id) {
+    var overriddenLight by rememberSaveable(initialPreset.id, stateSaver = tokenSetSaver) {
         mutableStateOf(initialOverridesFor(initialPreset.light))
     }
-    var overriddenDark by remember(initialPreset.id) {
+    var overriddenDark by rememberSaveable(initialPreset.id, stateSaver = tokenSetSaver) {
         mutableStateOf(initialOverridesFor(initialPreset.dark))
     }
     var expandedCategories by remember(initialPreset.id) {

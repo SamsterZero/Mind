@@ -225,5 +225,19 @@ class SqlStatementSplitterTest {
             setOf("DELETE without WHERE", "TRUNCATE", "DROP"),
             SqlStatementSplitter.findDestructiveReasons(mixed),
         )
+
+        // Outer WHERE must not satisfy a data-modifying CTE body's WHERE check
+        val cteDeleteWithOuterWhere = "WITH d AS (DELETE FROM users) SELECT * FROM d WHERE id = 1;"
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(cteDeleteWithOuterWhere, SqlDialect.POSTGRESQL),
+        )
+
+        // CTE WHERE must not satisfy an outer UPDATE without WHERE
+        val cteWithWhereOuterUpdate = "WITH d AS (DELETE FROM users WHERE id = 1) UPDATE accounts SET active = 0;"
+        assertEquals(
+            setOf("UPDATE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(cteWithWhereOuterUpdate, SqlDialect.POSTGRESQL),
+        )
     }
 }
