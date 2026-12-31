@@ -179,7 +179,7 @@ object CreateIndexSqlBuilder {
             if (normalizedEngine == "sqlite") {
                 quoteIdent(table)
             } else {
-                table.split('.').joinToString(".") { part -> quoteIdent(part.trim()) }
+                table.split('.').joinToString(".") { part -> quoteIdent(part) }
             }
         }
         val supportsIfNotExists = !isMysqlFamily

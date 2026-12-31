@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatIndentDecrease
@@ -101,6 +102,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -736,6 +738,7 @@ fun SqlWorkspace(
             val tabRowHeight = if (benchmarkState == null) 52.dp else 0.dp
             Column(modifier = Modifier.fillMaxSize()) {
             if (isErdTabOpen && isErdTabSelected && benchmarkState == null) {
+                val erdBackdropState = rememberLiquidGlassBackdropState()
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -755,6 +758,7 @@ fun SqlWorkspace(
                         },
                         modifier = Modifier
                             .fillMaxSize()
+                            .liquidGlassBackdropSource(erdBackdropState)
                             .padding(top = innerPadding.calculateTopPadding() + tabRowHeight),
                     )
                     if (benchmarkState == null) {
@@ -766,7 +770,7 @@ fun SqlWorkspace(
                             EditorTabBar(
                                 tabs = tabs,
                                 activeTabId = activeTabId,
-                                backdropState = backdropState,
+                                backdropState = erdBackdropState,
                                 isErdTabOpen = isErdTabOpen,
                                 isErdTabSelected = isErdTabSelected,
                                 onSelectTab = { tabId ->
@@ -1089,11 +1093,13 @@ fun SqlWorkspace(
                 onBrowseObject = databaseViewModel::openDataBrowser,
                 onCloseDataBrowser = databaseViewModel::closeDataBrowser,
                 onInsertName = { name ->
+                    isErdTabSelected = false
                     editorViewModel.insertTextAtCursor(name)
                     showExplorer = false
                 },
                 onGenerateQuery = { obj ->
                     val quoted = "\"${obj.name.replace("\"", "\"\"")}\""
+                    isErdTabSelected = false
                     editorViewModel.insertTextAtCursor("SELECT * FROM $quoted LIMIT 100;\n")
                     showExplorer = false
                 },
@@ -1219,8 +1225,12 @@ fun SqlWorkspace(
                 activeConnectionId = activeConnection?.id,
                 activeConnectionName = activeConnection?.displayName,
                 currentEditorSql = editorState.text.toString(),
-                onLoadSql = editorViewModel::loadSqlInActiveTab,
+                onLoadSql = { sql ->
+                    isErdTabSelected = false
+                    editorViewModel.loadSqlInActiveTab(sql)
+                },
                 onOpenInNewTab = { title, sql ->
+                    isErdTabSelected = false
                     editorViewModel.createTab(title = title, initialText = sql)
                 },
                 onSaveQuery = databaseViewModel::saveQuery,
@@ -1512,7 +1522,11 @@ private fun EditorTabBar(
                                 blurRadius = 16.dp,
                                 shadowElevation = 4.dp,
                             )
-                            .clickable { onSelectTab(tab.id) },
+                            .selectable(
+                                selected = isActive,
+                                role = Role.Tab,
+                                onClick = { onSelectTab(tab.id) },
+                            ),
                     ) {
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.material3.LocalContentColor provides contentColor,
@@ -1635,7 +1649,11 @@ private fun EditorTabBar(
                                 blurRadius = 16.dp,
                                 shadowElevation = 4.dp,
                             )
-                            .clickable(onClick = onSelectErdTab),
+                            .selectable(
+                                selected = isErdTabSelected,
+                                role = Role.Tab,
+                                onClick = onSelectErdTab,
+                            ),
                     ) {
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.material3.LocalContentColor provides erdContentColor,
