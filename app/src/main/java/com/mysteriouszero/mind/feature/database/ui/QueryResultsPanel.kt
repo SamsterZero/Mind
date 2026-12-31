@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +91,7 @@ fun QueryResultsPanel(
     val defaultHeight = 260.dp.coerceIn(minHeight, maxHeight)
     var panelHeight by remember { mutableStateOf(defaultHeight) }
     val clampedHeight = panelHeight.coerceIn(minHeight, maxHeight)
+    val currentClampedHeight by rememberUpdatedState(clampedHeight)
     val isFullScreen = clampedHeight >= maxHeight - 8.dp
 
     Surface(
@@ -109,7 +111,7 @@ fun QueryResultsPanel(
                         detectVerticalDragGestures { change, dragAmount ->
                             change.consume()
                             val deltaDp = with(density) { dragAmount.toDp() }
-                            panelHeight = (panelHeight - deltaDp).coerceIn(minHeight, maxHeight)
+                            panelHeight = (currentClampedHeight - deltaDp).coerceIn(minHeight, maxHeight)
                         }
                     },
             ) {

@@ -478,7 +478,7 @@ fun ErdDiagramView(
                             )
                             drawText(
                                 textLayoutResult = measured,
-                                color = strokeColor,
+                                color = mindColors.relationshipLabel,
                                 topLeft = lblTopLeft,
                             )
                         }

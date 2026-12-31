@@ -613,7 +613,12 @@ class DatabaseSession(
         _isResultsVisible.value = true
     }
 
-    fun saveQuery(title: String, sql: String, scopeToConnection: Boolean) {
+    fun saveQuery(
+        title: String,
+        sql: String,
+        scopeToConnection: Boolean,
+        overwriteExisting: Boolean = false,
+    ) {
         val repo = queryLibraryRepository ?: return
         val cleanTitle = title.trim()
         val cleanSql = sql.trim()
@@ -625,13 +630,29 @@ class DatabaseSession(
                 it.engineId == engine.id &&
                 it.connectionId == scopedConnectionId
         }
+        val shouldReplace = existing != null && (overwriteExisting || existing.sql.trim() == cleanSql)
+        val resolvedTitle = if (existing == null || shouldReplace) {
+            cleanTitle
+        } else {
+            var suffix = 2
+            var candidate = "$cleanTitle ($suffix)"
+            while (_savedQueries.value.any {
+                it.title.equals(candidate, ignoreCase = true) &&
+                    it.engineId == engine.id &&
+                    it.connectionId == scopedConnectionId
+            }) {
+                suffix++
+                candidate = "$cleanTitle ($suffix)"
+            }
+            candidate
+        }
         val entry = SavedQuery(
-            id = existing?.id ?: UUID.randomUUID().toString(),
-            title = cleanTitle,
+            id = if (shouldReplace) existing.id else UUID.randomUUID().toString(),
+            title = resolvedTitle,
             sql = sql,
             engineId = engine.id,
             connectionId = scopedConnectionId,
-            createdAtMillis = existing?.createdAtMillis ?: now,
+            createdAtMillis = if (shouldReplace) existing.createdAtMillis else now,
             updatedAtMillis = now,
         )
         scope.launch {

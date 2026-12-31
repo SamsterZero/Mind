@@ -227,7 +227,8 @@ fun QueryLibrarySheet(
                         modifier = Modifier.padding(16.dp),
                     )
                 } else {
-                    val groupedHistory = remember(filtered) {
+                    val currentDay = java.time.LocalDate.now()
+                    val groupedHistory = remember(filtered, currentDay) {
                         val nowMillis = System.currentTimeMillis()
                         filtered.groupBy { formatHistoryDayBucket(it.executedAtMillis, nowMillis) }
                     }
@@ -570,6 +571,26 @@ internal fun formatSqlPreview(sql: String): String {
                         if (bc == ']') break
                     }
                 }
+                c == '$' -> {
+                    val tag = matchDollarTagPreview(sql, i)
+                    if (tag != null) {
+                        if (pendingSpace) {
+                            append(' ')
+                            pendingSpace = false
+                        }
+                        val closeIdx = sql.indexOf(tag, i + tag.length)
+                        val endIdx = if (closeIdx >= 0) closeIdx + tag.length else len
+                        append(sql, i, endIdx)
+                        i = endIdx
+                    } else {
+                        if (pendingSpace) {
+                            append(' ')
+                            pendingSpace = false
+                        }
+                        append(c)
+                        i++
+                    }
+                }
                 c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
@@ -646,4 +667,14 @@ private fun SaveQueryDialog(
             }
         },
     )
+}
+
+private fun matchDollarTagPreview(sql: String, start: Int): String? {
+    if (start >= sql.length || sql[start] != '$') return null
+    var i = start + 1
+    if (i < sql.length && sql[i] == '$') return "$$"
+    if (i >= sql.length || !(sql[i].isLetter() || sql[i] == '_')) return null
+    i++
+    while (i < sql.length && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+    return if (i < sql.length && sql[i] == '$') sql.substring(start, i + 1) else null
 }
