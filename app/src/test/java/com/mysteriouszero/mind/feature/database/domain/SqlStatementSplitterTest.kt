@@ -321,5 +321,33 @@ class SqlStatementSplitterTest {
             setOf("UPDATE without WHERE"),
             SqlStatementSplitter.findDestructiveReasons("UPDATE where€ SET a = 1;", SqlDialect.MYSQL),
         )
+
+        // Internal semicolons in compound statements preserve command boundaries
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "CREATE TRIGGER tr AFTER INSERT ON t BEGIN DELETE FROM users; SELECT 1 WHERE 1 = 1; END;",
+                SqlDialect.SQLITE,
+            ),
+        )
+
+        // MySQL NO_BACKSLASH_ESCAPES: backslash does not escape quotes
+        val noBackslashSql = "SELECT 'a\\'; DELETE FROM users;"
+        assertEquals(
+            2,
+            SqlStatementSplitter.split(noBackslashSql, SqlDialect.MYSQL, noBackslashEscapes = true).size,
+        )
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(noBackslashSql, SqlDialect.MYSQL, noBackslashEscapes = true),
+        )
+        // Session SET sql_mode = 'NO_BACKSLASH_ESCAPES' applies to subsequent statements in the same script
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "SET sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\\'; DELETE FROM users;",
+                SqlDialect.MYSQL,
+            ),
+        )
     }
 }

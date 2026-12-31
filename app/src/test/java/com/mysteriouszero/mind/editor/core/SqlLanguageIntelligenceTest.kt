@@ -334,5 +334,19 @@ class SqlLanguageIntelligenceTest {
             "DELIMITER //\nSELECT 1//\nDELIMITER ;",
             mysql.minify(delimiterScript),
         )
+
+        // Blob literals X'...' and x'...' stay single tokens without inserted space
+        assertEquals("SELECT X'0A',x'FF';", intel.minify("SELECT X'0A', x'FF';"))
+
+        // Numeric exponent literals (unsigned and signed) stay single tokens
+        assertEquals("SELECT 1e3,1.5E+2,2e-4;", intel.minify("SELECT 1e3, 1.5E+2, 2e-4;"))
+
+        // SQLite '$' parameters are not treated as PostgreSQL dollar-quoted strings
+        assertEquals("SELECT \$x\$y,\$x\$z;", intel.minify("SELECT \$x\$y, \$x\$z;"))
+
+        // Multi-character operators are tokenized longest-match-first across uglify/minify
+        assertEquals("SELECT a->'k',a->>'k',1<<2,4>>1,a==b;", intel.uglify("SELECT a -> 'k', a ->> 'k', 1 << 2, 4 >> 1, a == b;"))
+        assertEquals("SELECT a&&b,a<=>b,a->'k',a->>'k';", mysql.minify("SELECT a && b, a <=> b, a -> 'k', a ->> 'k';"))
+        assertEquals("SELECT 1- -2;", mysql.minify("SELECT 1 - -2;"))
     }
 }

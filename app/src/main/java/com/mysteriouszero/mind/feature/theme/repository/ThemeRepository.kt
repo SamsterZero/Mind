@@ -163,6 +163,7 @@ class ThemeRepository(
                 name = resolvedName,
                 isBuiltIn = false,
             )
+            ThemeValidator.validate(imported).getOrElse { return@withLock Result.failure(it) }
             runIoResult {
                 writeCustomThemeFileLocked(imported)
                 imported
@@ -173,10 +174,16 @@ class ThemeRepository(
     fun exportTheme(preset: ThemePreset): String = ThemeSerializer.encode(preset, pretty = true)
 
     private fun generateUniqueName(baseName: String, existing: Set<String>): String {
-        if (baseName !in existing) return baseName
+        val trimmedBase = baseName.trim().take(ThemeValidator.MAX_NAME_LENGTH)
+        if (trimmedBase !in existing) return trimmedBase
         var idx = 2
-        while ("$baseName ($idx)" in existing) idx++
-        return "$baseName ($idx)"
+        while (true) {
+            val suffix = " ($idx)"
+            val maxBaseLen = (ThemeValidator.MAX_NAME_LENGTH - suffix.length).coerceAtLeast(1)
+            val candidate = "${trimmedBase.take(maxBaseLen).trimEnd()}$suffix"
+            if (candidate !in existing) return candidate
+            idx++
+        }
     }
 
     private fun customThemeFile(id: String): File {

@@ -145,6 +145,21 @@ class JdbcRelationalExecutor(
             val label = cleanDatabaseDisplayName(
                 remote.displayNameOverride?.takeIf { it.isNotBlank() } ?: remote.database,
             )
+            val noBackslashEscapes = if (dialect.sqlDialect.isMysqlFamily) {
+                runCatching {
+                    conn.createStatement().use { st ->
+                        st.executeQuery("SELECT @@sql_mode").use { rs ->
+                            if (rs.next()) {
+                                rs.getString(1)?.contains("NO_BACKSLASH_ESCAPES", ignoreCase = true) == true
+                            } else {
+                                false
+                            }
+                        }
+                    }
+                }.getOrDefault(false)
+            } else {
+                false
+            }
             val info = DatabaseConnectionInfo(
                 id = "${engine.id}://${remote.username}@${remote.host}:${remote.port}/${remote.database}",
                 displayName = label,
@@ -152,6 +167,7 @@ class JdbcRelationalExecutor(
                 isInMemory = false,
                 engineId = engine.id,
                 isRemote = true,
+                noBackslashEscapes = noBackslashEscapes,
             )
             _activeConnection.value = info
             info
@@ -197,7 +213,11 @@ class JdbcRelationalExecutor(
                 totalDurationMs = 0L,
             )
 
-            val statements = SqlStatementSplitter.split(sql, dialect.sqlDialect)
+            val statements = SqlStatementSplitter.split(
+                source = sql,
+                dialect = dialect.sqlDialect,
+                noBackslashEscapes = _activeConnection.value?.noBackslashEscapes == true,
+            )
             if (statements.isEmpty()) {
                 return@withLock QueryExecutionSummary(emptyList(), 0L)
             }

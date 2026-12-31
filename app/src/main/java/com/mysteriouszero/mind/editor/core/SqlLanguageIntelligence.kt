@@ -1292,16 +1292,45 @@ class SqlLanguageIntelligence(
                     sawNewline = false
                 }
                 ch == '$' -> {
-                    val tag = matchDollarTagForFormat(input, i)
+                    val tag = if (dialect.id == SqlDialectProfile.POSTGRESQL.id) {
+                        matchDollarTagForFormat(input, i)
+                    } else {
+                        null
+                    }
                     if (tag != null) {
                         val start = i
                         val closeIdx = input.indexOf(tag, i + tag.length)
                         i = if (closeIdx >= 0) closeIdx + tag.length else len
                         tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i), sawNewline))
+                    } else if (i + 1 < len && isIdentifierChar(input[i + 1])) {
+                        val start = i
+                        i++
+                        while (i < len && isIdentifierChar(input[i])) i++
+                        tokens.add(FormatToken(FormatTokenType.WORD, input.substring(start, i), sawNewline))
                     } else {
                         tokens.add(FormatToken(FormatTokenType.PUNCTUATION, ch.toString(), sawNewline))
                         i++
                     }
+                    sawNewline = false
+                }
+                (ch == 'X' || ch == 'x') && i + 1 < len && input[i + 1] == '\'' -> {
+                    val start = i
+                    i += 2
+                    while (i < len) {
+                        if (dialect.allowBackslashEscapes && input[i] == '\\' && i + 1 < len) {
+                            i += 2
+                        } else if (input[i] == '\'') {
+                            if (i + 1 < len && input[i + 1] == '\'') {
+                                i += 2
+                            } else {
+                                i++
+                                break
+                            }
+                        } else {
+                            i++
+                        }
+                    }
+                    tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i), sawNewline))
                     sawNewline = false
                 }
                 dialect.id == SqlDialectProfile.POSTGRESQL.id && (ch == 'E' || ch == 'e') && i + 1 < len && input[i + 1] == '\'' -> {
@@ -1366,20 +1395,30 @@ class SqlLanguageIntelligence(
                 ch.isDigit() -> {
                     val start = i
                     while (i < len && (input[i].isDigit() || input[i] == '.')) i++
-                    tokens.add(FormatToken(FormatTokenType.NUMBER, input.substring(start, i)))
+                    if (i < len && (input[i] == 'e' || input[i] == 'E')) {
+                        var expIdx = i + 1
+                        if (expIdx < len && (input[expIdx] == '+' || input[expIdx] == '-')) {
+                            expIdx++
+                        }
+                        if (expIdx < len && input[expIdx].isDigit()) {
+                            i = expIdx
+                            while (i < len && input[i].isDigit()) i++
+                        }
+                    }
+                    tokens.add(FormatToken(FormatTokenType.NUMBER, input.substring(start, i), sawNewline))
+                    sawNewline = false
                 }
                 ch.isLetter() || ch == '_' -> {
                     val start = i
                     while (i < len && isIdentifierChar(input[i])) i++
-                    tokens.add(FormatToken(FormatTokenType.WORD, input.substring(start, i)))
-                }
-                i + 1 < len && input.substring(i, i + 2) in TWO_CHAR_OPERATORS -> {
-                    tokens.add(FormatToken(FormatTokenType.PUNCTUATION, input.substring(i, i + 2)))
-                    i += 2
+                    tokens.add(FormatToken(FormatTokenType.WORD, input.substring(start, i), sawNewline))
+                    sawNewline = false
                 }
                 else -> {
-                    tokens.add(FormatToken(FormatTokenType.PUNCTUATION, ch.toString()))
-                    i++
+                    val op = matchOperator(input, i, isMysqlFamily)
+                    tokens.add(FormatToken(FormatTokenType.PUNCTUATION, op, sawNewline))
+                    i += op.length
+                    sawNewline = false
                 }
             }
         }
@@ -1431,7 +1470,25 @@ class SqlLanguageIntelligence(
             "GROUP BY", "ORDER BY", "LEFT JOIN", "INNER JOIN", "RIGHT JOIN",
             "FULL JOIN", "CROSS JOIN", "NATURAL JOIN",
         )
-        val TWO_CHAR_OPERATORS = setOf("!=", "<>", "<=", ">=", "||", "::")
+        val THREE_CHAR_OPERATORS = setOf("->>", "#>>")
+        val MYSQL_THREE_CHAR_OPERATORS = setOf("->>", "<=>")
+        val TWO_CHAR_OPERATORS = setOf("!=", "<>", "<=", ">=", "||", "::", "->", "<<", ">>", "==", "#>")
+        val MYSQL_TWO_CHAR_OPERATORS = setOf("!=", "<>", "<=", ">=", "||", "::", "->", "<<", ">>", "==", "&&")
+
+        private fun matchOperator(input: String, index: Int, isMysqlFamily: Boolean): String {
+            val remaining = input.length - index
+            if (remaining >= 3) {
+                val three = input.substring(index, index + 3)
+                val threeSet = if (isMysqlFamily) MYSQL_THREE_CHAR_OPERATORS else THREE_CHAR_OPERATORS
+                if (three in threeSet) return three
+            }
+            if (remaining >= 2) {
+                val two = input.substring(index, index + 2)
+                val twoSet = if (isMysqlFamily) MYSQL_TWO_CHAR_OPERATORS else TWO_CHAR_OPERATORS
+                if (two in twoSet) return two
+            }
+            return input[index].toString()
+        }
         val TYPE_WITH_PAREN_KEYWORDS = setOf(
             "VARCHAR", "NVARCHAR", "CHAR", "NCHAR", "VARBINARY", "BINARY",
             "DECIMAL", "NUMERIC", "DEC", "FLOAT", "DOUBLE", "INT", "INTEGER",

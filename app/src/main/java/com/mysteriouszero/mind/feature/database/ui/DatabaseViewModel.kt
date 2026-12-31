@@ -183,6 +183,11 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun openDatabaseFile(uri: Uri, displayName: String) {
         _connectionError.value = null
         viewModelScope.launch {
+            val preSync = syncActiveDatabaseToFileInternal()
+            if (preSync.isFailure) {
+                _connectionError.value = preSync.exceptionOrNull()?.message ?: "Failed to save current database changes."
+                return@launch
+            }
             val resolver = getApplication<Application>().contentResolver
             runCatching {
                 resolver.takePersistableUriPermission(
@@ -208,7 +213,6 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 _connectionError.value = copyResult.exceptionOrNull()?.message ?: "Failed to open database file."
                 return@launch
             }
-            syncActiveDatabaseToFileInternal()
             session.cancelExecution()
             (activeExecutor as? SqliteExecutor)?.closeDatabase()
             val replaceResult = withContext(Dispatchers.IO) {

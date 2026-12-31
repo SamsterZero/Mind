@@ -229,7 +229,7 @@ fun SqlWorkspace(
     var renamingTab by remember { mutableStateOf<EditorTab?>(null) }
     var pendingExportPayload by remember { mutableStateOf<String?>(null) }
     var pendingImportRequest by remember { mutableStateOf<PendingImportRequest?>(null) }
-    var pendingRunAllConfirmation by remember { mutableStateOf<Triple<String, Set<String>, Boolean>?>(null) }
+    var pendingRunAllConfirmation by remember { mutableStateOf<PendingDestructiveRun?>(null) }
     val transientHighlightState = remember { mutableStateOf<TextRange?>(null) }
     var transientHighlightVersion by remember { mutableIntStateOf(0) }
     val haptic = LocalHapticFeedback.current
@@ -582,7 +582,14 @@ fun SqlWorkspace(
                         )
                     }
                     IconButton(onClick = {
-                        if (isFindVisible) editorViewModel.closeFind() else editorViewModel.openFind()
+                        if (isErdTabOpen && isErdTabSelected && benchmarkState == null) {
+                            isErdTabSelected = false
+                            editorViewModel.openFind()
+                        } else if (isFindVisible) {
+                            editorViewModel.closeFind()
+                        } else {
+                            editorViewModel.openFind()
+                        }
                     }) {
                         Icon(
                             imageVector = Icons.Rounded.FindReplace,
@@ -974,13 +981,23 @@ fun SqlWorkspace(
                                             transientHighlightState.value = TextRange(stmt.startOffset, stmt.endOffset)
                                             transientHighlightVersion++
                                             val executableSql = stmt.toExecutableSql(dialect)
+                                            val noBackslashEscapes = activeConnection?.noBackslashEscapes == true
                                             val reasons = if (preferences.confirmDestructiveQueries) {
-                                                SqlStatementSplitter.findDestructiveReasons(executableSql, dialect)
+                                                SqlStatementSplitter.findDestructiveReasons(
+                                                    source = executableSql,
+                                                    dialect = dialect,
+                                                    noBackslashEscapes = noBackslashEscapes,
+                                                )
                                             } else {
                                                 emptySet()
                                             }
                                             if (reasons.isNotEmpty()) {
-                                                pendingRunAllConfirmation = Triple(executableSql, reasons, false)
+                                                pendingRunAllConfirmation = PendingDestructiveRun(
+                                                    sql = executableSql,
+                                                    reasons = reasons,
+                                                    isRunAll = false,
+                                                    connectionId = activeConnection?.id,
+                                                )
                                             } else {
                                                 databaseViewModel.runSql(
                                                     fullText = executableSql,
@@ -1001,13 +1018,23 @@ fun SqlWorkspace(
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     val dialect = SqlDialect.fromEngineId(activeEngine.id)
                                     val fullSql = editorState.text.toString()
+                                    val noBackslashEscapes = activeConnection?.noBackslashEscapes == true
                                     val reasons = if (preferences.confirmDestructiveQueries) {
-                                        SqlStatementSplitter.findDestructiveReasons(fullSql, dialect)
+                                        SqlStatementSplitter.findDestructiveReasons(
+                                            source = fullSql,
+                                            dialect = dialect,
+                                            noBackslashEscapes = noBackslashEscapes,
+                                        )
                                     } else {
                                         emptySet()
                                     }
                                     if (reasons.isNotEmpty()) {
-                                        pendingRunAllConfirmation = Triple(fullSql, reasons, true)
+                                        pendingRunAllConfirmation = PendingDestructiveRun(
+                                            sql = fullSql,
+                                            reasons = reasons,
+                                            isRunAll = true,
+                                            connectionId = activeConnection?.id,
+                                        )
                                     } else {
                                         databaseViewModel.runSql(
                                             fullText = fullSql,
@@ -1188,33 +1215,40 @@ fun SqlWorkspace(
             )
         }
 
-        pendingRunAllConfirmation?.let { (sqlToRun, reasons, isRunAll) ->
-            val stmtCount = remember(sqlToRun, activeEngine.id) {
+        pendingRunAllConfirmation?.let { pending ->
+            val stmtCount = remember(pending.sql, activeEngine.id, activeConnection?.noBackslashEscapes) {
                 SqlStatementSplitter.split(
-                    sqlToRun,
-                    SqlDialect.fromEngineId(activeEngine.id),
+                    source = pending.sql,
+                    dialect = SqlDialect.fromEngineId(activeEngine.id),
+                    noBackslashEscapes = activeConnection?.noBackslashEscapes == true,
                 ).size
             }
             AlertDialog(
                 onDismissRequest = { pendingRunAllConfirmation = null },
-                title = { Text(if (isRunAll) "Confirm Run All" else "Confirm Execution") },
+                title = { Text(if (pending.isRunAll) "Confirm Run All" else "Confirm Execution") },
                 text = {
-                    val subject = if (isRunAll) "script ($stmtCount statements)" else "statement"
-                    Text("This $subject contains ${reasons.joinToString(", ")}. Continue?")
+                    val subject = if (pending.isRunAll) "script ($stmtCount statements)" else "statement"
+                    Text("This $subject contains ${pending.reasons.joinToString(", ")}. Continue?")
                 },
                 confirmButton = {
                     TextButton(
                         onClick = {
                             pendingRunAllConfirmation = null
-                            databaseViewModel.runSql(
-                                fullText = sqlToRun,
-                                selectionStart = 0,
-                                selectionEnd = 0,
-                            )
+                            if (pending.connectionId == activeConnection?.id) {
+                                databaseViewModel.runSql(
+                                    fullText = pending.sql,
+                                    selectionStart = 0,
+                                    selectionEnd = 0,
+                                )
+                            } else {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("Active database connection changed; execution cancelled.")
+                                }
+                            }
                         },
                     ) {
                         Text(
-                            text = if (isRunAll) "Run All" else "Run",
+                            text = if (pending.isRunAll) "Run All" else "Run",
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -1874,3 +1908,10 @@ private fun RenameTabDialog(
         },
     )
 }
+
+private data class PendingDestructiveRun(
+    val sql: String,
+    val reasons: Set<String>,
+    val isRunAll: Boolean,
+    val connectionId: String?,
+)

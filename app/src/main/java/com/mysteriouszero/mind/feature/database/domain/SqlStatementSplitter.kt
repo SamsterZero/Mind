@@ -53,12 +53,14 @@ object SqlStatementSplitter {
     fun split(
         source: CharSequence,
         dialect: SqlDialect = SqlDialect.SQLITE,
+        noBackslashEscapes: Boolean = false,
     ): List<SqlStatement> {
         val result = ArrayList<SqlStatement>()
         val len = source.length
         var i = 0
         var stmtStart = 0
         var activeDelimiter = ";"
+        var effectiveNoBackslashEscapes = noBackslashEscapes
 
         // SQLite trigger body tracking for the current statement
         var isTriggerHeaderCheckDone = false
@@ -82,6 +84,9 @@ object SqlStatementSplitter {
                 val sql = source.subSequence(s, e).toString()
                 if (!isCommentOnly(sql, dialect)) {
                     result.add(SqlStatement(sql = sql, startOffset = s, endOffset = e, delimiter = activeDelimiter))
+                    if (dialect.isMysqlFamily) {
+                        parseMysqlSessionNoBackslashEscapes(sql)?.let { effectiveNoBackslashEscapes = it }
+                    }
                 }
             }
             stmtStart = rawEnd + delimiterLength
@@ -131,7 +136,7 @@ object SqlStatementSplitter {
                     }
                 }
                 c == '\'' || c == '"' || c == '`' -> {
-                    val allowBackslash = dialect.isMysqlFamily && (c == '\'' || c == '"')
+                    val allowBackslash = dialect.isMysqlFamily && !effectiveNoBackslashEscapes && (c == '\'' || c == '"')
                     i = skipQuoted(source, i, c, allowBackslashEscape = allowBackslash)
                 }
                 dialect == SqlDialect.SQLITE && c == '[' -> {
@@ -730,17 +735,33 @@ object SqlStatementSplitter {
     fun findDestructiveReasons(
         source: CharSequence,
         dialect: SqlDialect = SqlDialect.SQLITE,
+        noBackslashEscapes: Boolean = false,
     ): Set<String> {
         data class BodyState(val kind: String, var hasWhere: Boolean = false)
 
         val reasons = LinkedHashSet<String>()
-        for (stmt in split(source, dialect)) {
-            val words = tokenizeTopLevelWords(stmt.sql, dialect)
+        var effectiveNoBackslashEscapes = noBackslashEscapes
+        for (stmt in split(source, dialect, noBackslashEscapes = noBackslashEscapes)) {
+            val words = tokenizeTopLevelWords(stmt.sql, dialect, effectiveNoBackslashEscapes)
+            if (dialect.isMysqlFamily) {
+                parseMysqlSessionNoBackslashEscapes(stmt.sql)?.let { effectiveNoBackslashEscapes = it }
+            }
             if (words.isEmpty()) continue
             val activeBodies = HashMap<Int, BodyState>()
             val prevWordByDepth = HashMap<Int, String>()
             val prevPrevWordByDepth = HashMap<Int, String>()
             var prevDepth = 0
+
+            fun flushAllBodies() {
+                for (body in activeBodies.values) {
+                    if (!body.hasWhere) {
+                        reasons.add("${body.kind} without WHERE")
+                    }
+                }
+                activeBodies.clear()
+                prevWordByDepth.clear()
+                prevPrevWordByDepth.clear()
+            }
 
             fun flushDepthAbove(targetDepth: Int) {
                 val closed = activeBodies.keys.filter { it > targetDepth }
@@ -755,6 +776,11 @@ object SqlStatementSplitter {
             }
 
             for ((word, parenDepth) in words) {
+                if (word == ";") {
+                    flushAllBodies()
+                    prevDepth = parenDepth
+                    continue
+                }
                 if (parenDepth < prevDepth) {
                     flushDepthAbove(parenDepth)
                 }
@@ -806,9 +832,19 @@ object SqlStatementSplitter {
         return reasons
     }
 
+    private fun parseMysqlSessionNoBackslashEscapes(stmtSql: String): Boolean? {
+        val match = Regex(
+            """^\s*SET\s+(?:(?:SESSION|GLOBAL|@@SESSION\.|@@GLOBAL\.|@@)\s*)?sql_mode\s*=\s*(.+)$""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        ).matchEntire(stmtSql.trim()) ?: return null
+        val rhs = match.groupValues[1].trim()
+        return rhs.contains("NO_BACKSLASH_ESCAPES", ignoreCase = true)
+    }
+
     private fun tokenizeTopLevelWords(
         sql: String,
         dialect: SqlDialect,
+        noBackslashEscapes: Boolean = false,
     ): List<Pair<String, Int>> {
         val words = ArrayList<Pair<String, Int>>()
         val len = sql.length
@@ -846,7 +882,7 @@ object SqlStatementSplitter {
                         source = sql,
                         startIndex = i,
                         quote = c,
-                        allowBackslashEscape = (dialect.isMysqlFamily && (c == '\'' || c == '"')) ||
+                        allowBackslashEscape = (dialect.isMysqlFamily && !noBackslashEscapes && (c == '\'' || c == '"')) ||
                             (dialect == SqlDialect.POSTGRESQL && c == '\'' && i > 0 && (sql[i - 1] == 'E' || sql[i - 1] == 'e')),
                     )
                 }
@@ -888,6 +924,10 @@ object SqlStatementSplitter {
                         i++
                     }
                     words.add(sql.subSequence(start, i).toString().uppercase() to parenDepth)
+                }
+                c == ';' -> {
+                    words.add(";" to parenDepth)
+                    i++
                 }
                 else -> i++
             }
