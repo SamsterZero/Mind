@@ -70,5 +70,9 @@ class QueryLibraryFormattingTest {
             "SELECT 'a\\'b -- c', \"x\\\"y # z\" FROM t;",
             formatSqlPreview("SELECT 'a\\'b -- c', \"x\\\"y # z\" # comment\nFROM t;", "mysql"),
         )
+        // MySQL requires whitespace/control after '--' to treat it as a comment; '1--2' is subtraction + unary negation
+        assertEquals("SELECT 1--2 AS value;", formatSqlPreview("SELECT 1--2 AS value;", "mysql"))
+        assertEquals("SELECT 1", formatSqlPreview("SELECT 1--2 AS value;", "sqlite"))
+        assertEquals("SELECT 1", formatSqlPreview("SELECT 1--2 AS value;", "postgres"))
     }
 }

@@ -64,10 +64,10 @@ fun CreateIndexDialog(
     onConfirm: (CreateIndexRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var formState by remember(tableName) {
-        mutableStateOf(CreateIndexFormState(tableName = tableName))
-    }
     val engineId = (engine?.id ?: "sqlite").lowercase()
+    var formState by remember(tableName, engineId) {
+        mutableStateOf(CreateIndexFormState(tableName = tableName, engineId = engineId))
+    }
     val isPhoneLayout = LocalConfiguration.current.screenWidthDp < 600
     val supportsPartialWhere = engineId != "mysql" && engineId != "mariadb"
     val validation = formState.validation

@@ -162,6 +162,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             val mirror = mirrorFileForUri(uri)
+            session.cancelExecution()
             (activeExecutor as? SqliteExecutor)?.closeDatabase()
             withContext(Dispatchers.IO) {
                 if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
@@ -182,7 +183,6 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun openDatabaseFile(uri: Uri, displayName: String) {
         _connectionError.value = null
         viewModelScope.launch {
-            syncActiveDatabaseToFileInternal()
             val resolver = getApplication<Application>().contentResolver
             runCatching {
                 resolver.takePersistableUriPermission(
@@ -191,20 +191,43 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             val mirror = mirrorFileForUri(uri)
-            (activeExecutor as? SqliteExecutor)?.closeDatabase()
+            val tempMirror = File(mirrorsDir, "${mirror.name}.tmp-${System.nanoTime()}")
             val copyResult = withContext(Dispatchers.IO) {
                 runCatching {
                     if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
-                    deleteSqliteFileAndSidecars(mirror)
                     resolver.openInputStream(uri)?.use { input ->
-                        mirror.outputStream().use { output ->
+                        tempMirror.outputStream().use { output ->
                             input.copyTo(output)
                         }
                     } ?: error("Unable to read selected database file.")
+                }.onFailure {
+                    tempMirror.delete()
                 }
             }
             if (copyResult.isFailure) {
                 _connectionError.value = copyResult.exceptionOrNull()?.message ?: "Failed to open database file."
+                return@launch
+            }
+            syncActiveDatabaseToFileInternal()
+            session.cancelExecution()
+            (activeExecutor as? SqliteExecutor)?.closeDatabase()
+            val replaceResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    deleteSqliteFileAndSidecars(mirror)
+                    if (!tempMirror.renameTo(mirror)) {
+                        tempMirror.inputStream().use { input ->
+                            mirror.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        tempMirror.delete()
+                    }
+                }.onFailure {
+                    tempMirror.delete()
+                }
+            }
+            if (replaceResult.isFailure) {
+                _connectionError.value = replaceResult.exceptionOrNull()?.message ?: "Failed to replace database mirror."
                 return@launch
             }
             activeDocumentUri = uri

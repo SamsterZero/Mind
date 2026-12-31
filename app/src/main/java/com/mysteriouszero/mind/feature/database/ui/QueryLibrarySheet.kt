@@ -631,7 +631,12 @@ internal fun formatSqlPreview(sql: String, engineId: String = "sqlite"): String 
                         i++
                     }
                 }
-                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                c == '-' && i + 1 < len && sql[i + 1] == '-' && (
+                    !dialect.isMysqlFamily ||
+                        i + 2 >= len ||
+                        sql[i + 2].isWhitespace() ||
+                        sql[i + 2].isISOControl()
+                    ) -> {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
                     if (isNotEmpty()) pendingSpace = true

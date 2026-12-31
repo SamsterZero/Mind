@@ -775,4 +775,70 @@ class DatabaseSessionTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `saveQuery deduplicates matching SQL across numbered title family and isolates engines`() {
+        val tempDir = Files.createTempDirectory("mind_db_save_dedup").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository(
+                libraryDir = tempDir,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+            val sqliteFake = FakeSqlExecutor()
+            val sqliteSession = DatabaseSession(
+                sqliteFake,
+                tempDir,
+                scope,
+                autoConnectDefault = true,
+                queryLibraryRepository = repo,
+            )
+
+            sqliteSession.saveQuery("Query 1", "SELECT 1;", scopeToConnection = false)
+            sqliteSession.saveQuery("Query 1", "SELECT 2;", scopeToConnection = false)
+            assertEquals(2, sqliteSession.savedQueries.value.size)
+            assertEquals(setOf("Query 1", "Query 1 (2)"), sqliteSession.savedQueries.value.map { it.title }.toSet())
+
+            val secondId = sqliteSession.savedQueries.value.first { it.title == "Query 1 (2)" }.id
+            // Re-saving unchanged SQL under the base title updates "Query 1 (2)" instead of creating "Query 1 (3)"
+            sqliteSession.saveQuery("Query 1", "SELECT 2;", scopeToConnection = false)
+            assertEquals(2, sqliteSession.savedQueries.value.size)
+            assertEquals(setOf("Query 1", "Query 1 (2)"), sqliteSession.savedQueries.value.map { it.title }.toSet())
+            assertEquals(secondId, sqliteSession.savedQueries.value.first { it.title == "Query 1 (2)" }.id)
+
+            // Different engine keeps its own isolated entry
+            val pgEngine = DatabaseEngine(
+                id = "postgres",
+                displayName = "PostgreSQL",
+                category = DatabaseCategory.RELATIONAL,
+                defaultQueryLanguage = "SQL",
+                defaultPort = 5432,
+                supportsRemoteConnections = true,
+            )
+            val pgFake = object : SqlExecutor {
+                override val engine: DatabaseEngine = pgEngine
+                override val capabilities: DatabaseCapabilities = SqliteDriver.capabilities
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(null)
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+                override suspend fun openOrCreateDatabase(file: File) = DatabaseConnectionInfo(file.absolutePath, file.name, file.absolutePath)
+                override suspend fun openInMemory(name: String) = DatabaseConnectionInfo(":memory:", name, ":memory:", true)
+                override suspend fun executeScript(sql: String, parameters: Map<String, SqlParameterValue>, maxRows: Int, onCancelHook: ((() -> Unit) -> Unit)?) =
+                    QueryExecutionSummary(emptyList(), 0L)
+                override suspend fun close() {}
+            }
+            val pgSession = DatabaseSession(
+                pgFake,
+                tempDir,
+                scope,
+                autoConnectDefault = false,
+                queryLibraryRepository = repo,
+            )
+            pgSession.saveQuery("Query 1", "SELECT 2;", scopeToConnection = false)
+            assertEquals(3, pgSession.savedQueries.value.size)
+            assertEquals(1, pgSession.savedQueries.value.count { it.engineId == "postgres" })
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
 }

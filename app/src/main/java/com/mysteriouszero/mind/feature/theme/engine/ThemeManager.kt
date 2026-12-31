@@ -117,13 +117,24 @@ class ThemeManager(
     }
 
     suspend fun deleteCustomTheme(id: String): Result<Unit> {
+        initJob.join()
         val result = repository.deleteCustomTheme(id)
         if (result.isSuccess) {
             _presets.value = repository.loadAllPresets()
-            if (_selection.value.selectedPresetId == id) {
-                _selection.value = _selection.value.copy(
-                    selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID,
-                )
+            selectionSaveMutex.withLock {
+                if (_selection.value.selectedPresetId == id) {
+                    val reset = _selection.value.copy(
+                        selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID,
+                    )
+                    _selection.value = reset
+                    try {
+                        repository.saveSelection(reset)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Selection stays reset in memory if disk persistence fails.
+                    }
+                }
             }
         }
         return result.map { }

@@ -15,7 +15,8 @@ data class CreateIndexValidation(
 data class CreateIndexFormState(
     val tableName: String,
     val selectedColumns: List<String> = emptyList(),
-    val indexName: String = CreateIndexSqlBuilder.generateDefaultIndexName(tableName, emptyList()),
+    val engineId: String = "",
+    val indexName: String = CreateIndexSqlBuilder.generateDefaultIndexName(tableName, emptyList(), engineId),
     val isManualName: Boolean = false,
     val isUnique: Boolean = false,
     val filterClause: String = "",
@@ -63,7 +64,7 @@ data class CreateIndexFormState(
     }
 
     fun updateIndexName(newValue: String): CreateIndexFormState {
-        val autoName = CreateIndexSqlBuilder.generateDefaultIndexName(tableName, selectedColumns)
+        val autoName = CreateIndexSqlBuilder.generateDefaultIndexName(tableName, selectedColumns, engineId)
         return copy(
             indexName = newValue,
             isManualName = newValue != autoName,
@@ -72,7 +73,7 @@ data class CreateIndexFormState(
 
     fun resetToAutoName(): CreateIndexFormState {
         return copy(
-            indexName = CreateIndexSqlBuilder.generateDefaultIndexName(tableName, selectedColumns),
+            indexName = CreateIndexSqlBuilder.generateDefaultIndexName(tableName, selectedColumns, engineId),
             isManualName = false,
         )
     }
@@ -81,7 +82,7 @@ data class CreateIndexFormState(
         val updatedName = if (isManualName) {
             indexName
         } else {
-            CreateIndexSqlBuilder.generateDefaultIndexName(tableName, updatedColumns)
+            CreateIndexSqlBuilder.generateDefaultIndexName(tableName, updatedColumns, engineId)
         }
         return copy(
             selectedColumns = updatedColumns,
@@ -94,8 +95,13 @@ object CreateIndexSqlBuilder {
     fun generateDefaultIndexName(
         tableName: String,
         selectedColumns: List<String>,
+        engineId: String = "",
     ): String {
-        val cleanTable = tableName.substringAfterLast('.').trim()
+        val cleanTable = if (engineId.equals("sqlite", ignoreCase = true)) {
+            tableName.trim()
+        } else {
+            tableName.substringAfterLast('.').trim()
+        }
         val cleanCols = selectedColumns.map { it.trim() }.filter { it.isNotEmpty() }
         return if (cleanCols.isEmpty()) {
             "idx_$cleanTable"

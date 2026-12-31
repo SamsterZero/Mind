@@ -847,6 +847,21 @@ class SqlLanguageIntelligence(
     ): String {
         if (raw.isBlank()) return ""
 
+        val isMysqlFamily = dialect.id == "mysql" || dialect.id == "mariadb"
+        if (isMysqlFamily) {
+            compactMysqlDelimiterScript(raw, options, preserveStatementLines)?.let { return it }
+        }
+
+        return compactTokensSingle(raw, options, preserveStatementLines)
+    }
+
+    private fun compactTokensSingle(
+        raw: String,
+        options: SqlUglifyOptions,
+        preserveStatementLines: Boolean,
+    ): String {
+        if (raw.isBlank()) return ""
+
         val tokens = tokenizeForFormatting(raw)
         if (tokens.isEmpty()) return ""
 
@@ -900,7 +915,12 @@ class SqlLanguageIntelligence(
                     sb.append(tok.text)
                     prevEmitted = tok
                     if (preserveStatementLines && tok.type == FormatTokenType.PUNCTUATION && tok.text == ";") {
-                        val hasMoreEmitable = hasRemainingTokens(tokens, index + 1, options.preserveComments)
+                        val hasMoreEmitable = hasRemainingTokens(
+                            tokens = tokens,
+                            startIndex = index + 1,
+                            preserveComments = options.preserveComments,
+                            isMysqlFamily = isMysqlFamily,
+                        )
                         if (hasMoreEmitable) {
                             sb.append('\n')
                             prevEmitted = null
@@ -912,14 +932,201 @@ class SqlLanguageIntelligence(
         return sb.toString().trim()
     }
 
+    private fun compactMysqlDelimiterScript(
+        raw: String,
+        options: SqlUglifyOptions,
+        preserveStatementLines: Boolean,
+    ): String? {
+        val delimiterRegex = Regex("""^[ \t]*DELIMITER[ \t]+(\S+)[ \t]*(?:--.*|#.*)?$""", RegexOption.IGNORE_CASE)
+        val lines = raw.split('\n')
+        var hasDelimiterDirective = false
+        var activeDelimiter = ";"
+        val outSegments = ArrayList<String>()
+        val sqlBuffer = StringBuilder()
+
+        var inSingle = false
+        var inDouble = false
+        var inBacktick = false
+        var inBlockComment = false
+
+        fun flushSqlChunk(delimiter: String) {
+            val chunk = sqlBuffer.toString()
+            sqlBuffer.setLength(0)
+            if (chunk.isBlank()) return
+            if (delimiter == ";") {
+                val compacted = compactTokensSingle(chunk, options, preserveStatementLines)
+                if (compacted.isNotEmpty()) outSegments.add(compacted)
+                return
+            }
+            val stmts = splitByCustomDelimiter(chunk, delimiter)
+            val compactedStmts = ArrayList<String>(stmts.size)
+            for ((body, terminated) in stmts) {
+                val compactedBody = compactTokensSingle(body, options, preserveStatementLines = false)
+                if (compactedBody.isEmpty() && !terminated) continue
+                if (!terminated) {
+                    if (compactedBody.isNotEmpty()) compactedStmts.add(compactedBody)
+                } else if (compactedBody.isEmpty()) {
+                    compactedStmts.add(delimiter)
+                } else {
+                    val lastCh = compactedBody.last()
+                    val firstDelim = delimiter.first()
+                    val needsSpace = ((lastCh.isLetterOrDigit() || lastCh == '_') && (firstDelim.isLetterOrDigit() || firstDelim == '_')) ||
+                        (lastCh == '*' && firstDelim == '/') ||
+                        (lastCh == '/' && firstDelim == '*') ||
+                        (lastCh == '-' && firstDelim == '-')
+                    compactedStmts.add(if (needsSpace) "$compactedBody $delimiter" else "$compactedBody$delimiter")
+                }
+            }
+            if (compactedStmts.isNotEmpty()) {
+                outSegments.add(compactedStmts.joinToString("\n"))
+            }
+        }
+
+        for (rawLine in lines) {
+            val line = rawLine.trimEnd('\r')
+            val atTopLevel = !inSingle && !inDouble && !inBacktick && !inBlockComment
+            val match = if (atTopLevel) delimiterRegex.matchEntire(line) else null
+            if (match != null) {
+                hasDelimiterDirective = true
+                flushSqlChunk(activeDelimiter)
+                activeDelimiter = match.groupValues[1]
+                outSegments.add("DELIMITER $activeDelimiter")
+                continue
+            }
+
+            sqlBuffer.append(line).append('\n')
+            var i = 0
+            val len = line.length
+            while (i < len) {
+                val c = line[i]
+                when {
+                    inBlockComment -> {
+                        if (c == '*' && i + 1 < len && line[i + 1] == '/') {
+                            inBlockComment = false
+                            i += 2
+                        } else {
+                            i++
+                        }
+                    }
+                    inSingle -> {
+                        if (dialect.allowBackslashEscapes && c == '\\' && i + 1 < len) {
+                            i += 2
+                        } else if (c == '\'') {
+                            if (i + 1 < len && line[i + 1] == '\'') i += 2 else { inSingle = false; i++ }
+                        } else {
+                            i++
+                        }
+                    }
+                    inDouble -> {
+                        if (dialect.allowBackslashEscapes && c == '\\' && i + 1 < len) {
+                            i += 2
+                        } else if (c == '"') {
+                            if (i + 1 < len && line[i + 1] == '"') i += 2 else { inDouble = false; i++ }
+                        } else {
+                            i++
+                        }
+                    }
+                    inBacktick -> {
+                        if (c == '`') {
+                            if (i + 1 < len && line[i + 1] == '`') i += 2 else { inBacktick = false; i++ }
+                        } else {
+                            i++
+                        }
+                    }
+                    c == '\'' -> { inSingle = true; i++ }
+                    c == '"' -> { inDouble = true; i++ }
+                    c == '`' -> { inBacktick = true; i++ }
+                    c == '#' -> break
+                    c == '-' && i + 1 < len && line[i + 1] == '-' && (i + 2 >= len || line[i + 2].isWhitespace() || line[i + 2].isISOControl()) -> break
+                    c == '/' && i + 1 < len && line[i + 1] == '*' -> {
+                        if (i + 2 < len && line[i + 2] == '!') {
+                            i += 3
+                        } else {
+                            inBlockComment = true
+                            i += 2
+                        }
+                    }
+                    else -> i++
+                }
+            }
+        }
+
+        if (!hasDelimiterDirective) return null
+        if (inSingle || inDouble || inBacktick || inBlockComment) return raw
+        flushSqlChunk(activeDelimiter)
+        return outSegments.joinToString("\n").trim()
+    }
+
+    private fun splitByCustomDelimiter(chunk: String, delimiter: String): List<Pair<String, Boolean>> {
+        val result = ArrayList<Pair<String, Boolean>>()
+        val len = chunk.length
+        var start = 0
+        var i = 0
+        while (i < len) {
+            val c = chunk[i]
+            when {
+                c == '\'' || c == '"' || c == '`' -> {
+                    val quote = c
+                    i++
+                    while (i < len) {
+                        if (dialect.allowBackslashEscapes && quote != '`' && chunk[i] == '\\' && i + 1 < len) {
+                            i += 2
+                        } else if (chunk[i] == quote) {
+                            if (i + 1 < len && chunk[i + 1] == quote) i += 2 else { i++; break }
+                        } else {
+                            i++
+                        }
+                    }
+                }
+                c == '#' -> {
+                    while (i < len && chunk[i] != '\n') i++
+                }
+                c == '-' && i + 1 < len && chunk[i + 1] == '-' && (i + 2 >= len || chunk[i + 2].isWhitespace() || chunk[i + 2].isISOControl()) -> {
+                    i += 2
+                    while (i < len && chunk[i] != '\n') i++
+                }
+                c == '/' && i + 1 < len && chunk[i + 1] == '*' -> {
+                    if (i + 2 < len && chunk[i + 2] == '!') {
+                        i += 3
+                    } else {
+                        i += 2
+                        while (i < len) {
+                            if (chunk[i] == '*' && i + 1 < len && chunk[i + 1] == '/') {
+                                i += 2
+                                break
+                            }
+                            i++
+                        }
+                    }
+                }
+                chunk.startsWith(delimiter, i) -> {
+                    result.add(chunk.substring(start, i) to true)
+                    i += delimiter.length
+                    start = i
+                }
+                else -> i++
+            }
+        }
+        if (start < len) {
+            val tail = chunk.substring(start)
+            if (tail.isNotBlank()) {
+                result.add(tail to false)
+            }
+        }
+        return result
+    }
+
     private fun hasRemainingTokens(
         tokens: List<FormatToken>,
         startIndex: Int,
         preserveComments: Boolean,
+        isMysqlFamily: Boolean,
     ): Boolean {
         for (idx in startIndex until tokens.size) {
-            val type = tokens[idx].type
-            if (preserveComments || (type != FormatTokenType.LINE_COMMENT && type != FormatTokenType.BLOCK_COMMENT)) {
+            val tok = tokens[idx]
+            val type = tok.type
+            val isExecutableComment = isMysqlFamily && type == FormatTokenType.BLOCK_COMMENT && tok.text.startsWith("/*!")
+            if (preserveComments || isExecutableComment || (type != FormatTokenType.LINE_COMMENT && type != FormatTokenType.BLOCK_COMMENT)) {
                 return true
             }
         }
