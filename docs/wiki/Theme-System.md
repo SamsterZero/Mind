@@ -39,7 +39,7 @@ flowchart TD
 
 ## Persistence & JSON Import/Export
 
-User selections (`selectedPresetId`, `appearanceMode`) are stored atomically in `filesDir/theme_prefs.json`, while custom themes live as individual versioned JSON files (`schemaVersion = 1`) under `filesDir/themes/` using injective Base64url-encoded filenames (`ThemeRepository`). Built-in presets are immutable and protected from overwrite or deletion, I/O errors are surfaced via `Result.failure`, and `MainActivity` + `ThemeEditorScreen` preserve active routes and unsaved edits across activity recreation.
+User selections (`selectedPresetId`, `appearanceMode`) are stored atomically in `filesDir/theme_prefs.json`, while custom themes live as individual versioned JSON files (`schemaVersion = 1`) under `filesDir/themes/` using injective Base64url-encoded filenames (`ThemeRepository`). Built-in presets are immutable and protected from overwrite or deletion. `ThemeRepository` mutations return `Result.failure` on I/O errors (while `ThemeManager` selection persistence keeps the in-memory choice active on transient write failures), and `MainActivity` + `ThemeEditorScreen` preserve the active route, `editingDraft`, `pendingExportPreset`, and editor field/variant edits across activity recreation.
 
 ```mermaid
 flowchart LR
