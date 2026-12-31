@@ -62,7 +62,7 @@ class CreateIndexDialogInstrumentedTest {
         composeRule.onNodeWithText("Filter (optional)").performTextReplacement("active = 1")
 
         composeRule.onNodeWithText(
-            "CREATE UNIQUE INDEX IF NOT EXISTS \"idx_users_name_email\" ON \"users\" (\"name\", \"email\") WHERE active = 1",
+            "CREATE UNIQUE INDEX \"idx_users_name_email\" ON \"users\" (\"name\", \"email\") WHERE active = 1",
         ).assertExists()
 
         composeRule.onNodeWithText("Create").performClick()

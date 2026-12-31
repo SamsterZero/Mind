@@ -54,6 +54,7 @@ object SqlStatementSplitter {
         source: CharSequence,
         dialect: SqlDialect = SqlDialect.SQLITE,
         noBackslashEscapes: Boolean = false,
+        applySessionModeChanges: Boolean = true,
     ): List<SqlStatement> {
         val result = ArrayList<SqlStatement>()
         val len = source.length
@@ -84,8 +85,8 @@ object SqlStatementSplitter {
                 val sql = source.subSequence(s, e).toString()
                 if (!isCommentOnly(sql, dialect)) {
                     result.add(SqlStatement(sql = sql, startOffset = s, endOffset = e, delimiter = activeDelimiter))
-                    if (dialect.isMysqlFamily) {
-                        parseMysqlSessionNoBackslashEscapes(sql)?.let { effectiveNoBackslashEscapes = it }
+                    if (dialect.isMysqlFamily && applySessionModeChanges) {
+                        parseMysqlSessionMode(sql)?.noBackslashEscapes?.let { effectiveNoBackslashEscapes = it }
                     }
                 }
             }
@@ -382,6 +383,29 @@ object SqlStatementSplitter {
         return kw == "BEGIN" || kw == "COMMIT" || kw == "END" || kw == "ROLLBACK" ||
             kw == "SAVEPOINT" || kw == "RELEASE" || kw == "START"
     }
+
+    /**
+     * Script statements that may change the SQLite file, including DML with RETURNING.
+     * Treat unfamiliar statements conservatively.
+     */
+    internal fun mayWriteSqliteFile(sql: CharSequence): Boolean {
+        val words = topLevelKeywords(sql)
+        val first = words.firstOrNull() ?: return false
+        return when (first) {
+            "SELECT", "VALUES", "EXPLAIN", "ATTACH", "DETACH" -> false
+            "WITH" -> words.drop(1).firstOrNull {
+                it in setOf("SELECT", "VALUES", "INSERT", "REPLACE", "UPDATE", "DELETE")
+            } !in setOf("SELECT", "VALUES")
+            "PRAGMA" -> '=' in sql || ('(' in sql && words.lastOrNull() !in sqliteReadOnlyPragmas) ||
+                words.any { it in setOf("INCREMENTAL_VACUUM", "OPTIMIZE", "WAL_CHECKPOINT", "SHRINK_MEMORY") }
+            else -> !isTransactionControl(sql)
+        }
+    }
+
+    private val sqliteReadOnlyPragmas = setOf(
+        "TABLE_INFO", "TABLE_XINFO", "INDEX_LIST", "INDEX_INFO", "INDEX_XINFO",
+        "FOREIGN_KEY_LIST", "FOREIGN_KEY_CHECK", "INTEGRITY_CHECK", "QUICK_CHECK",
+    )
 
     private fun topLevelKeywords(sql: CharSequence): List<String> {
         val result = ArrayList<String>()
@@ -704,7 +728,12 @@ object SqlStatementSplitter {
         dialect: SqlDialect = SqlDialect.SQLITE,
         noBackslashEscapes: Boolean = false,
     ): SqlStatement? {
-        val statements = split(source, dialect, noBackslashEscapes = noBackslashEscapes)
+        val statements = split(
+            source,
+            dialect,
+            noBackslashEscapes = noBackslashEscapes,
+            applySessionModeChanges = false,
+        )
         if (statements.isEmpty()) return null
         val pos = cursorOffset.coerceIn(0, source.length)
 
@@ -760,12 +789,20 @@ object SqlStatementSplitter {
         for (stmt in split(source, dialect, noBackslashEscapes = noBackslashEscapes)) {
             val words = tokenizeTopLevelWords(stmt.sql, dialect, effectiveNoBackslashEscapes)
             if (dialect.isMysqlFamily) {
-                parseMysqlSessionNoBackslashEscapes(stmt.sql)?.let { effectiveNoBackslashEscapes = it }
+                val mode = parseMysqlSessionMode(stmt.sql)
+                if (mode == MysqlSessionMode.UNKNOWN) {
+                    reasons.add("an unverified session sql_mode change")
+                    // After an unknown change, neither quote interpretation is reliable.
+                    break
+                }
+                mode?.noBackslashEscapes?.let { effectiveNoBackslashEscapes = it }
             }
             if (words.isEmpty()) continue
             val activeBodies = HashMap<Int, BodyState>()
             val prevWordByDepth = HashMap<Int, String>()
             val prevPrevWordByDepth = HashMap<Int, String>()
+            val insertDepths = HashSet<Int>()
+            val conflictDepths = HashSet<Int>()
             var prevDepth = 0
 
             fun flushAllBodies() {
@@ -775,6 +812,8 @@ object SqlStatementSplitter {
                     }
                 }
                 activeBodies.clear()
+                insertDepths.clear()
+                conflictDepths.clear()
                 prevWordByDepth.clear()
                 prevPrevWordByDepth.clear()
             }
@@ -787,6 +826,8 @@ object SqlStatementSplitter {
                         reasons.add("${body.kind} without WHERE")
                     }
                 }
+                insertDepths.removeAll { it > targetDepth }
+                conflictDepths.removeAll { it > targetDepth }
                 prevWordByDepth.keys.removeAll { it > targetDepth }
                 prevPrevWordByDepth.keys.removeAll { it > targetDepth }
             }
@@ -804,6 +845,12 @@ object SqlStatementSplitter {
                 val prevInBody = prevWordByDepth[parenDepth]
                 val prevPrevInBody = prevPrevWordByDepth[parenDepth]
                 when (word) {
+                    "INSERT" -> insertDepths.add(parenDepth)
+                    "CONFLICT" -> {
+                        if (!dialect.isMysqlFamily && prevInBody == "ON" && parenDepth in insertDepths) {
+                            conflictDepths.add(parenDepth)
+                        }
+                    }
                     "DROP" -> reasons.add("DROP")
                     "TRUNCATE" -> {
                         if (prevInBody == null && parenDepth == 0) {
@@ -820,7 +867,7 @@ object SqlStatementSplitter {
                     }
                     "UPDATE" -> {
                         val isQualifier = prevInBody == "ON" ||
-                            prevInBody == "DO" ||
+                            (prevInBody == "DO" && parenDepth in conflictDepths) ||
                             prevInBody == "FOR" ||
                             (prevInBody == "KEY" && prevPrevInBody == "DUPLICATE")
                         if (!isQualifier) {
@@ -848,13 +895,30 @@ object SqlStatementSplitter {
         return reasons
     }
 
-    private fun parseMysqlSessionNoBackslashEscapes(stmtSql: String): Boolean? {
-        val match = Regex(
-            """^\s*SET\s+(?:(?:SESSION|GLOBAL|@@SESSION\.|@@GLOBAL\.|@@)\s*)?sql_mode\s*=\s*(.+)$""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        ).matchEntire(stmtSql.trim()) ?: return null
-        val rhs = match.groupValues[1].trim()
-        return rhs.contains("NO_BACKSLASH_ESCAPES", ignoreCase = true)
+    private enum class MysqlSessionMode(val noBackslashEscapes: Boolean?) {
+        BACKSLASH_ESCAPES(false),
+        NO_BACKSLASH_ESCAPES(true),
+        UNKNOWN(null),
+    }
+
+    private val mysqlSessionModeAssignment = Regex(
+        """^\s*(?:(?:SESSION|LOCAL)\s+|@@(?:(?:SESSION|LOCAL)\.)?)?sql_mode\s*:?=\s*(.*)$""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+    )
+    private val plainMysqlModeList = Regex("""['"][a-zA-Z0-9_,\s]*['"]""")
+
+    private fun parseMysqlSessionMode(stmtSql: String): MysqlSessionMode? {
+        val (keyword, end) = nextWordUpper(stmtSql, 0) ?: return null
+        if (keyword != "SET") return null
+        val rhs = mysqlSessionModeAssignment.matchEntire(stmtSql.substring(end).trimEnd())
+            ?.groupValues?.get(1) ?: return null
+        if (!plainMysqlModeList.matches(rhs) || rhs.first() != rhs.last()) return MysqlSessionMode.UNKNOWN
+        val modes = rhs.substring(1, rhs.lastIndex).split(',')
+        return if (modes.any { it.trim().equals("NO_BACKSLASH_ESCAPES", ignoreCase = true) }) {
+            MysqlSessionMode.NO_BACKSLASH_ESCAPES
+        } else {
+            MysqlSessionMode.BACKSLASH_ESCAPES
+        }
     }
 
     private fun tokenizeTopLevelWords(

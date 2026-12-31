@@ -463,6 +463,7 @@ class DatabaseSession(
                 val result = provider.updateRecord(obj, key, updates)
                 result.onFailure { _dataOperationError.value = it.message ?: "Update failed" }
                 result.onSuccess {
+                    onDatabaseMutated?.invoke()
                     _dataOperationError.value = null
                     val currentPage = _browsingPage.value?.page ?: 0
                     _browsingPage.value = provider.browseObject(obj, page = currentPage)
@@ -580,13 +581,11 @@ class DatabaseSession(
                         }
                     },
                 )
+                if (executor === sqlExecutor) onDatabaseMutated?.invoke()
                 if (gen == executionGeneration.get()) {
                     _executionSummary.value = summary
                     recordQueryHistory(sqlToRun, summary)
                     refreshSchemaInternal()
-                    if (!summary.hasError) {
-                        onDatabaseMutated?.invoke()
-                    }
                 }
             } finally {
                 if (gen == executionGeneration.get()) {
@@ -768,6 +767,7 @@ class DatabaseSession(
                     rows = parsed.rows.map { it.values },
                     atomicity = atomicity,
                 )
+                if (result.insertedCount > 0) onDatabaseMutated?.invoke()
                 _lastImportResult.value = result
                 val currentPage = _browsingPage.value?.page ?: 0
                 if (_browsingPage.value?.obj == obj) {

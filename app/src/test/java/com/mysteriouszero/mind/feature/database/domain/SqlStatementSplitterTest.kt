@@ -385,4 +385,51 @@ class SqlStatementSplitterTest {
             ),
         )
     }
+
+    @Test
+    fun mysqlCursorUsesLiveModeWhileScriptUsesSessionLiteral() {
+        val sql = "SET SESSION sql_mode = ''; SELECT 'a\\'; SELECT 2;"
+        assertEquals(
+            "SELECT 2",
+            SqlStatementSplitter.statementAtCursor(sql, sql.lastIndex, SqlDialect.MYSQL, noBackslashEscapes = true)?.sql,
+        )
+        assertEquals(2, SqlStatementSplitter.split(sql, SqlDialect.MYSQL, noBackslashEscapes = true).size)
+    }
+
+    @Test
+    fun mysqlDestructiveCheckIgnoresGlobalModeAndConfirmsUnknownSessionMode() {
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "SET GLOBAL sql_mode = ''; SELECT 'a\\'; DELETE FROM t;",
+                SqlDialect.MYSQL,
+                noBackslashEscapes = true,
+            ),
+        )
+        assertEquals(
+            setOf("an unverified session sql_mode change"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "SET @@SESSION.sql_mode = CONCAT(@@sql_mode, ',NO_BACKSLASH_ESCAPES'); UPDATE t SET a = 'WHERE';",
+                SqlDialect.MARIADB,
+            ),
+        )
+    }
+
+    @Test
+    fun whileDoUpdateIsDestructiveButConflictDoUpdateIsNot() {
+        assertEquals(
+            setOf("UPDATE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "DELIMITER //\nCREATE PROCEDURE p() BEGIN WHILE 1 DO UPDATE t SET a = 2; END WHILE; END //",
+                SqlDialect.MYSQL,
+            ),
+        )
+        assertEquals(
+            emptySet<String>(),
+            SqlStatementSplitter.findDestructiveReasons(
+                "INSERT INTO t VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 2;",
+                SqlDialect.SQLITE,
+            ),
+        )
+    }
 }

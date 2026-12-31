@@ -80,14 +80,27 @@ class SqliteExecutor(
     private val dbMutex = Mutex()
     private var database: SQLiteDatabase? = null
 
+    // Advance while holding dbMutex, including when the caller gets cancelled after a write.
+    @Volatile
+    internal var mutationRevision: Long = 0
+        private set
+    private var pendingScriptWrite = false
+
     private val _activeConnection = MutableStateFlow<DatabaseConnectionInfo?>(null)
     override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _activeConnection.asStateFlow()
 
-    suspend fun closeDatabase() = withContext(ioDispatcher) {
+    suspend fun closeDatabase() {
+        closeDatabaseAtRevision(null)
+    }
+
+    internal suspend fun closeDatabaseAtRevision(expectedRevision: Long?): Boolean = withContext(ioDispatcher) {
         dbMutex.withLock {
+            if (expectedRevision != null && mutationRevision != expectedRevision) return@withLock false
             database?.close()
             database = null
             _activeConnection.value = null
+            pendingScriptWrite = false
+            true
         }
     }
 
@@ -100,6 +113,7 @@ class SqliteExecutor(
     ): DatabaseConnectionInfo = withContext(ioDispatcher) {
         dbMutex.withLock {
             database?.close()
+            pendingScriptWrite = false
             file.parentFile?.mkdirs()
             val db = SQLiteDatabase.openOrCreateDatabase(file, null)
             db.enableWriteAheadLogging()
@@ -116,7 +130,12 @@ class SqliteExecutor(
         }
     }
 
-    suspend fun checkpointAndReadBytes(): Result<ByteArray> = withContext(ioDispatcher) {
+    suspend fun checkpointAndReadBytes(): Result<ByteArray> =
+        checkpointAndReadSnapshot().map { it.bytes }
+
+    internal data class DocumentSnapshot(val bytes: ByteArray, val revision: Long)
+
+    internal suspend fun checkpointAndReadSnapshot(): Result<DocumentSnapshot> = withContext(ioDispatcher) {
         dbMutex.withLock {
             val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
             val path = db.path
@@ -137,7 +156,7 @@ class SqliteExecutor(
                         }
                     }
                 }
-                File(path).readBytes()
+                DocumentSnapshot(File(path).readBytes(), mutationRevision)
             }
         }
     }
@@ -201,6 +220,8 @@ class SqliteExecutor(
                     reopened.enableWriteAheadLogging()
                     reopened.setForeignKeyConstraintsEnabled(true)
                     database = reopened
+                    pendingScriptWrite = false
+                    mutationRevision++
                     restoredSuccessfully = true
                     backupFile.delete()
                     val info = DatabaseConnectionInfo(
@@ -238,6 +259,7 @@ class SqliteExecutor(
     override suspend fun openInMemory(name: String): DatabaseConnectionInfo = withContext(ioDispatcher) {
         dbMutex.withLock {
             database?.close()
+            pendingScriptWrite = false
             val db = SQLiteDatabase.create(null)
             db.setForeignKeyConstraintsEnabled(true)
             database = db
@@ -302,6 +324,8 @@ class SqliteExecutor(
                         SqlStatementSplitter.requiresAutocommit(it.sql)
                 }
 
+            var scriptMayHaveWritten = false
+            var managedTransactionSucceeded = false
             if (manageTransaction) {
                 db.beginTransaction()
             }
@@ -322,8 +346,23 @@ class SqliteExecutor(
                     val stmtStartNs = System.nanoTime()
                     try {
                         val bound = SqlStatementSplitter.bindParameters(stmt.sql, parameters)
+                        // A failing statement can still write (for example, UPDATE OR FAIL).
+                        val mayWrite = SqlStatementSplitter.mayWriteSqliteFile(stmt.sql)
+                        if (mayWrite) {
+                            if (manageTransaction) {
+                                scriptMayHaveWritten = true
+                            } else if (db.inTransaction()) {
+                                pendingScriptWrite = true
+                            } else {
+                                mutationRevision++
+                            }
+                        }
                         val result = executeSingleStatement(db, bound.sql, bound.bindArgs, maxRows, cancelSignal, stmtStartNs)
                         results.add(result)
+                        if (!manageTransaction && pendingScriptWrite && !db.inTransaction()) {
+                            if (SqlStatementSplitter.firstKeywordUpper(stmt.sql) != "ROLLBACK") mutationRevision++
+                            pendingScriptWrite = false
+                        }
                     } catch (e: OperationCanceledException) {
                         val ms = (System.nanoTime() - stmtStartNs) / 1_000_000L
                         results.add(
@@ -363,6 +402,7 @@ class SqliteExecutor(
                     results.none { it is QueryResult.Error }
                 ) {
                     db.setTransactionSuccessful()
+                    managedTransactionSucceeded = true
                 }
             } finally {
                 val abortedExplicitTx = !manageTransaction && !wasInTransactionBefore && db.inTransaction() &&
@@ -370,6 +410,8 @@ class SqliteExecutor(
                 if ((manageTransaction && db.inTransaction()) || abortedExplicitTx) {
                     db.endTransaction()
                 }
+                if (abortedExplicitTx || (!manageTransaction && !db.inTransaction())) pendingScriptWrite = false
+                if (managedTransactionSucceeded && scriptMayHaveWritten) mutationRevision++
             }
 
             val totalMs = (System.nanoTime() - totalStartNs) / 1_000_000L
@@ -680,6 +722,7 @@ class SqliteExecutor(
             try {
                 val quotedTable = quoteIdentifier(obj.name)
                 insertSingleRowLocked(db, quotedTable, values)
+                mutationRevision++
                 Result.success(Unit)
             } catch (e: IllegalArgumentException) {
                 Result.failure(e)
@@ -713,6 +756,7 @@ class SqliteExecutor(
             when (atomicity) {
                 ImportAtomicityPolicy.ATOMIC -> {
                     db.beginTransaction()
+                    var committed = false
                     try {
                         rows.forEachIndexed { index, row ->
                             try {
@@ -734,6 +778,7 @@ class SqliteExecutor(
                             }
                         }
                         db.setTransactionSuccessful()
+                        committed = true
                         DataImportResult(
                             insertedCount = rows.size,
                             failedCount = 0,
@@ -741,6 +786,7 @@ class SqliteExecutor(
                         )
                     } finally {
                         db.endTransaction()
+                        if (committed && rows.isNotEmpty()) mutationRevision++
                     }
                 }
                 ImportAtomicityPolicy.PARTIAL_BEST_EFFORT -> {
@@ -750,6 +796,7 @@ class SqliteExecutor(
                     rows.forEachIndexed { index, row ->
                         try {
                             insertSingleRowLocked(db, quotedTable, row)
+                            mutationRevision++
                             inserted++
                         } catch (e: IllegalArgumentException) {
                             failed++
@@ -813,7 +860,7 @@ class SqliteExecutor(
                 val stmt = db.compileStatement("UPDATE $quotedTable SET $setClause WHERE $whereClause")
                 try {
                     bindProgramArgs(stmt, updateArgs + whereArgs)
-                    stmt.executeUpdateDelete()
+                    if (stmt.executeUpdateDelete() != 0) mutationRevision++
                 } finally {
                     stmt.close()
                 }
@@ -838,7 +885,7 @@ class SqliteExecutor(
                 val stmt = db.compileStatement("DELETE FROM $quotedTable WHERE $whereClause")
                 try {
                     bindProgramArgs(stmt, whereArgs)
-                    stmt.executeUpdateDelete()
+                    if (stmt.executeUpdateDelete() != 0) mutationRevision++
                 } finally {
                     stmt.close()
                 }
@@ -879,6 +926,7 @@ class SqliteExecutor(
                     quoteIdentifier = ::quoteIdentifier,
                 )
                 db.execSQL(sql)
+                mutationRevision++
                 Result.success(Unit)
             } catch (e: SQLiteException) {
                 Result.failure(e)
@@ -900,6 +948,7 @@ class SqliteExecutor(
                     append(quoteIdentifier(cleanName))
                 }
                 db.execSQL(sql)
+                mutationRevision++
                 Result.success(Unit)
             } catch (e: SQLiteException) {
                 Result.failure(e)
@@ -1167,6 +1216,7 @@ class SqliteExecutor(
             val db = database ?: return@withLock Result.failure(IllegalStateException("No database connection is open."))
             runCatching {
                 db.execSQL(sql)
+                mutationRevision += 1
             }
         }
     }

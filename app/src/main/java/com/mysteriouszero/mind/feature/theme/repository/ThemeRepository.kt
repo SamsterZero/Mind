@@ -30,6 +30,11 @@ class ThemeRepository(
     private val prefsFile: File,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private companion object {
+        const val MAX_FILENAME_BYTES = 255
+        const val TEMP_SUFFIX = ".tmp"
+    }
+
     private val mutex = Mutex()
 
     suspend fun loadSelection(): ThemeSelectionState = withContext(ioDispatcher) {
@@ -144,7 +149,9 @@ class ThemeRepository(
             val existingIds = allExisting.map { it.id }.toSet()
             val existingNames = allExisting.map { it.name }.toSet()
 
-            var resolvedId = if (decoded.id in existingIds || customThemeFile(decoded.id).exists()) {
+            var resolvedId = if (!fitsCustomThemeFilename(customThemeFile(decoded.id)) ||
+                decoded.id in existingIds || customThemeFile(decoded.id).exists()
+            ) {
                 "custom_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             } else {
                 decoded.id
@@ -191,6 +198,10 @@ class ThemeRepository(
         return File(customThemesDir, "$encoded.json")
     }
 
+    // The encoded filename and its suffixes are ASCII.
+    private fun fitsCustomThemeFilename(file: File): Boolean =
+        file.name.length + TEMP_SUFFIX.length <= MAX_FILENAME_BYTES
+
     private fun legacyCustomThemeFile(id: String): File {
         val safeId = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
         return File(customThemesDir, "$safeId.json")
@@ -213,8 +224,9 @@ class ThemeRepository(
     }
 
     private fun writeCustomThemeFileLocked(preset: ThemePreset) {
-        if (!customThemesDir.exists()) customThemesDir.mkdirs()
         val targetFile = customThemeFile(preset.id)
+        require(fitsCustomThemeFilename(targetFile)) { "Theme ID is too long to save." }
+        if (!customThemesDir.exists()) customThemesDir.mkdirs()
         atomicWrite(targetFile, ThemeSerializer.encode(preset, pretty = true))
         val legacyFile = legacyCustomThemeFile(preset.id)
         if (legacyFile != targetFile && legacyFile.exists()) {
@@ -265,7 +277,7 @@ class ThemeRepository(
         if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
             throw IOException("Failed to create directory: $parent")
         }
-        val tmp = File(parent, "${target.name}.tmp")
+        val tmp = File(parent, "${target.name}$TEMP_SUFFIX")
         var moved = false
         try {
             tmp.writeText(content, Charsets.UTF_8)
