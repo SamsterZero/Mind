@@ -28,6 +28,7 @@ import com.mysteriouszero.mind.feature.editor.data.WorkspaceTabsState
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -147,6 +148,7 @@ class EditorSession(
     val uglifyOptions: StateFlow<SqlUglifyOptions> = _uglifyOptions.asStateFlow()
 
     private val formattingSaveMutex = Mutex()
+    private var formattingModifiedByUser = false
 
     @Volatile
     private var isRestored = false
@@ -172,8 +174,10 @@ class EditorSession(
                 val loadedPrefs = draftRepository.loadPreferences()
                 _preferences.value = loadedPrefs
                 formattingPreferencesStore?.load()?.let { formatting ->
-                    _beautifyOptions.value = formatting.beautify
-                    _uglifyOptions.value = formatting.uglify
+                    if (!formattingModifiedByUser) {
+                        _beautifyOptions.value = formatting.beautify
+                        _uglifyOptions.value = formatting.uglify
+                    }
                 }
 
                 val savedWorkspace = draftRepository.loadWorkspaceTabs()
@@ -446,11 +450,13 @@ class EditorSession(
     }
 
     fun updateBeautifyOptions(options: SqlBeautifyOptions) {
+        formattingModifiedByUser = true
         _beautifyOptions.value = options
         persistFormattingSettings()
     }
 
     fun updateUglifyOptions(options: SqlUglifyOptions) {
+        formattingModifiedByUser = true
         _uglifyOptions.value = options
         persistFormattingSettings()
     }
@@ -458,12 +464,18 @@ class EditorSession(
     private fun persistFormattingSettings() {
         val store = formattingPreferencesStore ?: return
         scope.launch {
-            formattingSaveMutex.withLock {
-                val snapshot = SqlFormattingSettings(
-                    beautify = _beautifyOptions.value,
-                    uglify = _uglifyOptions.value,
-                )
-                store.save(snapshot)
+            try {
+                formattingSaveMutex.withLock {
+                    val snapshot = SqlFormattingSettings(
+                        beautify = _beautifyOptions.value,
+                        uglify = _uglifyOptions.value,
+                    )
+                    store.save(snapshot)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep updated formatting options in memory if disk persistence fails.
             }
         }
     }
