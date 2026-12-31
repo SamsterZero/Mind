@@ -99,25 +99,33 @@ class ThemeRepository(
             }
             runIoResult {
                 val targetFile = customThemeFile(id)
+                val targetBackup = if (targetFile.exists()) targetFile.readBytes() else null
+                val legacyFile = legacyCustomThemeFile(id)
+                val legacyMatches = legacyFile != targetFile && legacyFile.exists() && runCatching {
+                    ThemeSerializer.decode(legacyFile.readText(Charsets.UTF_8), markBuiltIn = false).getOrNull()?.id == id
+                }.getOrDefault(false)
+                val legacyBackup = if (legacyMatches) legacyFile.readBytes() else null
+
                 if (targetFile.exists() && !targetFile.delete()) {
                     throw IOException("Failed to delete custom theme file: ${targetFile.name}")
                 }
-                val legacyFile = legacyCustomThemeFile(id)
-                if (legacyFile != targetFile && legacyFile.exists()) {
-                    val legacyId = runCatching {
-                        ThemeSerializer.decode(legacyFile.readText(Charsets.UTF_8), markBuiltIn = false).getOrNull()?.id
-                    }.getOrNull()
-                    if (legacyId == id && !legacyFile.delete()) {
-                        throw IOException("Failed to delete custom theme file: ${legacyFile.name}")
-                    }
+                if (legacyMatches && !legacyFile.delete()) {
+                    targetBackup?.let { runCatching { targetFile.writeBytes(it) } }
+                    throw IOException("Failed to delete custom theme file: ${legacyFile.name}")
                 }
-                val currentSelection = readSelectionLocked()
-                if (currentSelection.selectedPresetId == id) {
-                    currentSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID).also {
-                        writeSelectionLocked(it)
+                try {
+                    val currentSelection = readSelectionLocked()
+                    if (currentSelection.selectedPresetId == id) {
+                        currentSelection.copy(selectedPresetId = ThemeSelectionState.DEFAULT_PRESET_ID).also {
+                            writeSelectionLocked(it)
+                        }
+                    } else {
+                        currentSelection
                     }
-                } else {
-                    currentSelection
+                } catch (e: Exception) {
+                    targetBackup?.let { runCatching { targetFile.writeBytes(it) } }
+                    legacyBackup?.let { runCatching { legacyFile.writeBytes(it) } }
+                    throw e
                 }
             }
         }

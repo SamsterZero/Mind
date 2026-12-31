@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.theme
 import com.mysteriouszero.mind.feature.theme.engine.ThemeResolver
 import com.mysteriouszero.mind.feature.theme.engine.ThemeValidator
 import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
+import com.mysteriouszero.mind.feature.theme.model.ThemeColors
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset
 import com.mysteriouszero.mind.feature.theme.model.ThemeSelectionState
 import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
@@ -147,8 +148,25 @@ class ThemeSystemTest {
             val afterDelete = repo2.deleteCustomTheme(copy.id).getOrThrow()
             assertEquals(ThemeSelectionState.DEFAULT_PRESET_ID, afterDelete.selectedPresetId)
             assertEquals(ThemeSelectionState.DEFAULT_PRESET_ID, repo2.loadSelection().selectedPresetId)
+
+            // Distinct punctuation-heavy IDs do not collide on disk
+            val slashTheme = BundledThemePresets.Adwaita.copy(id = "foo/bar", name = "Slash Theme", isBuiltIn = false)
+            val colonTheme = BundledThemePresets.Adwaita.copy(id = "foo:bar", name = "Colon Theme", isBuiltIn = false)
+            assertTrue(repo2.saveCustomTheme(slashTheme).isSuccess)
+            assertTrue(repo2.saveCustomTheme(colonTheme).isSuccess)
+            val loaded = repo2.loadAllPresets()
+            assertTrue(loaded.any { it.id == "foo/bar" })
+            assertTrue(loaded.any { it.id == "foo:bar" })
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `parseHexColor rejects signs and ThemeSerializer rejects fractional schemaVersion`() {
+        assertEquals(null, ThemeColors.parseHexColor("+112233"))
+        assertEquals(null, ThemeColors.parseHexColor("-112233"))
+        val badJson = """{"schemaVersion":1.9,"id":"t1","name":"T1","light":{"colors":{}}}"""
+        assertTrue(ThemeSerializer.decode(badJson).isFailure)
     }
 }
