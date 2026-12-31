@@ -763,7 +763,11 @@ object SqlStatementSplitter {
                 val prevPrevInBody = prevPrevWordByDepth[parenDepth]
                 when (word) {
                     "DROP" -> reasons.add("DROP")
-                    "TRUNCATE" -> reasons.add("TRUNCATE")
+                    "TRUNCATE" -> {
+                        if (prevInBody == null && parenDepth == 0) {
+                            reasons.add("TRUNCATE")
+                        }
+                    }
                     "DELETE" -> {
                         if (prevInBody != "ON") {
                             val previous = activeBodies.put(parenDepth, BodyState(word))
@@ -869,10 +873,20 @@ object SqlStatementSplitter {
                     i += 2
                     while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
                 }
-                c.isLetter() || c == '_' -> {
+                c.isLetter() || c == '_' || (c.code >= 0x80 && !c.isWhitespace() && !c.isISOControl()) -> {
                     val start = i
                     i++
-                    while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                    while (
+                        i < len &&
+                        (
+                            sql[i].isLetterOrDigit() ||
+                                sql[i] == '_' ||
+                                sql[i] == '$' ||
+                                (sql[i].code >= 0x80 && !sql[i].isWhitespace() && !sql[i].isISOControl())
+                            )
+                    ) {
+                        i++
+                    }
                     words.add(sql.subSequence(start, i).toString().uppercase() to parenDepth)
                 }
                 else -> i++

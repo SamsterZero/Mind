@@ -132,4 +132,15 @@ class CreateIndexLogicTest {
             pgState.previewSql("postgresql"),
         )
     }
+
+    @Test
+    fun `sqlite preserves dots in table names for default index names while relational engines strip schema`() {
+        val west = CreateIndexFormState(tableName = "west.users", engineId = "sqlite").toggleColumn("email")
+        val east = CreateIndexFormState(tableName = "east.users", engineId = "sqlite").toggleColumn("email")
+        assertEquals("idx_west.users_email", west.indexName)
+        assertEquals("idx_east.users_email", east.indexName)
+
+        val pgWest = CreateIndexFormState(tableName = "west.users", engineId = "postgres").toggleColumn("email")
+        assertEquals("idx_users_email", pgWest.indexName)
+    }
 }

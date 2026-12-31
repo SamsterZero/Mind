@@ -268,7 +268,12 @@ fun SqlEditor(
             modifier = Modifier
                 .fillMaxSize()
                 .liquidGlassBackdropSource(gutterBackdropState)
-                .padding(top = topContentPadding, bottom = bottomContentPadding)
+                .padding(
+                    start = 12.dp + gutterWidth + 16.dp,
+                    top = topContentPadding,
+                    bottom = bottomContentPadding,
+                )
+                .clipToBounds()
                 .onSizeChanged { viewportHeightPx = it.height }
                 .horizontalScroll(horizontalScroll)
                 .onPreviewKeyEvent { keyEvent ->
@@ -300,10 +305,7 @@ fun SqlEditor(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(verticalScroll)
-                    .padding(
-                        start = 12.dp + gutterWidth + 16.dp,
-                        end = 12.dp,
-                    ),
+                    .padding(end = 12.dp),
                 textStyle = TextStyle(
                     color = defaultTextColor,
                     fontFamily = JetBrainsMonoFontFamily,

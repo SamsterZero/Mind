@@ -137,8 +137,20 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+            val editingDraftSaver = remember {
+                Saver<ThemePreset?, String>(
+                    save = { preset ->
+                        // ThemeEditorScreen already persists `description` in its own rememberSaveable;
+                        // omit it here so large descriptions are not stored twice in saved state.
+                        preset?.let { ThemeSerializer.encode(it.copy(description = null), pretty = false) } ?: ""
+                    },
+                    restore = { encoded ->
+                        if (encoded.isEmpty()) null else ThemeSerializer.decode(encoded).getOrNull()
+                    },
+                )
+            }
             var settingsRoute by rememberSaveable { mutableStateOf(SettingsRoute.NONE) }
-            var editingDraft by rememberSaveable(stateSaver = themePresetSaver) { mutableStateOf(null) }
+            var editingDraft by rememberSaveable(stateSaver = editingDraftSaver) { mutableStateOf(null) }
             var pendingExportPreset by rememberSaveable(stateSaver = themePresetSaver) { mutableStateOf(null) }
             var pendingOpGeneration by remember { mutableIntStateOf(0) }
             val isSettingsOpen = settingsRoute != SettingsRoute.NONE
@@ -160,6 +172,7 @@ class MainActivity : ComponentActivity() {
                         settingsRoute = SettingsRoute.THEME_MANAGER
                     }
                     SettingsRoute.THEME_MANAGER -> {
+                        pendingOpGeneration++
                         settingsRoute = SettingsRoute.SETTINGS
                     }
                     SettingsRoute.SETTINGS -> {

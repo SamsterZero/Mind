@@ -625,34 +625,47 @@ class DatabaseSession(
         if (cleanTitle.isEmpty() || cleanSql.isEmpty()) return
         val now = System.currentTimeMillis()
         val scopedConnectionId = if (scopeToConnection) activeConnection.value?.id else null
-        val existing = _savedQueries.value.firstOrNull {
-            it.title.equals(cleanTitle, ignoreCase = true) &&
-                it.engineId == engine.id &&
-                it.connectionId == scopedConnectionId
+        val scopedQueries = _savedQueries.value.filter {
+            it.engineId == engine.id && it.connectionId == scopedConnectionId
         }
-        val shouldReplace = existing != null && (overwriteExisting || existing.sql.trim() == cleanSql)
-        val resolvedTitle = if (existing == null || shouldReplace) {
-            cleanTitle
+        val exactTitleMatch = scopedQueries.firstOrNull {
+            it.title.equals(cleanTitle, ignoreCase = true)
+        }
+        val familyRegex = Regex("""^${Regex.escape(cleanTitle)}\s+\(\d+\)$""", RegexOption.IGNORE_CASE)
+        val sameSqlMatch = if (overwriteExisting && exactTitleMatch != null) {
+            null
         } else {
-            var suffix = 2
-            var candidate = "$cleanTitle ($suffix)"
-            while (_savedQueries.value.any {
-                it.title.equals(candidate, ignoreCase = true) &&
-                    it.engineId == engine.id &&
-                    it.connectionId == scopedConnectionId
-            }) {
-                suffix++
-                candidate = "$cleanTitle ($suffix)"
+            exactTitleMatch?.takeIf { it.sql.trim() == cleanSql }
+                ?: scopedQueries.firstOrNull {
+                    it.sql.trim() == cleanSql &&
+                        (it.title.equals(cleanTitle, ignoreCase = true) || familyRegex.matches(it.title))
+                }
+        }
+        val targetExisting = when {
+            overwriteExisting && exactTitleMatch != null -> exactTitleMatch
+            sameSqlMatch != null -> sameSqlMatch
+            else -> null
+        }
+        val resolvedTitle = when {
+            targetExisting != null -> targetExisting.title
+            exactTitleMatch == null -> cleanTitle
+            else -> {
+                var suffix = 2
+                var candidate = "$cleanTitle ($suffix)"
+                while (scopedQueries.any { it.title.equals(candidate, ignoreCase = true) }) {
+                    suffix++
+                    candidate = "$cleanTitle ($suffix)"
+                }
+                candidate
             }
-            candidate
         }
         val entry = SavedQuery(
-            id = if (shouldReplace) existing.id else UUID.randomUUID().toString(),
+            id = targetExisting?.id ?: UUID.randomUUID().toString(),
             title = resolvedTitle,
             sql = sql,
             engineId = engine.id,
             connectionId = scopedConnectionId,
-            createdAtMillis = if (shouldReplace) existing.createdAtMillis else now,
+            createdAtMillis = targetExisting?.createdAtMillis ?: now,
             updatedAtMillis = now,
         )
         scope.launch {

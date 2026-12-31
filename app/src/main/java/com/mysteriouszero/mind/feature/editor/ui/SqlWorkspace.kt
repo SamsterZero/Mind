@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +38,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -861,7 +865,12 @@ fun SqlWorkspace(
                             .fillMaxSize()
                             .liquidGlassBackdropSource(runButtonBackdropState),
                         topContentPadding = innerPadding.calculateTopPadding() + tabRowHeight,
-                        bottomContentPadding = innerPadding.calculateBottomPadding(),
+                        bottomContentPadding = innerPadding.calculateBottomPadding() +
+                            if (!isResultsVisible && !isImeVisible) {
+                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                            } else {
+                                0.dp
+                            },
                     )
                     if (benchmarkState == null) {
                         Box(
@@ -1492,14 +1501,29 @@ private fun EditorTabBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (tabs.isNotEmpty() || isErdTabOpen) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
+            val listState = rememberLazyListState()
+            val selectedIndex = when {
+                isErdTabOpen && isErdTabSelected -> tabs.size
+                else -> tabs.indexOfFirst { it.id == activeTabId }
+            }
+            LaunchedEffect(selectedIndex, tabs.size, isErdTabOpen) {
+                if (selectedIndex < 0) return@LaunchedEffect
+                val layoutInfo = listState.layoutInfo
+                val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+                val isFullyVisible = visible != null &&
+                    visible.offset >= 0 &&
+                    visible.offset + visible.size <= layoutInfo.viewportEndOffset
+                if (!isFullyVisible) {
+                    listState.animateScrollToItem(selectedIndex)
+                }
+            }
+            LazyRow(
+                state = listState,
+                modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                tabs.forEach { tab ->
+                items(tabs, key = { it.id }) { tab ->
                     val isActive = tab.id == activeTabId && !(isErdTabOpen && isErdTabSelected)
                     var menuExpanded by remember(tab.id) { mutableStateOf(false) }
                     val contentColor = if (isActive) {
@@ -1630,58 +1654,60 @@ private fun EditorTabBar(
                     }
                 }
                 if (isErdTabOpen) {
-                    val erdContentColor = if (isErdTabSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                    Box(
-                        modifier = Modifier
-                            .liquidGlassSurface(
-                                backdropState = backdropState,
-                                tintColor = if (isErdTabSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                edge = LiquidGlassEdge.ALL,
-                                shape = pillShape,
-                                blurRadius = 16.dp,
-                                shadowElevation = 4.dp,
-                            )
-                            .selectable(
-                                selected = isErdTabSelected,
-                                role = Role.Tab,
-                                onClick = onSelectErdTab,
-                            ),
-                    ) {
-                        androidx.compose.runtime.CompositionLocalProvider(
-                            androidx.compose.material3.LocalContentColor provides erdContentColor,
-                        ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "ER Diagram",
-                                maxLines = 1,
-                                color = erdContentColor,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isErdTabSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                            )
-                            IconButton(
-                                onClick = onCloseErdTab,
-                                modifier = Modifier.size(20.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close ER Diagram",
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
+                    item(key = "__erd_tab__") {
+                        val erdContentColor = if (isErdTabSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
                         }
+                        Box(
+                            modifier = Modifier
+                                .liquidGlassSurface(
+                                    backdropState = backdropState,
+                                    tintColor = if (isErdTabSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    edge = LiquidGlassEdge.ALL,
+                                    shape = pillShape,
+                                    blurRadius = 16.dp,
+                                    shadowElevation = 4.dp,
+                                )
+                                .selectable(
+                                    selected = isErdTabSelected,
+                                    role = Role.Tab,
+                                    onClick = onSelectErdTab,
+                                ),
+                        ) {
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                androidx.compose.material3.LocalContentColor provides erdContentColor,
+                            ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "ER Diagram",
+                                    maxLines = 1,
+                                    color = erdContentColor,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isErdTabSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                )
+                                IconButton(
+                                    onClick = onCloseErdTab,
+                                    modifier = Modifier.size(20.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close ER Diagram",
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                            }
                         }
                     }
                 }

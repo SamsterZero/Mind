@@ -183,13 +183,19 @@ class ThemeSystemTest {
     @Test
     fun `ThemeManager preserves stored preset when appearance mode changes before init load finishes`() {
         val tempRoot = Files.createTempDirectory("mind-theme-race-test").toFile()
-        val queue = ArrayDeque<Runnable>()
-        val ioDispatcher = object : CoroutineDispatcher() {
+        val managerQueue = ArrayDeque<Runnable>()
+        val ioQueue = ArrayDeque<Runnable>()
+        val managerDispatcher = object : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) {
-                queue.addLast(block)
+                managerQueue.addLast(block)
             }
         }
-        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        val ioDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                ioQueue.addLast(block)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + managerDispatcher)
         try {
             val themesDir = File(tempRoot, "themes")
             val prefsFile = File(tempRoot, "theme_prefs.json")
@@ -201,10 +207,22 @@ class ThemeSystemTest {
             val repo = ThemeRepository(themesDir, prefsFile, ioDispatcher = ioDispatcher)
             val manager = com.mysteriouszero.mind.feature.theme.engine.ThemeManager(repo, scope)
 
-            // User changes appearance mode before initJob finishes loading "dracula"
+            // Advance managerQueue so initJob starts and suspends on ioDispatcher (ioQueue still holds loadSelection)
+            while (managerQueue.isNotEmpty()) {
+                managerQueue.removeFirst().run()
+            }
+            assertTrue(ioQueue.isNotEmpty())
+
+            // User changes appearance mode BEFORE initJob's IO read completes
             manager.setAppearanceMode(AppearanceMode.DARK)
-            while (queue.isNotEmpty()) {
-                queue.removeFirst().run()
+            while (managerQueue.isNotEmpty()) {
+                managerQueue.removeFirst().run()
+            }
+
+            // Now drain IO and manager queues to completion
+            while (ioQueue.isNotEmpty() || managerQueue.isNotEmpty()) {
+                while (ioQueue.isNotEmpty()) ioQueue.removeFirst().run()
+                while (managerQueue.isNotEmpty()) managerQueue.removeFirst().run()
             }
 
             assertEquals("dracula", manager.selection.value.selectedPresetId)
@@ -218,5 +236,48 @@ class ThemeSystemTest {
             scope.cancel()
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `ThemeManager deleteCustomTheme persists reset to default even with concurrent selection save`() {
+        val tempRoot = Files.createTempDirectory("mind-theme-delete-test").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val themesDir = File(tempRoot, "themes")
+            val prefsFile = File(tempRoot, "theme_prefs.json")
+            val repo = ThemeRepository(themesDir, prefsFile, ioDispatcher = Dispatchers.Unconfined)
+            val manager = com.mysteriouszero.mind.feature.theme.engine.ThemeManager(repo, scope)
+            val custom = BundledThemePresets.Dracula.copy(
+                id = "custom_del_test",
+                name = "Custom Delete Test",
+                isBuiltIn = false,
+            )
+
+            runBlocking {
+                assertTrue(manager.saveCustomTheme(custom, selectAfterSave = true).isSuccess)
+                assertEquals("custom_del_test", manager.selection.value.selectedPresetId)
+                assertTrue(manager.deleteCustomTheme("custom_del_test").isSuccess)
+            }
+
+            assertEquals(ThemeSelectionState.DEFAULT_PRESET_ID, manager.selection.value.selectedPresetId)
+            val persisted = runBlocking {
+                ThemeRepository(themesDir, prefsFile, ioDispatcher = Dispatchers.Unconfined).loadSelection()
+            }
+            assertEquals(ThemeSelectionState.DEFAULT_PRESET_ID, persisted.selectedPresetId)
+        } finally {
+            scope.cancel()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `ThemeValidator rejects oversized description to protect saved state`() {
+        val oversized = BundledThemePresets.Dracula.copy(
+            id = "custom_oversized",
+            name = "Oversized",
+            isBuiltIn = false,
+            description = "x".repeat(ThemeValidator.MAX_DESCRIPTION_LENGTH + 1),
+        )
+        assertTrue(ThemeValidator.validate(oversized).isFailure)
     }
 }

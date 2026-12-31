@@ -321,5 +321,18 @@ class SqlLanguageIntelligenceTest {
 
         // SQLite terminates block comments at the first '*/' (no nesting)
         assertEquals("SELECT 1;", intel.minify("/* /* */ SELECT 1;", SqlUglifyOptions(preserveComments = false)))
+
+        // MySQL executable comments after ';' trigger newline separation in uglify even when preserveComments=false
+        assertEquals(
+            "SELECT 1;\n/*! SELECT 2 */",
+            mysql.uglify("SELECT 1; /*! SELECT 2 */", SqlUglifyOptions(preserveComments = false)),
+        )
+
+        // MySQL custom DELIMITER scripts preserve DELIMITER directive lines and custom delimiter tokens
+        val delimiterScript = "DELIMITER //\nSELECT   1 //\nDELIMITER ;"
+        assertEquals(
+            "DELIMITER //\nSELECT 1//\nDELIMITER ;",
+            mysql.minify(delimiterScript),
+        )
     }
 }

@@ -297,5 +297,29 @@ class SqlStatementSplitterTest {
                 SqlDialect.MYSQL,
             ),
         )
+
+        // TRUNCATE as an identifier in SELECT is not destructive, whereas TRUNCATE TABLE is
+        assertEquals(
+            emptySet<String>(),
+            SqlStatementSplitter.findDestructiveReasons("SELECT * FROM truncate;", SqlDialect.POSTGRESQL),
+        )
+        assertEquals(
+            setOf("TRUNCATE"),
+            SqlStatementSplitter.findDestructiveReasons("TRUNCATE TABLE users;", SqlDialect.POSTGRESQL),
+        )
+
+        // Identifiers starting with 'where' (where$, where$x, where€) must not be treated as WHERE clauses
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons("DELETE FROM where$;", SqlDialect.SQLITE),
+        )
+        assertEquals(
+            setOf("UPDATE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons("UPDATE where\$x SET a = 1;", SqlDialect.POSTGRESQL),
+        )
+        assertEquals(
+            setOf("UPDATE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons("UPDATE where€ SET a = 1;", SqlDialect.MYSQL),
+        )
     }
 }
