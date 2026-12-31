@@ -11,6 +11,13 @@ import com.mysteriouszero.mind.feature.theme.repository.ThemeRepository
 import com.mysteriouszero.mind.feature.theme.repository.ThemeSerializer
 import java.io.File
 import java.nio.file.Files
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -166,7 +173,50 @@ class ThemeSystemTest {
     fun `parseHexColor rejects signs and ThemeSerializer rejects fractional schemaVersion`() {
         assertEquals(null, ThemeColors.parseHexColor("+112233"))
         assertEquals(null, ThemeColors.parseHexColor("-112233"))
-        val badJson = """{"schemaVersion":1.9,"id":"t1","name":"T1","light":{"colors":{}}}"""
-        assertTrue(ThemeSerializer.decode(badJson).isFailure)
+        val validJson = ThemeSerializer.encode(BundledThemePresets.Dracula, pretty = false)
+        assertTrue(ThemeSerializer.decode(validJson).isSuccess)
+        val fractionalJson = validJson.replace("\"schemaVersion\":1", "\"schemaVersion\":1.9")
+        assertNotEquals(validJson, fractionalJson)
+        assertTrue(ThemeSerializer.decode(fractionalJson).isFailure)
+    }
+
+    @Test
+    fun `ThemeManager preserves stored preset when appearance mode changes before init load finishes`() {
+        val tempRoot = Files.createTempDirectory("mind-theme-race-test").toFile()
+        val queue = ArrayDeque<Runnable>()
+        val ioDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                queue.addLast(block)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        try {
+            val themesDir = File(tempRoot, "themes")
+            val prefsFile = File(tempRoot, "theme_prefs.json")
+            runBlocking {
+                val seedRepo = ThemeRepository(themesDir, prefsFile, ioDispatcher = Dispatchers.Unconfined)
+                seedRepo.saveSelection(ThemeSelectionState(selectedPresetId = "dracula", appearanceMode = AppearanceMode.LIGHT))
+            }
+
+            val repo = ThemeRepository(themesDir, prefsFile, ioDispatcher = ioDispatcher)
+            val manager = com.mysteriouszero.mind.feature.theme.engine.ThemeManager(repo, scope)
+
+            // User changes appearance mode before initJob finishes loading "dracula"
+            manager.setAppearanceMode(AppearanceMode.DARK)
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+
+            assertEquals("dracula", manager.selection.value.selectedPresetId)
+            assertEquals(AppearanceMode.DARK, manager.selection.value.appearanceMode)
+            val persisted = runBlocking {
+                ThemeRepository(themesDir, prefsFile, ioDispatcher = Dispatchers.Unconfined).loadSelection()
+            }
+            assertEquals("dracula", persisted.selectedPresetId)
+            assertEquals(AppearanceMode.DARK, persisted.appearanceMode)
+        } finally {
+            scope.cancel()
+            tempRoot.deleteRecursively()
+        }
     }
 }

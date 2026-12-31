@@ -148,7 +148,8 @@ class EditorSession(
     val uglifyOptions: StateFlow<SqlUglifyOptions> = _uglifyOptions.asStateFlow()
 
     private val formattingSaveMutex = Mutex()
-    private var formattingModifiedByUser = false
+    private var beautifyModifiedByUser = false
+    private var uglifyModifiedByUser = false
 
     @Volatile
     private var isRestored = false
@@ -174,8 +175,10 @@ class EditorSession(
                 val loadedPrefs = draftRepository.loadPreferences()
                 _preferences.value = loadedPrefs
                 formattingPreferencesStore?.load()?.let { formatting ->
-                    if (!formattingModifiedByUser) {
+                    if (!beautifyModifiedByUser) {
                         _beautifyOptions.value = formatting.beautify
+                    }
+                    if (!uglifyModifiedByUser) {
                         _uglifyOptions.value = formatting.uglify
                     }
                 }
@@ -450,13 +453,13 @@ class EditorSession(
     }
 
     fun updateBeautifyOptions(options: SqlBeautifyOptions) {
-        formattingModifiedByUser = true
+        beautifyModifiedByUser = true
         _beautifyOptions.value = options
         persistFormattingSettings()
     }
 
     fun updateUglifyOptions(options: SqlUglifyOptions) {
-        formattingModifiedByUser = true
+        uglifyModifiedByUser = true
         _uglifyOptions.value = options
         persistFormattingSettings()
     }

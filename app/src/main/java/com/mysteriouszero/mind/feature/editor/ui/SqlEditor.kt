@@ -105,7 +105,6 @@ fun SqlEditor(
     val snapshot = highlightSnapshot.value
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val topPaddingPx = with(density) { topContentPadding.toPx() }
     val digitCount = GutterMetrics.digitCount(snapshot.document.lineCount)
 
     val gutterWidth = remember(digitCount, density) {
@@ -178,14 +177,14 @@ fun SqlEditor(
         }
     }
 
-    val outputTransformation = remember(palette, mindColors, topPaddingPx) {
+    val outputTransformation = remember(palette, mindColors) {
         OutputTransformation {
             val currentSnapshot = highlightSnapshot.value
             val doc = currentSnapshot.document
             val layout = textLayoutResult
             val (visStart, visEnd) = if (layout != null && viewportHeightPx > 0 && layout.lineCount > 0) {
-                val topY = (verticalScroll.value.toFloat() - topPaddingPx).coerceAtLeast(0f)
-                val bottomY = (verticalScroll.value.toFloat() - topPaddingPx + viewportHeightPx).coerceAtLeast(topY + 1f)
+                val topY = verticalScroll.value.toFloat().coerceAtLeast(0f)
+                val bottomY = (topY + viewportHeightPx).coerceAtLeast(topY + 1f)
                 val firstLine = layout.getLineForVerticalPosition(topY).coerceIn(0, layout.lineCount - 1)
                 val lastLine = layout.getLineForVerticalPosition(bottomY).coerceIn(firstLine, layout.lineCount - 1)
                 layout.getLineStart(firstLine) to layout.getLineEnd(lastLine)
@@ -269,6 +268,7 @@ fun SqlEditor(
             modifier = Modifier
                 .fillMaxSize()
                 .liquidGlassBackdropSource(gutterBackdropState)
+                .padding(top = topContentPadding, bottom = bottomContentPadding)
                 .onSizeChanged { viewportHeightPx = it.height }
                 .horizontalScroll(horizontalScroll)
                 .onPreviewKeyEvent { keyEvent ->
@@ -303,8 +303,6 @@ fun SqlEditor(
                     .padding(
                         start = 12.dp + gutterWidth + 16.dp,
                         end = 12.dp,
-                        top = topContentPadding,
-                        bottom = bottomContentPadding,
                     ),
                 textStyle = TextStyle(
                     color = defaultTextColor,
@@ -386,7 +384,12 @@ fun SqlEditor(
                     blurRadius = 16.dp,
                     shadowElevation = 4.dp,
                 )
-                .padding(start = 12.dp, end = 8.dp),
+                .padding(
+                    start = 12.dp,
+                    end = 8.dp,
+                    top = topContentPadding,
+                    bottom = bottomContentPadding,
+                ),
         ) {
             LineNumberGutter(
                 document = snapshot.document,
@@ -394,7 +397,6 @@ fun SqlEditor(
                 scrollOffset = verticalScroll.value,
                 color = mindColors.lineNumbers,
                 modifier = Modifier.fillMaxSize(),
-                topPaddingPx = topPaddingPx,
             )
         }
     }

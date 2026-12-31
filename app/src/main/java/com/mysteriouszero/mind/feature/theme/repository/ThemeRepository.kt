@@ -192,16 +192,32 @@ class ThemeRepository(
     private fun readCustomThemesLocked(): List<ThemePreset> {
         if (!customThemesDir.exists()) return emptyList()
         val files = customThemesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
-        return files.mapNotNull { file ->
-            runCatching {
+        val byId = LinkedHashMap<String, ThemePreset>()
+        for (file in files) {
+            val preset = runCatching {
                 ThemeSerializer.decode(file.readText(Charsets.UTF_8), markBuiltIn = false).getOrNull()
-            }.getOrNull()
+            }.getOrNull() ?: continue
+            val isCanonical = file == customThemeFile(preset.id)
+            if (isCanonical || preset.id !in byId) {
+                byId[preset.id] = preset
+            }
         }
+        return byId.values.toList()
     }
 
     private fun writeCustomThemeFileLocked(preset: ThemePreset) {
         if (!customThemesDir.exists()) customThemesDir.mkdirs()
-        atomicWrite(customThemeFile(preset.id), ThemeSerializer.encode(preset, pretty = true))
+        val targetFile = customThemeFile(preset.id)
+        atomicWrite(targetFile, ThemeSerializer.encode(preset, pretty = true))
+        val legacyFile = legacyCustomThemeFile(preset.id)
+        if (legacyFile != targetFile && legacyFile.exists()) {
+            val legacyId = runCatching {
+                ThemeSerializer.decode(legacyFile.readText(Charsets.UTF_8), markBuiltIn = false).getOrNull()?.id
+            }.getOrNull()
+            if (legacyId == preset.id) {
+                runCatching { legacyFile.delete() }
+            }
+        }
     }
 
     private fun readSelectionLocked(): ThemeSelectionState {

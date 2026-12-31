@@ -8,6 +8,7 @@ import com.mysteriouszero.mind.feature.theme.presets.BundledThemePresets
 import com.mysteriouszero.mind.feature.theme.repository.ThemeRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,27 +33,25 @@ class ThemeManager(
     private var presetSelectedByUser = false
     private var modeSelectedByUser = false
 
-    init {
-        scope.launch {
-            try {
-                _presets.value = repository.loadAllPresets()
-                val loadedSelection = repository.loadSelection()
-                val exists = _presets.value.any { it.id == loadedSelection.selectedPresetId }
-                val loadedPresetId = if (exists) {
-                    loadedSelection.selectedPresetId
-                } else {
-                    ThemeSelectionState.DEFAULT_PRESET_ID
-                }
-                val current = _selection.value
-                _selection.value = ThemeSelectionState(
-                    selectedPresetId = if (presetSelectedByUser) current.selectedPresetId else loadedPresetId,
-                    appearanceMode = if (modeSelectedByUser) current.appearanceMode else loadedSelection.appearanceMode,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Keep default in-memory presets/selection if storage read fails.
+    private val initJob: Job = scope.launch {
+        try {
+            _presets.value = repository.loadAllPresets()
+            val loadedSelection = repository.loadSelection()
+            val exists = _presets.value.any { it.id == loadedSelection.selectedPresetId }
+            val loadedPresetId = if (exists) {
+                loadedSelection.selectedPresetId
+            } else {
+                ThemeSelectionState.DEFAULT_PRESET_ID
             }
+            val current = _selection.value
+            _selection.value = ThemeSelectionState(
+                selectedPresetId = if (presetSelectedByUser) current.selectedPresetId else loadedPresetId,
+                appearanceMode = if (modeSelectedByUser) current.appearanceMode else loadedSelection.appearanceMode,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep default in-memory presets/selection if storage read fails.
         }
     }
 
@@ -86,6 +85,7 @@ class ThemeManager(
     private fun persistSelection() {
         scope.launch {
             try {
+                initJob.join()
                 selectionSaveMutex.withLock {
                     repository.saveSelection(_selection.value)
                 }

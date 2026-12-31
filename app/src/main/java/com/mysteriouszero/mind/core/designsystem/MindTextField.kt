@@ -10,11 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +30,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -56,7 +58,8 @@ fun MindCompactTextField(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val state = if (maskInput) {
+    val isSensitive = maskInput || keyboardOptions.keyboardType == KeyboardType.Password
+    val state = if (isSensitive) {
         remember { TextFieldState(value) }
     } else {
         rememberTextFieldState(value)
@@ -84,93 +87,106 @@ fun MindCompactTextField(
     }
     val borderWidth = if (isFocused || isError) 1.5.dp else 1.dp
 
+    val textStyle = MaterialTheme.typography.bodyMedium.copy(
+        color = if (enabled) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+        },
+    )
+    val cursorBrush = SolidColor(
+        if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+    )
+    val fieldDecorator = @Composable { innerTextField: @Composable () -> Unit ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (label != null) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = minHeight),
+                shape = MaterialTheme.shapes.small,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.surface
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                },
+                border = BorderStroke(borderWidth, borderColor),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = 10.dp,
+                            vertical = if (singleLine) 0.dp else 10.dp,
+                        ),
+                    verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (leadingIcon != null) {
+                        leadingIcon()
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (value.isEmpty() && placeholder != null) {
+                            Text(
+                                text = placeholder,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                            )
+                        }
+                        innerTextField()
+                    }
+                    if (trailingIcon != null) {
+                        trailingIcon()
+                    }
+                }
+            }
+        }
+    }
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        BasicTextField(
-            state = state,
-            enabled = enabled,
-            readOnly = readOnly,
-            lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.Default,
-            keyboardOptions = keyboardOptions,
-            outputTransformation = if (maskInput) {
-                OutputTransformation { replace(0, length, "\u2022".repeat(length)) }
-            } else {
-                null
-            },
-            interactionSource = interactionSource,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                },
-            ),
-            cursorBrush = SolidColor(
-                if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            ),
-            modifier = fieldModifier.fillMaxWidth(),
-            decorator = { innerTextField ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (label != null) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isError) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = minHeight),
-                        shape = MaterialTheme.shapes.small,
-                        color = if (enabled) {
-                            MaterialTheme.colorScheme.surface
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                        },
-                        border = BorderStroke(borderWidth, borderColor),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    horizontal = 10.dp,
-                                    vertical = if (singleLine) 0.dp else 10.dp,
-                                ),
-                            verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (leadingIcon != null) {
-                                leadingIcon()
-                            }
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (value.isEmpty() && placeholder != null) {
-                                    Text(
-                                        text = placeholder,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                                    )
-                                }
-                                innerTextField()
-                            }
-                            if (trailingIcon != null) {
-                                trailingIcon()
-                            }
-                        }
-                    }
-                }
-            },
-        )
+        if (maskInput) {
+            BasicSecureTextField(
+                state = state,
+                enabled = enabled,
+                textObfuscationMode = TextObfuscationMode.Hidden,
+                keyboardOptions = keyboardOptions,
+                interactionSource = interactionSource,
+                textStyle = textStyle,
+                cursorBrush = cursorBrush,
+                modifier = fieldModifier.fillMaxWidth(),
+                decorator = { innerTextField -> fieldDecorator(innerTextField) },
+            )
+        } else {
+            BasicTextField(
+                state = state,
+                enabled = enabled,
+                readOnly = readOnly,
+                lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.Default,
+                keyboardOptions = keyboardOptions,
+                interactionSource = interactionSource,
+                textStyle = textStyle,
+                cursorBrush = cursorBrush,
+                modifier = fieldModifier.fillMaxWidth(),
+                decorator = { innerTextField -> fieldDecorator(innerTextField) },
+            )
+        }
         if (supportingText != null) {
             Text(
                 text = supportingText,
