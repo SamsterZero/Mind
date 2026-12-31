@@ -53,6 +53,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class DatabaseViewModel(application: Application) : AndroidViewModel(application) {
@@ -71,7 +73,9 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
 
     @Volatile
     private var activeDocumentUri: Uri? = null
-    private var hasUnsavedChanges: Boolean = false
+    // Serializes the snapshot and the provider write, including saves during document replacement.
+    private val documentMutex = Mutex()
+    private var savedRevision: Long? = null
 
     private val _recentConnections = MutableStateFlow<List<RecentConnection>>(emptyList())
     val recentConnections: StateFlow<List<RecentConnection>> = _recentConnections.asStateFlow()
@@ -99,7 +103,6 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         erdLayoutRepository = ErdLayoutRepository(File(application.filesDir, "erd_layouts")),
         autoConnectDefault = false,
         onDatabaseMutated = {
-            hasUnsavedChanges = true
             syncActiveDatabaseToFile()
         },
     )
@@ -157,97 +160,115 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun createDatabaseFile(uri: Uri, displayName: String) {
         _connectionError.value = null
         viewModelScope.launch {
-            syncActiveDatabaseToFileInternal()
-            val resolver = getApplication<Application>().contentResolver
-            runCatching {
-                resolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
+            documentMutex.withLock {
+                val preSync = saveDocumentLocked(activeDocumentUri)
+                if (preSync.isFailure) {
+                    _connectionError.value = preSync.exceptionOrNull()?.message ?: "Failed to save current database changes."
+                    return@launch
+                }
+                val resolver = getApplication<Application>().contentResolver
+                runCatching {
+                    resolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                }
+                val mirror = mirrorFileForUri(uri)
+                val sqlite = activeExecutor as? SqliteExecutor
+                val expectedRevision = savedRevision.takeIf { activeDocumentUri != null }
+                if (sqlite?.closeDatabaseAtRevision(expectedRevision) == false) {
+                    _connectionError.value = "The current database changed while creating the file. Try again."
+                    return@launch
+                }
+                session.cancelExecution()
+                withContext(Dispatchers.IO) {
+                    if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
+                    deleteSqliteFileAndSidecars(mirror)
+                }
+                activeDocumentUri = uri
+                savedRevision = null
+                ensureSqliteExecutor()
+                session.openLocalFileBlocking(mirror, displayName)
+                val syncRes = saveDocumentLocked(uri)
+                if (syncRes.isFailure) {
+                    _connectionError.value = syncRes.exceptionOrNull()?.message ?: "Failed to write new database file."
+                    return@launch
+                }
+                recordRecent(uri, displayName)
             }
-            val mirror = mirrorFileForUri(uri)
-            session.cancelExecution()
-            (activeExecutor as? SqliteExecutor)?.closeDatabase()
-            withContext(Dispatchers.IO) {
-                if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
-                deleteSqliteFileAndSidecars(mirror)
-            }
-            activeDocumentUri = uri
-            ensureSqliteExecutor()
-            session.openLocalFileBlocking(mirror, displayName)
-            val syncRes = syncActiveDatabaseToFileInternal()
-            if (syncRes.isFailure) {
-                _connectionError.value = syncRes.exceptionOrNull()?.message ?: "Failed to write new database file."
-                return@launch
-            }
-            recordRecent(uri, displayName)
         }
     }
 
     fun openDatabaseFile(uri: Uri, displayName: String) {
         _connectionError.value = null
         viewModelScope.launch {
-            if (hasUnsavedChanges) {
-                val preSync = syncActiveDatabaseToFileInternal()
+            documentMutex.withLock {
+                val preSync = saveDocumentLocked(activeDocumentUri)
                 if (preSync.isFailure) {
                     _connectionError.value = preSync.exceptionOrNull()?.message ?: "Failed to save current database changes."
                     return@launch
                 }
-            }
-            val resolver = getApplication<Application>().contentResolver
-            runCatching {
-                resolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            }
-            val mirror = mirrorFileForUri(uri)
-            val tempMirror = File(mirrorsDir, "${mirror.name}.tmp-${System.nanoTime()}")
-            val copyResult = withContext(Dispatchers.IO) {
+                val resolver = getApplication<Application>().contentResolver
                 runCatching {
-                    if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
-                    resolver.openInputStream(uri)?.use { input ->
-                        tempMirror.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    } ?: error("Unable to read selected database file.")
-                }.onFailure {
-                    tempMirror.delete()
+                    resolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
                 }
-            }
-            if (copyResult.isFailure) {
-                _connectionError.value = copyResult.exceptionOrNull()?.message ?: "Failed to open database file."
-                return@launch
-            }
-            session.cancelExecution()
-            (activeExecutor as? SqliteExecutor)?.closeDatabase()
-            val replaceResult = withContext(Dispatchers.IO) {
-                runCatching {
-                    deleteSqliteFileAndSidecars(mirror)
-                    if (!tempMirror.renameTo(mirror)) {
-                        tempMirror.inputStream().use { input ->
-                            mirror.outputStream().use { output ->
+                val mirror = mirrorFileForUri(uri)
+                val tempMirror = File(mirrorsDir, "${mirror.name}.tmp-${System.nanoTime()}")
+                val copyResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
+                        resolver.openInputStream(uri)?.use { input ->
+                            tempMirror.outputStream().use { output ->
                                 input.copyTo(output)
                             }
-                        }
+                        } ?: error("Unable to read selected database file.")
+                    }.onFailure {
                         tempMirror.delete()
                     }
-                }.onFailure {
-                    tempMirror.delete()
                 }
+                if (copyResult.isFailure) {
+                    _connectionError.value = copyResult.exceptionOrNull()?.message ?: "Failed to open database file."
+                    return@launch
+                }
+                val sqlite = activeExecutor as? SqliteExecutor
+                val expectedRevision = savedRevision.takeIf { activeDocumentUri != null }
+                if (sqlite?.closeDatabaseAtRevision(expectedRevision) == false) {
+                    withContext(Dispatchers.IO) { tempMirror.delete() }
+                    _connectionError.value = "The current database changed while opening the file. Try again."
+                    return@launch
+                }
+                session.cancelExecution()
+                val replaceResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        deleteSqliteFileAndSidecars(mirror)
+                        if (!tempMirror.renameTo(mirror)) {
+                            tempMirror.inputStream().use { input ->
+                                mirror.outputStream().use { output ->
+                                    input.copyTo(output)
+                                }
+                            }
+                            tempMirror.delete()
+                        }
+                    }.onFailure {
+                        tempMirror.delete()
+                    }
+                }
+                if (replaceResult.isFailure) {
+                    activeDocumentUri = null
+                    savedRevision = null
+                    session.disconnect()
+                    _connectionError.value = replaceResult.exceptionOrNull()?.message ?: "Failed to replace database mirror."
+                    return@launch
+                }
+                activeDocumentUri = uri
+                ensureSqliteExecutor()
+                savedRevision = (activeExecutor as SqliteExecutor).mutationRevision
+                session.openLocalFileBlocking(mirror, displayName)
+                recordRecent(uri, displayName)
             }
-            if (replaceResult.isFailure) {
-                activeDocumentUri = null
-                hasUnsavedChanges = false
-                session.disconnect()
-                _connectionError.value = replaceResult.exceptionOrNull()?.message ?: "Failed to replace database mirror."
-                return@launch
-            }
-            activeDocumentUri = uri
-            hasUnsavedChanges = false
-            ensureSqliteExecutor()
-            session.openLocalFileBlocking(mirror, displayName)
-            recordRecent(uri, displayName)
         }
     }
 
@@ -389,23 +410,26 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         _connectionError.value = null
     }
 
-    private suspend fun syncActiveDatabaseToFileInternal(targetUri: Uri? = activeDocumentUri): Result<Unit> {
-        val uri = targetUri ?: return Result.success(Unit)
+    private suspend fun syncActiveDatabaseToFileInternal(targetUri: Uri? = activeDocumentUri): Result<Unit> =
+        documentMutex.withLock { saveDocumentLocked(targetUri) }
+
+    private suspend fun saveDocumentLocked(uri: Uri?): Result<Unit> {
+        if (uri == null || uri != activeDocumentUri) return Result.success(Unit)
         val sqlite = activeExecutor as? SqliteExecutor ?: return Result.success(Unit)
-        val bytesResult = sqlite.checkpointAndReadBytes()
-        val bytes = bytesResult.getOrElse { return Result.failure(it) }
+        if (savedRevision == sqlite.mutationRevision) return Result.success(Unit)
+
+        val snapshot = sqlite.checkpointAndReadSnapshot().getOrElse { return Result.failure(it) }
         val resolver = getApplication<Application>().contentResolver
         return withContext(Dispatchers.IO) {
             runCatching {
                 resolver.openOutputStream(uri, "wt")?.use { out ->
-                    out.write(bytes)
+                    out.write(snapshot.bytes)
                     out.flush()
                 } ?: error("Unable to write to database file.")
-            }.onSuccess {
-                if (uri == activeDocumentUri) {
-                    hasUnsavedChanges = false
-                }
             }
+        }.onSuccess {
+            // The mirror may have advanced while the provider was writing.
+            savedRevision = snapshot.revision
         }
     }
 

@@ -346,4 +346,21 @@ class ThemeSystemTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun repositoryRemapsIdsThatWouldOverflowTheTemporaryFilename() = runBlocking {
+        val root = Files.createTempDirectory("mind_theme_filename_test").toFile()
+        try {
+            val repo = ThemeRepository(File(root, "themes"), File(root, "prefs.json"))
+            val fits = BundledThemePresets.Nord.copy(id = "a".repeat(184), isBuiltIn = false)
+            val tooLong = fits.copy(id = "b".repeat(185))
+            assertEquals(fits.id, repo.importTheme(repo.exportTheme(fits)).getOrThrow().id)
+            assertTrue(repo.saveCustomTheme(tooLong).isFailure)
+            val imported = repo.importTheme(repo.exportTheme(tooLong)).getOrThrow()
+            assertNotEquals(tooLong.id, imported.id)
+            assertTrue(repo.loadAllPresets().any { it.id == imported.id })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

@@ -855,6 +855,12 @@ class SqlLanguageIntelligence(
         return compactTokensSingle(raw, options, preserveStatementLines)
     }
 
+    private fun executableCommentPrefixLength(text: String, start: Int = 0): Int = when {
+        dialect.id == "mariadb" && text.startsWith("/*M!", start) -> 4
+        (dialect.id == "mysql" || dialect.id == "mariadb") && text.startsWith("/*!", start) -> 3
+        else -> 0
+    }
+
     private fun compactTokensSingle(
         raw: String,
         options: SqlUglifyOptions,
@@ -865,7 +871,6 @@ class SqlLanguageIntelligence(
         val tokens = tokenizeForFormatting(raw)
         if (tokens.isEmpty()) return ""
 
-        val isMysqlFamily = dialect.id == "mysql" || dialect.id == "mariadb"
         val sb = StringBuilder(raw.length)
         var prevEmitted: FormatToken? = null
 
@@ -891,7 +896,7 @@ class SqlLanguageIntelligence(
                     prevEmitted = blockToken
                 }
                 FormatTokenType.BLOCK_COMMENT -> {
-                    val isMysqlExecutable = isMysqlFamily && tok.text.startsWith("/*!")
+                    val isMysqlExecutable = executableCommentPrefixLength(tok.text) != 0
                     if (!options.preserveComments && !isMysqlExecutable) continue
                     if (sb.isNotEmpty() && !sb.endsWith('\n') && needsSeparatorBetween(prevEmitted, tok)) {
                         sb.append(' ')
@@ -919,7 +924,6 @@ class SqlLanguageIntelligence(
                             tokens = tokens,
                             startIndex = index + 1,
                             preserveComments = options.preserveComments,
-                            isMysqlFamily = isMysqlFamily,
                         )
                         if (hasMoreEmitable) {
                             sb.append('\n')
@@ -973,7 +977,11 @@ class SqlLanguageIntelligence(
                     val needsSpace = ((lastCh.isLetterOrDigit() || lastCh == '_') && (firstDelim.isLetterOrDigit() || firstDelim == '_')) ||
                         (lastCh == '*' && firstDelim == '/') ||
                         (lastCh == '/' && firstDelim == '*') ||
-                        (lastCh == '-' && firstDelim == '-')
+                        (lastCh == '-' && firstDelim == '-') ||
+                        (compactedBody + delimiter).indexOf(
+                            delimiter,
+                            startIndex = (compactedBody.length - delimiter.length + 1).coerceAtLeast(0),
+                        ) < compactedBody.length
                     compactedStmts.add(if (needsSpace) "$compactedBody $delimiter" else "$compactedBody$delimiter")
                 }
             }
@@ -1039,8 +1047,9 @@ class SqlLanguageIntelligence(
                     c == '#' -> break
                     c == '-' && i + 1 < len && line[i + 1] == '-' && (i + 2 >= len || line[i + 2].isWhitespace() || line[i + 2].isISOControl()) -> break
                     c == '/' && i + 1 < len && line[i + 1] == '*' -> {
-                        if (i + 2 < len && line[i + 2] == '!') {
-                            i += 3
+                        val prefixLength = executableCommentPrefixLength(line, i)
+                        if (prefixLength != 0) {
+                            i += prefixLength
                         } else {
                             inBlockComment = true
                             i += 2
@@ -1086,8 +1095,9 @@ class SqlLanguageIntelligence(
                     while (i < len && chunk[i] != '\n') i++
                 }
                 c == '/' && i + 1 < len && chunk[i + 1] == '*' -> {
-                    if (i + 2 < len && chunk[i + 2] == '!') {
-                        i += 3
+                    val prefixLength = executableCommentPrefixLength(chunk, i)
+                    if (prefixLength != 0) {
+                        i += prefixLength
                     } else {
                         i += 2
                         while (i < len) {
@@ -1120,12 +1130,11 @@ class SqlLanguageIntelligence(
         tokens: List<FormatToken>,
         startIndex: Int,
         preserveComments: Boolean,
-        isMysqlFamily: Boolean,
     ): Boolean {
         for (idx in startIndex until tokens.size) {
             val tok = tokens[idx]
             val type = tok.type
-            val isExecutableComment = isMysqlFamily && type == FormatTokenType.BLOCK_COMMENT && tok.text.startsWith("/*!")
+            val isExecutableComment = type == FormatTokenType.BLOCK_COMMENT && executableCommentPrefixLength(tok.text) != 0
             if (preserveComments || isExecutableComment || (type != FormatTokenType.LINE_COMMENT && type != FormatTokenType.BLOCK_COMMENT)) {
                 return true
             }

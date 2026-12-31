@@ -145,21 +145,7 @@ class JdbcRelationalExecutor(
             val label = cleanDatabaseDisplayName(
                 remote.displayNameOverride?.takeIf { it.isNotBlank() } ?: remote.database,
             )
-            val noBackslashEscapes = if (dialect.sqlDialect.isMysqlFamily) {
-                runCatching {
-                    conn.createStatement().use { st ->
-                        st.executeQuery("SELECT @@sql_mode").use { rs ->
-                            if (rs.next()) {
-                                rs.getString(1)?.contains("NO_BACKSLASH_ESCAPES", ignoreCase = true) == true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }.getOrDefault(false)
-            } else {
-                false
-            }
+            val noBackslashEscapes = readNoBackslashEscapes(conn) ?: false
             val info = DatabaseConnectionInfo(
                 id = "${engine.id}://${remote.username}@${remote.host}:${remote.port}/${remote.database}",
                 displayName = label,
@@ -266,11 +252,28 @@ class JdbcRelationalExecutor(
                 }
             }
 
+            readNoBackslashEscapes(conn)?.let { enabled ->
+                _activeConnection.value = _activeConnection.value?.copy(noBackslashEscapes = enabled)
+            }
+
             QueryExecutionSummary(
                 results = results,
                 totalDurationMs = elapsedMs(totalStart),
             )
         }
+    }
+
+    private fun readNoBackslashEscapes(conn: Connection): Boolean? {
+        if (!dialect.sqlDialect.isMysqlFamily) return null
+        return runCatching {
+            conn.createStatement().use { statement ->
+                statement.executeQuery("SELECT @@SESSION.sql_mode").use { result ->
+                    if (!result.next()) null else result.getString(1).split(',').any {
+                        it.trim().equals("NO_BACKSLASH_ESCAPES", ignoreCase = true)
+                    }
+                }
+            }
+        }.getOrNull()
     }
 
     override suspend fun listObjects(): List<DatabaseObject> = withContext(ioDispatcher) {

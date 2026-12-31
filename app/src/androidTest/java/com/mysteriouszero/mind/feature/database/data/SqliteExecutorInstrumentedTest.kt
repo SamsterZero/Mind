@@ -221,4 +221,27 @@ class SqliteExecutorInstrumentedTest {
             executor.close()
         }
     }
+
+    @Test
+    fun documentSnapshotRevisionTracksWritesBeforeScriptFailureAndRejectsStaleClose() = runBlocking {
+        val file = tempDbFile("document_revision_" + System.nanoTime() + ".db")
+        val executor = SqliteExecutor()
+        try {
+            executor.openOrCreateDatabase(file)
+            executor.executeScript("CREATE TABLE items (id INTEGER)")
+            val snapshot = executor.checkpointAndReadSnapshot().getOrThrow()
+            executor.executeScript("SELECT * FROM items")
+            assertEquals(snapshot.revision, executor.mutationRevision)
+
+            val partial = executor.executeScript("INSERT INTO items VALUES (1); VACUUM; SELECT * FROM missing;")
+            assertTrue(partial.hasError)
+            assertTrue(executor.mutationRevision > snapshot.revision)
+            assertEquals(false, executor.closeDatabaseAtRevision(snapshot.revision))
+            val rows = executor.executeScript("SELECT id FROM items").primaryResult as QueryResult.Rows
+            assertEquals(listOf(listOf(CellValue.Integer(1))), rows.rows)
+        } finally {
+            executor.close()
+            file.delete()
+        }
+    }
 }

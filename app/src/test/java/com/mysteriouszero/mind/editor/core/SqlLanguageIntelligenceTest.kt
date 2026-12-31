@@ -356,4 +356,18 @@ class SqlLanguageIntelligenceTest {
         // MySQL '--' without trailing whitespace/control is subtraction + unary negation, not a comment
         assertEquals("SELECT 1- -2 AS v;", mysql.minify("SELECT 1--2 AS v;"))
     }
+
+    @Test
+    fun compactionPreservesMariaDbExecutableCommentsAndDelimiterBoundaries() {
+        val mariaDb = SqlLanguageIntelligence(SqlDialectProfile.MARIADB)
+        val mysql = SqlLanguageIntelligence(SqlDialectProfile.MYSQL)
+        val options = SqlUglifyOptions(preserveComments = false)
+        val sql = "SELECT 2; /*M! SELECT 3 */"
+        assertEquals("SELECT 2;\n/*M! SELECT 3 */", mariaDb.uglify(sql, options))
+        assertTrue(mariaDb.minify(sql, options).contains("/*M! SELECT 3 */"))
+        assertEquals("SELECT 2;", mysql.minify(sql, options))
+
+        val custom = "DELIMITER ))\nSELECT (1) ))\nDELIMITER ;"
+        assertEquals("DELIMITER ))\nSELECT(1) ))\nDELIMITER ;", mysql.minify(custom))
+    }
 }
