@@ -113,7 +113,12 @@ object SqlStatementSplitter {
 
             val c = source[i]
             when {
-                c == '-' && i + 1 < len && source[i + 1] == '-' -> {
+                c == '-' && i + 1 < len && source[i + 1] == '-' && (
+                    !dialect.isMysqlFamily ||
+                        i + 2 >= len ||
+                        source[i + 2].isWhitespace() ||
+                        source[i + 2].isISOControl()
+                    ) -> {
                     i += 2
                     while (i < len && source[i] != '\n') i++
                 }
@@ -584,7 +589,12 @@ object SqlStatementSplitter {
                     while (i < len && sql[i] != ']') i++
                     if (i < len) i++
                 }
-                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                c == '-' && i + 1 < len && sql[i + 1] == '-' && (
+                    !dialect.isMysqlFamily ||
+                        i + 2 >= len ||
+                        sql[i + 2].isWhitespace() ||
+                        sql[i + 2].isISOControl()
+                    ) -> {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
                 }
@@ -657,7 +667,12 @@ object SqlStatementSplitter {
             val c = sql[i]
             when {
                 c.isWhitespace() -> i++
-                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                c == '-' && i + 1 < len && sql[i + 1] == '-' && (
+                    !dialect.isMysqlFamily ||
+                        i + 2 >= len ||
+                        sql[i + 2].isWhitespace() ||
+                        sql[i + 2].isISOControl()
+                    ) -> {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
                 }
@@ -687,8 +702,9 @@ object SqlStatementSplitter {
         source: CharSequence,
         cursorOffset: Int,
         dialect: SqlDialect = SqlDialect.SQLITE,
+        noBackslashEscapes: Boolean = false,
     ): SqlStatement? {
-        val statements = split(source, dialect)
+        val statements = split(source, dialect, noBackslashEscapes = noBackslashEscapes)
         if (statements.isEmpty()) return null
         val pos = cursorOffset.coerceIn(0, source.length)
 
@@ -862,7 +878,12 @@ object SqlStatementSplitter {
                     if (parenDepth > 0) parenDepth--
                     i++
                 }
-                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                c == '-' && i + 1 < len && sql[i + 1] == '-' && (
+                    !dialect.isMysqlFamily ||
+                        i + 2 >= len ||
+                        sql[i + 2].isWhitespace() ||
+                        sql[i + 2].isISOControl()
+                    ) -> {
                     i += 2
                     while (i < len && sql[i] != '\n') i++
                 }
@@ -872,7 +893,18 @@ object SqlStatementSplitter {
                 }
                 c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
                     if (dialect.isMysqlFamily && i + 2 < len && sql[i + 2] == '!') {
-                        i += 3
+                        val closeIdx = sql.indexOf("*/", i + 3)
+                        val contentEnd = if (closeIdx >= 0) closeIdx else len
+                        words.add(";" to parenDepth)
+                        words.addAll(
+                            tokenizeTopLevelWords(
+                                sql = sql.substring(i + 3, contentEnd),
+                                dialect = dialect,
+                                noBackslashEscapes = noBackslashEscapes,
+                            ),
+                        )
+                        words.add(";" to parenDepth)
+                        i = if (closeIdx >= 0) closeIdx + 2 else len
                     } else {
                         i = skipBlockComment(sql, i, nested = dialect == SqlDialect.POSTGRESQL)
                     }

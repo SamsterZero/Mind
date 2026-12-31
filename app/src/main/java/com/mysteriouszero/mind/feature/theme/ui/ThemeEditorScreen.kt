@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
+import com.mysteriouszero.mind.core.designsystem.mindFilledButtonColors
 import com.mysteriouszero.mind.feature.theme.model.ResolvedTheme
 import com.mysteriouszero.mind.feature.theme.model.ThemeColorCategory
 import com.mysteriouszero.mind.feature.theme.model.ThemeColorToken
@@ -244,6 +245,7 @@ fun ThemeEditorScreen(
                     Button(
                         enabled = canSave,
                         onClick = { onSave(draftPreset) },
+                        colors = mindFilledButtonColors(),
                         modifier = Modifier.padding(end = 8.dp),
                     ) {
                         Text("Save")
@@ -518,8 +520,10 @@ fun ThemeEditorScreen(
             title = { Text("Reset $variantLabel variant?") },
             text = { Text("This will restore all colors in the $variantLabel variant to their defaults.") },
             confirmButton = {
-                Button(onClick = {
-                    if (editingDark) {
+                Button(
+                    colors = mindFilledButtonColors(),
+                    onClick = {
+                        if (editingDark) {
                         darkVariant = ThemeVariant(resetBaseColors)
                         overriddenDark = initialOverridesFor(darkVariant)
                     } else {
@@ -545,10 +549,13 @@ fun ThemeEditorScreen(
             title = { Text("Discard unsaved changes?") },
             text = { Text("You have unsaved edits to this theme. Discard them and go back?") },
             confirmButton = {
-                Button(onClick = {
-                    showDiscardConfirm = false
-                    onCancel()
-                }) {
+                Button(
+                    colors = mindFilledButtonColors(),
+                    onClick = {
+                        showDiscardConfirm = false
+                        onCancel()
+                    },
+                ) {
                     Text("Discard")
                 }
             },
@@ -674,6 +681,7 @@ private fun ColorPickerDialog(
         confirmButton = {
             Button(
                 enabled = parsedArgb != null,
+                colors = mindFilledButtonColors(),
                 onClick = { parsedArgb?.let(onApply) },
             ) {
                 Text("Apply")

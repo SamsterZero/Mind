@@ -71,7 +71,10 @@ fun CreateIndexDialog(
     val isPhoneLayout = LocalConfiguration.current.screenWidthDp < 600
     val supportsPartialWhere = engineId != "mysql" && engineId != "mariadb"
     val validation = formState.validation
-    val previewSql = formState.previewSql(engineId)
+    val previewSql = com.mysteriouszero.mind.feature.database.domain.CreateIndexSqlBuilder.buildPreviewSql(
+        formState.toRequest().copy(ifNotExists = false),
+        engineId,
+    )
 
     Dialog(
         onDismissRequest = onDismiss,

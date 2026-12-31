@@ -1,9 +1,13 @@
 package com.mysteriouszero.mind.feature.theme
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.mysteriouszero.mind.core.designsystem.MindTheme
 import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
@@ -44,7 +48,7 @@ class ThemeUiInstrumentedTest {
         composeRule.onNodeWithText("Dark").performClick()
         assertEquals(AppearanceMode.DARK, selectedMode)
 
-        composeRule.onNodeWithText("Manage Themes").performClick()
+        composeRule.onNodeWithText("Manage Themes").performScrollTo().performClick()
         assertEquals(true, managerOpened)
     }
 
@@ -77,6 +81,7 @@ class ThemeUiInstrumentedTest {
         composeRule.onNodeWithText("Custom Themes").assertIsDisplayed()
         composeRule.onNodeWithText("Ocean Custom").assertIsDisplayed()
         composeRule.onNodeWithText("Built-in Themes").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Dracula"))
         composeRule.onNodeWithText("Dracula").assertIsDisplayed()
     }
 

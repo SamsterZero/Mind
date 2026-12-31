@@ -349,5 +349,40 @@ class SqlStatementSplitterTest {
                 SqlDialect.MYSQL,
             ),
         )
+
+        // statementAtCursor respects noBackslashEscapes for MySQL
+        val cursorSql = "SELECT 'a\\'; SELECT 2;"
+        val atCursor = SqlStatementSplitter.statementAtCursor(
+            source = cursorSql,
+            cursorOffset = cursorSql.length - 1,
+            dialect = SqlDialect.MYSQL,
+            noBackslashEscapes = true,
+        )
+        assertEquals("SELECT 2", atCursor?.sql)
+
+        // MySQL WITH ... UPDATE with '--2' (not a comment) is still detected as destructive
+        assertEquals(
+            setOf("UPDATE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "WITH c AS (SELECT 1--2 AS x) UPDATE users SET a = 1;",
+                SqlDialect.MYSQL,
+            ),
+        )
+
+        // WHERE inside a MySQL executable comment cannot satisfy an outside DELETE, while destructive ops inside are detected
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "DELETE FROM users /*! WHERE id = 1 */;",
+                SqlDialect.MYSQL,
+            ),
+        )
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "SELECT 1; /*! DELETE FROM users */",
+                SqlDialect.MYSQL,
+            ),
+        )
     }
 }

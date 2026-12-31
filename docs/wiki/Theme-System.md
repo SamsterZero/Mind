@@ -58,7 +58,7 @@ flowchart LR
 `ThemeColors` (exposed to Compose via `LocalMindColors` as `MindExtendedColors`) models 46 strongly typed color tokens across six categories:
 
 - **Application**: `background`, `surface`, `primary`, `secondary`, `accent`, `onBackground`, `onSurface`, `outline`
-- **Navigation & Components**: `toolbar`, `sidebar`, `navigationSelected`, `card`, `dialog`, `button`, `onButton`
+- **Navigation & Components**: `toolbar`, `sidebar`, `navigationSelected`, `card`, `dialog`, `button`, `onButton` (applied to filled buttons via `mindFilledButtonColors()`, keeping `primary` for primary-colored content)
 - **SQL Editor**: `editorBackground`, `editorForeground`, `cursor`, `selection`, `currentLine`, `lineNumbers`, `keyword`, `string`, `number`, `comment`, `function`, `type`, `operator`, `parameter`, `punctuation`, `errorDiagnostic`, `warningDiagnostic`
 - **Data Browser**: `tableHeader`, `tableRow`, `alternateTableRow`, `selectedRow`, `nullValue`
 - **ER Diagram**: `entityBackground`, `entityHeader`, `entityBorder`, `relationshipLine`, `relationshipLabel`
