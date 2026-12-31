@@ -248,9 +248,9 @@ class SqlStatementSplitterTest {
 
         // MySQL backslash-escaped double-quoted string must not leak WHERE
         assertEquals(
-            setOf("DELETE without WHERE"),
+            setOf("DELETE without WHERE", "UPDATE without WHERE"),
             SqlStatementSplitter.findDestructiveReasons(
-                """DELETE FROM users; -- ignore\nUPDATE users SET a = "x\" WHERE 1=1";""",
+                "DELETE FROM users; -- ignore\nUPDATE users SET a = \"x\\\" WHERE 1=1\";",
                 SqlDialect.MYSQL,
             ),
         )
@@ -267,6 +267,33 @@ class SqlStatementSplitterTest {
             emptySet<String>(),
             SqlStatementSplitter.findDestructiveReasons(
                 "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2;",
+                SqlDialect.MYSQL,
+            ),
+        )
+
+        // PostgreSQL $name parameter does not crash or emit keyword false positives
+        assertEquals(
+            emptySet<String>(),
+            SqlStatementSplitter.findDestructiveReasons(
+                "SELECT * FROM users WHERE id = \$user_id; INSERT INTO t (a) VALUES (\$delete);",
+                SqlDialect.POSTGRESQL,
+            ),
+        )
+
+        // Nested PostgreSQL block comment ignores inner SQL
+        assertEquals(
+            emptySet<String>(),
+            SqlStatementSplitter.findDestructiveReasons(
+                "/* outer /* inner */ DELETE FROM users; */ SELECT 1;",
+                SqlDialect.POSTGRESQL,
+            ),
+        )
+
+        // KEY inside a closed CTE must not suppress outer UPDATE without WHERE
+        assertEquals(
+            setOf("UPDATE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                "WITH c AS (SELECT 1 AS key) UPDATE users SET a = 1;",
                 SqlDialect.MYSQL,
             ),
         )

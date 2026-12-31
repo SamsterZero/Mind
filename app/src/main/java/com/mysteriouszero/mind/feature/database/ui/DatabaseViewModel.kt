@@ -162,9 +162,10 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             val mirror = mirrorFileForUri(uri)
+            (activeExecutor as? SqliteExecutor)?.closeDatabase()
             withContext(Dispatchers.IO) {
                 if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
-                if (mirror.exists()) mirror.delete()
+                deleteSqliteFileAndSidecars(mirror)
             }
             activeDocumentUri = uri
             ensureSqliteExecutor()
@@ -190,9 +191,11 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             val mirror = mirrorFileForUri(uri)
+            (activeExecutor as? SqliteExecutor)?.closeDatabase()
             val copyResult = withContext(Dispatchers.IO) {
                 runCatching {
                     if (!mirrorsDir.exists()) mirrorsDir.mkdirs()
+                    deleteSqliteFileAndSidecars(mirror)
                     resolver.openInputStream(uri)?.use { input ->
                         mirror.outputStream().use { output ->
                             input.copyTo(output)
@@ -374,6 +377,14 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
             lastOpenedMillis = System.currentTimeMillis(),
         )
         _recentConnections.value = recentConnectionsRepo.record(entry)
+    }
+
+    private fun deleteSqliteFileAndSidecars(file: File) {
+        if (file.exists()) file.delete()
+        val wal = File("${file.path}-wal")
+        if (wal.exists()) wal.delete()
+        val shm = File("${file.path}-shm")
+        if (shm.exists()) shm.delete()
     }
 
     private fun mirrorFileForUri(uri: Uri): File {

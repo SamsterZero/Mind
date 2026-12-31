@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
+import com.mysteriouszero.mind.feature.database.domain.SqlDialect
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -358,8 +359,8 @@ private fun HistoryItemRow(
     val timeLabel = remember(entry.executedAtMillis) {
         formatHistoryTime(entry.executedAtMillis)
     }
-    val previewSql = remember(entry.sql) {
-        formatSqlPreview(entry.sql)
+    val previewSql = remember(entry.sql, entry.engineId) {
+        formatSqlPreview(entry.sql, entry.engineId)
     }
     val cleanedSummary = remember(entry.summaryText, entry.succeeded) {
         if (entry.succeeded) entry.summaryText else cleanHistoryErrorText(entry.summaryText)
@@ -481,7 +482,9 @@ private fun SavedQueryItemRow(
                 }
             }
         }
-        val previewSql = remember(item.sql) { formatSqlPreview(item.sql) }
+        val previewSql = remember(item.sql, item.engineId) {
+            formatSqlPreview(item.sql, item.engineId)
+        }
         Text(
             text = previewSql,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -521,7 +524,9 @@ internal fun formatHistoryTime(
 internal fun cleanHistoryErrorText(summary: String): String =
     summary.replace(sqliteErrorCodeRegex, ": ").trim().trimStart(':').trim()
 
-internal fun formatSqlPreview(sql: String): String {
+internal fun formatSqlPreview(sql: String, engineId: String = "sqlite"): String {
+    val dialect = SqlDialect.fromEngineId(engineId)
+    val supportsNestedBlockComments = dialect == SqlDialect.POSTGRESQL
     val normalized = buildString(sql.length) {
         var i = 0
         val len = sql.length
@@ -533,18 +538,52 @@ internal fun formatSqlPreview(sql: String): String {
                     if (isNotEmpty()) pendingSpace = true
                     i++
                 }
-                c == '\'' || c == '"' || c == '`' -> {
+                dialect == SqlDialect.POSTGRESQL && (c == 'E' || c == 'e') && i + 1 < len && sql[i + 1] == '\'' -> {
+                    if (pendingSpace) {
+                        append(' ')
+                        pendingSpace = false
+                    }
+                    append(c)
+                    append(sql[i + 1])
+                    i += 2
+                    while (i < len) {
+                        val sc = sql[i]
+                        if (sc == '\\' && i + 1 < len) {
+                            append(sc)
+                            append(sql[i + 1])
+                            i += 2
+                        } else if (sc == '\'') {
+                            append(sc)
+                            if (i + 1 < len && sql[i + 1] == '\'') {
+                                append(sql[i + 1])
+                                i += 2
+                            } else {
+                                i++
+                                break
+                            }
+                        } else {
+                            append(sc)
+                            i++
+                        }
+                    }
+                }
+                c == '\'' || c == '"' || (c == '`' && dialect != SqlDialect.POSTGRESQL) -> {
                     if (pendingSpace) {
                         append(' ')
                         pendingSpace = false
                     }
                     val quote = c
+                    val allowBackslash = dialect.isMysqlFamily && (c == '\'' || c == '"')
                     append(c)
                     i++
                     while (i < len) {
                         val sc = sql[i]
-                        append(sc)
-                        if (sc == quote) {
+                        if (allowBackslash && sc == '\\' && i + 1 < len) {
+                            append(sc)
+                            append(sql[i + 1])
+                            i += 2
+                        } else if (sc == quote) {
+                            append(sc)
                             if (i + 1 < len && sql[i + 1] == quote) {
                                 append(sql[i + 1])
                                 i += 2
@@ -553,11 +592,12 @@ internal fun formatSqlPreview(sql: String): String {
                                 break
                             }
                         } else {
+                            append(sc)
                             i++
                         }
                     }
                 }
-                c == '[' -> {
+                c == '[' && dialect == SqlDialect.SQLITE -> {
                     if (pendingSpace) {
                         append(' ')
                         pendingSpace = false
@@ -571,7 +611,7 @@ internal fun formatSqlPreview(sql: String): String {
                         if (bc == ']') break
                     }
                 }
-                c == '$' -> {
+                c == '$' && dialect == SqlDialect.POSTGRESQL -> {
                     val tag = matchDollarTagPreview(sql, i)
                     if (tag != null) {
                         if (pendingSpace) {
@@ -596,11 +636,35 @@ internal fun formatSqlPreview(sql: String): String {
                     while (i < len && sql[i] != '\n') i++
                     if (isNotEmpty()) pendingSpace = true
                 }
-                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
-                    i += 2
-                    while (i + 1 < len && !(sql[i] == '*' && sql[i + 1] == '/')) i++
-                    i = if (i + 1 < len) i + 2 else len
+                dialect.isMysqlFamily && c == '#' -> {
+                    i++
+                    while (i < len && sql[i] != '\n') i++
                     if (isNotEmpty()) pendingSpace = true
+                }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    if (dialect.isMysqlFamily && i + 2 < len && sql[i + 2] == '!') {
+                        if (pendingSpace) {
+                            append(' ')
+                            pendingSpace = false
+                        }
+                        append("/*!")
+                        i += 3
+                    } else {
+                        i += 2
+                        var depth = 1
+                        while (i < len && depth > 0) {
+                            if (supportsNestedBlockComments && sql[i] == '/' && i + 1 < len && sql[i + 1] == '*') {
+                                depth++
+                                i += 2
+                            } else if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
+                                depth--
+                                i += 2
+                            } else {
+                                i++
+                            }
+                        }
+                        if (isNotEmpty()) pendingSpace = true
+                    }
                 }
                 else -> {
                     if (pendingSpace) {

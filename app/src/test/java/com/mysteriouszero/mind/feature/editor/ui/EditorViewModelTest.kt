@@ -3,6 +3,7 @@ package com.mysteriouszero.mind.feature.editor.ui
 import androidx.compose.ui.text.TextRange
 import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
+import java.io.File
 import java.nio.file.Files
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -386,6 +387,45 @@ class EditorViewModelTest {
             assertEquals(largeScript.length, state.text.length)
             assertEquals(largeScript, state.text.toString())
             assertEquals(true, session.tabs.value.first().isDirty)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `early beautify update does not discard saved uglify preserveComments during restore`() {
+        val tempDir = Files.createTempDirectory("mind-fmt-race").toFile()
+        val ioDispatcher = PausedDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        try {
+            val draftRepo = DocumentDraftRepository(tempDir, ioDispatcher = ioDispatcher)
+            val fmtStore = com.mysteriouszero.mind.feature.editor.data.SqlFormattingPreferencesStore(
+                File(tempDir, "fmt.json"),
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+            kotlinx.coroutines.runBlocking {
+                fmtStore.save(
+                    com.mysteriouszero.mind.feature.editor.data.SqlFormattingSettings(
+                        beautify = com.mysteriouszero.mind.editor.core.SqlBeautifyOptions(tabSize = 4),
+                        uglify = com.mysteriouszero.mind.editor.core.SqlUglifyOptions(preserveComments = false),
+                    ),
+                )
+            }
+
+            val session = EditorSession(
+                draftRepository = draftRepo,
+                formattingPreferencesStore = fmtStore,
+                defaultDispatcher = ioDispatcher,
+                ioDispatcher = ioDispatcher,
+                scope = scope,
+            )
+            // Update only beautifyOptions before restoreDraftAndPreferences() runs
+            session.updateBeautifyOptions(com.mysteriouszero.mind.editor.core.SqlBeautifyOptions(tabSize = 2))
+            ioDispatcher.runAll()
+
+            assertEquals(2, session.beautifyOptions.value.tabSize)
+            assertEquals(false, session.uglifyOptions.value.preserveComments)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()

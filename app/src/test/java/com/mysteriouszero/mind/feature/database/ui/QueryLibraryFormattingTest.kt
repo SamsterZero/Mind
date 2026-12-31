@@ -53,10 +53,22 @@ class QueryLibraryFormattingTest {
 
     @Test
     fun `formatSqlPreview preserves bracket identifiers dollar quotes and inner string whitespace`() {
-        val sql = "SELECT  [my--col],  'a   b',  \$\$x  -- kept\$\$  FROM tbl;"
+        val sqliteSql = "SELECT  [my--col],  'a   b'  FROM tbl;"
         assertEquals(
-            "SELECT [my--col], 'a   b', \$\$x  -- kept\$\$ FROM tbl;",
-            formatSqlPreview(sql),
+            "SELECT [my--col], 'a   b' FROM tbl;",
+            formatSqlPreview(sqliteSql, "sqlite"),
+        )
+        assertEquals(
+            "SELECT 'a   b', \$\$x  -- kept\$\$ FROM tbl;",
+            formatSqlPreview("SELECT  'a   b',  \$\$x  -- kept\$\$  FROM tbl;", "postgres"),
+        )
+        assertEquals(
+            "SELECT E'it\\'s -- ok' FROM t;",
+            formatSqlPreview("SELECT  E'it\\'s -- ok' /* a /* b */ c */ FROM t;", "postgres"),
+        )
+        assertEquals(
+            "SELECT 'a\\'b -- c', \"x\\\"y # z\" FROM t;",
+            formatSqlPreview("SELECT 'a\\'b -- c', \"x\\\"y # z\" # comment\nFROM t;", "mysql"),
         )
     }
 }

@@ -31,7 +31,7 @@ class CreateIndexDialogInstrumentedTest {
     )
 
     @Test
-    fun `column selection auto names orders badges updates preview and submits request`() {
+    fun columnSelectionAutoNamesOrdersBadgesUpdatesPreviewAndSubmitsRequest() {
         var submitted: CreateIndexRequest? = null
         composeRule.setContent {
             MindTheme {
@@ -79,7 +79,7 @@ class CreateIndexDialogInstrumentedTest {
     }
 
     @Test
-    fun `manual index name override stops auto overwrite and reset restores auto name`() {
+    fun manualIndexNameOverrideStopsAutoOverwriteAndResetRestoresAutoName() {
         composeRule.setContent {
             MindTheme {
                 CreateIndexDialog(
@@ -104,7 +104,7 @@ class CreateIndexDialogInstrumentedTest {
     }
 
     @Test
-    fun `renders full-screen phone layout and centered tablet layout`() {
+    fun rendersFullScreenPhoneLayoutAndCenteredTabletLayout() {
         composeRule.setContent {
             val baseConfig = LocalConfiguration.current
             val tabletConfig = Configuration(baseConfig).apply { screenWidthDp = 840 }

@@ -117,7 +117,7 @@ object SqlStatementSplitter {
                     while (i < len && source[i] != '\n') i++
                 }
                 c == '/' && i + 1 < len && source[i + 1] == '*' -> {
-                    i = skipBlockComment(source, i)
+                    i = skipBlockComment(source, i, nested = dialect == SqlDialect.POSTGRESQL)
                 }
                 dialect == SqlDialect.POSTGRESQL && (c == 'E' || c == 'e') && i + 1 < len && source[i + 1] == '\'' -> {
                     i = skipQuoted(source, i + 1, '\'', allowBackslashEscape = true)
@@ -254,16 +254,22 @@ object SqlStatementSplitter {
         return len
     }
 
-    private fun skipBlockComment(source: CharSequence, start: Int): Int {
+    private fun skipBlockComment(source: CharSequence, start: Int, nested: Boolean = false): Int {
         val len = source.length
         var i = start + 2
-        while (i < len) {
-            if (source[i] == '*' && i + 1 < len && source[i + 1] == '/') {
-                return i + 2
+        var depth = 1
+        while (i < len && depth > 0) {
+            if (nested && source[i] == '/' && i + 1 < len && source[i + 1] == '*') {
+                depth++
+                i += 2
+            } else if (source[i] == '*' && i + 1 < len && source[i + 1] == '/') {
+                depth--
+                i += 2
+            } else {
+                i++
             }
-            i++
         }
-        return len
+        return i
     }
 
     private fun startsWithCreateTrigger(source: CharSequence, createStart: Int): Boolean {
@@ -482,7 +488,7 @@ object SqlStatementSplitter {
                     out.append(sql, start, i)
                 }
                 c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
-                    val end = skipBlockComment(sql, i)
+                    val end = skipBlockComment(sql, i, nested = dialect == SqlDialect.POSTGRESQL)
                     out.append(sql, i, end)
                     i = end
                 }
@@ -582,7 +588,7 @@ object SqlStatementSplitter {
                     while (i < len && sql[i] != '\n') i++
                 }
                 c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
-                    i = skipBlockComment(sql, i)
+                    i = skipBlockComment(sql, i, nested = dialect == SqlDialect.POSTGRESQL)
                 }
                 c == ':' && i + 1 < len && sql[i + 1] == ':' -> {
                     i += 2
@@ -659,7 +665,7 @@ object SqlStatementSplitter {
                     if (dialect.isMysqlFamily && i + 2 < len && sql[i + 2] == '!') {
                         return false
                     }
-                    i = skipBlockComment(sql, i)
+                    i = skipBlockComment(sql, i, nested = dialect == SqlDialect.POSTGRESQL)
                 }
                 else -> return false
             }
@@ -732,8 +738,9 @@ object SqlStatementSplitter {
             val words = tokenizeTopLevelWords(stmt.sql, dialect)
             if (words.isEmpty()) continue
             val activeBodies = HashMap<Int, BodyState>()
+            val prevWordByDepth = HashMap<Int, String>()
+            val prevPrevWordByDepth = HashMap<Int, String>()
             var prevDepth = 0
-            var prevWord: String? = null
 
             fun flushDepthAbove(targetDepth: Int) {
                 val closed = activeBodies.keys.filter { it > targetDepth }
@@ -743,6 +750,8 @@ object SqlStatementSplitter {
                         reasons.add("${body.kind} without WHERE")
                     }
                 }
+                prevWordByDepth.keys.removeAll { it > targetDepth }
+                prevPrevWordByDepth.keys.removeAll { it > targetDepth }
             }
 
             for ((word, parenDepth) in words) {
@@ -750,11 +759,25 @@ object SqlStatementSplitter {
                     flushDepthAbove(parenDepth)
                 }
                 prevDepth = parenDepth
+                val prevInBody = prevWordByDepth[parenDepth]
+                val prevPrevInBody = prevPrevWordByDepth[parenDepth]
                 when (word) {
                     "DROP" -> reasons.add("DROP")
                     "TRUNCATE" -> reasons.add("TRUNCATE")
-                    "DELETE", "UPDATE" -> {
-                        if (prevWord != "ON" && prevWord != "DO" && prevWord != "FOR" && prevWord != "KEY") {
+                    "DELETE" -> {
+                        if (prevInBody != "ON") {
+                            val previous = activeBodies.put(parenDepth, BodyState(word))
+                            if (previous != null && !previous.hasWhere) {
+                                reasons.add("${previous.kind} without WHERE")
+                            }
+                        }
+                    }
+                    "UPDATE" -> {
+                        val isQualifier = prevInBody == "ON" ||
+                            prevInBody == "DO" ||
+                            prevInBody == "FOR" ||
+                            (prevInBody == "KEY" && prevPrevInBody == "DUPLICATE")
+                        if (!isQualifier) {
                             val previous = activeBodies.put(parenDepth, BodyState(word))
                             if (previous != null && !previous.hasWhere) {
                                 reasons.add("${previous.kind} without WHERE")
@@ -765,7 +788,10 @@ object SqlStatementSplitter {
                         activeBodies[parenDepth]?.hasWhere = true
                     }
                 }
-                prevWord = word
+                if (prevInBody != null) {
+                    prevPrevWordByDepth[parenDepth] = prevInBody
+                }
+                prevWordByDepth[parenDepth] = word
             }
             for (body in activeBodies.values) {
                 if (!body.hasWhere) {
@@ -808,7 +834,7 @@ object SqlStatementSplitter {
                     if (dialect.isMysqlFamily && i + 2 < len && sql[i + 2] == '!') {
                         i += 3
                     } else {
-                        i = skipBlockComment(sql, i)
+                        i = skipBlockComment(sql, i, nested = dialect == SqlDialect.POSTGRESQL)
                     }
                 }
                 c == '\'' || c == '"' || (c == '`' && dialect != SqlDialect.POSTGRESQL) -> {
@@ -827,7 +853,14 @@ object SqlStatementSplitter {
                 }
                 dialect == SqlDialect.POSTGRESQL && c == '$' -> {
                     val tagEnd = matchDollarTag(sql, i)
-                    i = if (tagEnd != -1) skipDollarQuoted(sql, i, tagEnd) else i + 1
+                    if (tagEnd != -1) {
+                        i = skipDollarQuoted(sql, i, tagEnd)
+                    } else {
+                        i++
+                        if (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) {
+                            while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                        }
+                    }
                 }
                 (c == ':' || c == '@' || (c == '$' && dialect == SqlDialect.SQLITE)) &&
                     !(c == ':' && i + 1 < len && sql[i + 1] == ':') &&

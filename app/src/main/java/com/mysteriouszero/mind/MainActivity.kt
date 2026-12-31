@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = settingsRoute != SettingsRoute.NONE) {
                 when (settingsRoute) {
                     SettingsRoute.THEME_EDITOR -> {
+                        pendingOpGeneration++
                         editingDraft = null
                         settingsRoute = SettingsRoute.THEME_MANAGER
                     }

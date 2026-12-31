@@ -5,6 +5,7 @@ data class SqlDialectProfile(
     val keywords: Set<String>,
     val functions: Set<String>,
     val supportsBracketIdentifiers: Boolean = true,
+    val allowBackslashEscapes: Boolean = false,
 ) {
     companion object {
         val SQLITE = SqlDialectProfile(
@@ -72,6 +73,7 @@ data class SqlDialectProfile(
         val MYSQL = SqlDialectProfile(
             id = "mysql",
             supportsBracketIdentifiers = false,
+            allowBackslashEscapes = true,
             keywords = setOf(
                 "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL",
                 "AS", "DISTINCT", "ORDER", "BY", "ASC", "DESC", "GROUP", "HAVING",
@@ -848,6 +850,7 @@ class SqlLanguageIntelligence(
         val tokens = tokenizeForFormatting(raw)
         if (tokens.isEmpty()) return ""
 
+        val isMysqlFamily = dialect.id == "mysql" || dialect.id == "mariadb"
         val sb = StringBuilder(raw.length)
         var prevEmitted: FormatToken? = null
 
@@ -865,7 +868,7 @@ class SqlLanguageIntelligence(
                         .replace("/*", "/ *")
                         .replace("*/", "* /")
                     val blockText = if (safeBody.isEmpty()) "/**/" else "/* $safeBody */"
-                    val blockToken = FormatToken(FormatTokenType.BLOCK_COMMENT, blockText)
+                    val blockToken = FormatToken(FormatTokenType.BLOCK_COMMENT, blockText, tok.precededByNewline)
                     if (sb.isNotEmpty() && !sb.endsWith('\n') && needsSeparatorBetween(prevEmitted, blockToken)) {
                         sb.append(' ')
                     }
@@ -873,7 +876,8 @@ class SqlLanguageIntelligence(
                     prevEmitted = blockToken
                 }
                 FormatTokenType.BLOCK_COMMENT -> {
-                    if (!options.preserveComments) continue
+                    val isMysqlExecutable = isMysqlFamily && tok.text.startsWith("/*!")
+                    if (!options.preserveComments && !isMysqlExecutable) continue
                     if (sb.isNotEmpty() && !sb.endsWith('\n') && needsSeparatorBetween(prevEmitted, tok)) {
                         sb.append(' ')
                     }
@@ -881,8 +885,17 @@ class SqlLanguageIntelligence(
                     prevEmitted = tok
                 }
                 else -> {
-                    if (sb.isNotEmpty() && !sb.endsWith('\n') && needsSeparatorBetween(prevEmitted, tok)) {
-                        sb.append(' ')
+                    if (sb.isNotEmpty() && !sb.endsWith('\n')) {
+                        val needsStringConcatNewline = prevEmitted?.type == FormatTokenType.STRING &&
+                            tok.type == FormatTokenType.STRING &&
+                            tok.precededByNewline &&
+                            isStringLiteralToken(prevEmitted.text) &&
+                            isStringLiteralToken(tok.text)
+                        if (needsStringConcatNewline) {
+                            sb.append('\n')
+                        } else if (needsSeparatorBetween(prevEmitted, tok)) {
+                            sb.append(' ')
+                        }
                     }
                     sb.append(tok.text)
                     prevEmitted = tok
@@ -958,9 +971,21 @@ class SqlLanguageIntelligence(
         }
     }
 
+    private fun isStringLiteralToken(text: String): Boolean =
+        text.startsWith("'") || text.startsWith("E'") || text.startsWith("e'") || text.startsWith("$")
+
     private fun needsSeparatorBetween(prev: FormatToken?, next: FormatToken): Boolean {
         if (prev == null) return false
         if (prev.type == FormatTokenType.PUNCTUATION && next.type == FormatTokenType.PUNCTUATION) {
+            val a = prev.text
+            val b = next.text
+            if (a == "-" && b == "-") return true
+            if (a == "/" && b == "*") return true
+            if (a == "*" && b == "/") return true
+            val opChars = "-+/*=<>!:|&^%"
+            if (a.isNotEmpty() && b.isNotEmpty() && a.last() in opChars && b.first() in opChars) {
+                return true
+            }
             return false
         }
         if (prev.type == FormatTokenType.PUNCTUATION || next.type == FormatTokenType.PUNCTUATION) {
@@ -1010,6 +1035,7 @@ class SqlLanguageIntelligence(
     private data class FormatToken(
         val type: FormatTokenType,
         val text: String,
+        val precededByNewline: Boolean = false,
     )
 
     private fun tokenizeForFormatting(input: String): List<FormatToken> {
@@ -1018,21 +1044,27 @@ class SqlLanguageIntelligence(
         val supportsNestedBlockComments = dialect.id == SqlDialectProfile.POSTGRESQL.id
         var i = 0
         val len = input.length
+        var sawNewline = false
         while (i < len) {
             val ch = input[i]
             when {
-                ch.isWhitespace() -> i++
+                ch.isWhitespace() -> {
+                    if (ch == '\n') sawNewline = true
+                    i++
+                }
                 ch == '-' && i + 1 < len && input[i + 1] == '-' -> {
                     val start = i
                     i += 2
                     while (i < len && input[i] != '\n') i++
-                    tokens.add(FormatToken(FormatTokenType.LINE_COMMENT, input.substring(start, i)))
+                    tokens.add(FormatToken(FormatTokenType.LINE_COMMENT, input.substring(start, i), sawNewline))
+                    sawNewline = false
                 }
                 isMysqlFamily && ch == '#' -> {
                     val start = i
                     i++
                     while (i < len && input[i] != '\n') i++
-                    tokens.add(FormatToken(FormatTokenType.LINE_COMMENT, input.substring(start, i)))
+                    tokens.add(FormatToken(FormatTokenType.LINE_COMMENT, input.substring(start, i), sawNewline))
+                    sawNewline = false
                 }
                 ch == '/' && i + 1 < len && input[i + 1] == '*' -> {
                     val start = i
@@ -1049,7 +1081,8 @@ class SqlLanguageIntelligence(
                             i++
                         }
                     }
-                    tokens.add(FormatToken(FormatTokenType.BLOCK_COMMENT, input.substring(start, i)))
+                    tokens.add(FormatToken(FormatTokenType.BLOCK_COMMENT, input.substring(start, i), sawNewline))
+                    sawNewline = false
                 }
                 ch == '$' -> {
                     val tag = matchDollarTagForFormat(input, i)
@@ -1057,11 +1090,12 @@ class SqlLanguageIntelligence(
                         val start = i
                         val closeIdx = input.indexOf(tag, i + tag.length)
                         i = if (closeIdx >= 0) closeIdx + tag.length else len
-                        tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i)))
+                        tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i), sawNewline))
                     } else {
-                        tokens.add(FormatToken(FormatTokenType.PUNCTUATION, ch.toString()))
+                        tokens.add(FormatToken(FormatTokenType.PUNCTUATION, ch.toString(), sawNewline))
                         i++
                     }
+                    sawNewline = false
                 }
                 dialect.id == SqlDialectProfile.POSTGRESQL.id && (ch == 'E' || ch == 'e') && i + 1 < len && input[i + 1] == '\'' -> {
                     val start = i
@@ -1080,12 +1114,13 @@ class SqlLanguageIntelligence(
                             i++
                         }
                     }
-                    tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i)))
+                    tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i), sawNewline))
+                    sawNewline = false
                 }
                 ch == '\'' || ch == '"' || ch == '`' -> {
                     val start = i
                     val quote = ch
-                    val allowBackslash = isMysqlFamily && (ch == '\'' || ch == '"')
+                    val allowBackslash = dialect.allowBackslashEscapes && (ch == '\'' || ch == '"')
                     i++
                     while (i < len) {
                         if (allowBackslash && input[i] == '\\' && i + 1 < len) {
@@ -1101,7 +1136,8 @@ class SqlLanguageIntelligence(
                             i++
                         }
                     }
-                    tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i)))
+                    tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i), sawNewline))
+                    sawNewline = false
                 }
                 dialect.supportsBracketIdentifiers && ch == '[' -> {
                     val start = i

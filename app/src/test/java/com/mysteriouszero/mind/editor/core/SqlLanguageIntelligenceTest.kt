@@ -297,4 +297,29 @@ class SqlLanguageIntelligenceTest {
         assertNotNull(unmatched)
         assertFalse(unmatched!!.isMatched)
     }
+
+    @Test
+    fun `minify preserves operator boundaries executable comments string newlines and dialect escapes`() {
+        // Consecutive minus signs must not merge into a '--' comment opener
+        assertEquals("SELECT 1- -2;", intel.minify("SELECT 1 - -2;"))
+
+        // MySQL/MariaDB executable comments /*! ... */ are preserved even when preserveComments=false
+        val mysql = SqlLanguageIntelligence(SqlDialectProfile.MYSQL)
+        val mysqlOut = mysql.minify("SELECT /* drop */ /*!40101 SQL_NO_CACHE */ 1;", SqlUglifyOptions(preserveComments = false))
+        assertTrue(mysqlOut.contains("/*!40101 SQL_NO_CACHE */"))
+        assertFalse(mysqlOut.contains("drop"))
+
+        // MySQL NO_BACKSLASH_ESCAPES mode does not treat '\' as escaping quotes
+        val noBackslashMysql = SqlLanguageIntelligence(SqlDialectProfile.MYSQL.copy(allowBackslashEscapes = false))
+        val noBackslashOut = noBackslashMysql.beautify("select 'abc\\' from t;", SqlBeautifyOptions())
+        assertTrue(noBackslashOut.contains("'abc\\'"))
+        assertTrue(noBackslashOut.contains("FROM t;"))
+
+        // PostgreSQL adjacent string literals separated by newline preserve the newline
+        val pg = SqlLanguageIntelligence(SqlDialectProfile.POSTGRESQL)
+        assertEquals("SELECT 'foo'\n'bar';", pg.uglify("SELECT 'foo'\n'bar';"))
+
+        // SQLite terminates block comments at the first '*/' (no nesting)
+        assertEquals("SELECT 1;", intel.minify("/* /* */ SELECT 1;", SqlUglifyOptions(preserveComments = false)))
+    }
 }

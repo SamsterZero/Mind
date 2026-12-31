@@ -83,6 +83,14 @@ class SqliteExecutor(
     private val _activeConnection = MutableStateFlow<DatabaseConnectionInfo?>(null)
     override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _activeConnection.asStateFlow()
 
+    suspend fun closeDatabase() = withContext(ioDispatcher) {
+        dbMutex.withLock {
+            database?.close()
+            database = null
+            _activeConnection.value = null
+        }
+    }
+
     override suspend fun openOrCreateDatabase(file: File): DatabaseConnectionInfo =
         openOrCreateDatabase(file, displayNameOverride = null)
 
