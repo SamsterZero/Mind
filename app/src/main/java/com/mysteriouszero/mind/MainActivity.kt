@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
             var settingsRoute by rememberSaveable { mutableStateOf(SettingsRoute.NONE) }
             var editingDraft by rememberSaveable(stateSaver = themePresetSaver) { mutableStateOf(null) }
             var pendingExportPreset by rememberSaveable(stateSaver = themePresetSaver) { mutableStateOf(null) }
+            var pendingOpGeneration by remember { mutableIntStateOf(0) }
             val isSettingsOpen = settingsRoute != SettingsRoute.NONE
             val focusManager = LocalFocusManager.current
             val keyboardController = LocalSoftwareKeyboardController.current
@@ -253,9 +255,12 @@ class MainActivity : ComponentActivity() {
                                         settingsRoute = SettingsRoute.THEME_EDITOR
                                     },
                                     onDuplicateTheme = { source ->
+                                        val opGen = ++pendingOpGeneration
                                         themeViewModel.duplicatePreset(source) { copy ->
-                                            editingDraft = copy
-                                            settingsRoute = SettingsRoute.THEME_EDITOR
+                                            if (opGen == pendingOpGeneration && settingsRoute == SettingsRoute.THEME_MANAGER) {
+                                                editingDraft = copy
+                                                settingsRoute = SettingsRoute.THEME_EDITOR
+                                            }
                                         }
                                     },
                                     onDeleteTheme = themeViewModel::deleteCustomTheme,
@@ -267,7 +272,10 @@ class MainActivity : ComponentActivity() {
                                         val fileSlug = preset.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")
                                         exportThemeLauncher.launch("${fileSlug}_theme.json")
                                     },
-                                    onBack = { settingsRoute = SettingsRoute.SETTINGS },
+                                    onBack = {
+                                        pendingOpGeneration++
+                                        settingsRoute = SettingsRoute.SETTINGS
+                                    },
                                 )
                             }
                             SettingsRoute.THEME_EDITOR -> {
@@ -275,13 +283,19 @@ class MainActivity : ComponentActivity() {
                                 if (draft != null) {
                                     ThemeEditorScreen(
                                         initialPreset = draft,
+                                        feedbackMessage = feedbackMessage,
+                                        onClearFeedback = themeViewModel::clearFeedback,
                                         onSave = { updated ->
+                                            val opGen = ++pendingOpGeneration
                                             themeViewModel.saveCustomTheme(updated, selectAfterSave = true) {
-                                                editingDraft = null
-                                                settingsRoute = SettingsRoute.THEME_MANAGER
+                                                if (opGen == pendingOpGeneration && settingsRoute == SettingsRoute.THEME_EDITOR) {
+                                                    editingDraft = null
+                                                    settingsRoute = SettingsRoute.THEME_MANAGER
+                                                }
                                             }
                                         },
                                         onCancel = {
+                                            pendingOpGeneration++
                                             editingDraft = null
                                             settingsRoute = SettingsRoute.THEME_MANAGER
                                         },

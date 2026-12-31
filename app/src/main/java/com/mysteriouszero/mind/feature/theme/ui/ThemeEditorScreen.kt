@@ -39,6 +39,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.mysteriouszero.mind.core.designsystem.LiquidGlassTopAppBar
@@ -46,6 +48,7 @@ import com.mysteriouszero.mind.core.designsystem.liquidGlassBackdropSource
 import com.mysteriouszero.mind.core.designsystem.rememberLiquidGlassBackdropState
 import com.mysteriouszero.mind.core.designsystem.MindSegmentedPillSelector
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,9 +102,18 @@ private fun initialOverridesFor(variant: ThemeVariant?): Set<ThemeColorToken> {
 @Composable
 fun ThemeEditorScreen(
     initialPreset: ThemePreset,
+    feedbackMessage: String? = null,
+    onClearFeedback: () -> Unit = {},
     onSave: (ThemePreset) -> Unit,
     onCancel: () -> Unit,
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(feedbackMessage) {
+        if (!feedbackMessage.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(feedbackMessage)
+            onClearFeedback()
+        }
+    }
     val variantSaver = remember {
         Saver<ThemeVariant?, String>(
             save = { variant ->
@@ -215,6 +227,7 @@ fun ThemeEditorScreen(
 
     Scaffold(
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.exclude(WindowInsets.navigationBars),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             LiquidGlassTopAppBar(
                 backdropState = backdropState,
@@ -568,11 +581,11 @@ private fun ColorPickerDialog(
     var hexText by remember(initialArgb) { mutableStateOf(ThemeColors.formatHexColor(initialArgb)) }
 
     fun syncHexFromRgb() {
-        val a = (initialArgb ushr 24) and 0xFFL
+        val currentAlpha = ((ThemeColors.parseHexColor(hexText) ?: initialArgb) ushr 24) and 0xFFL
         val r = (redState.value * 255f).roundToInt().coerceIn(0, 255)
         val g = (greenState.value * 255f).roundToInt().coerceIn(0, 255)
         val b = (blueState.value * 255f).roundToInt().coerceIn(0, 255)
-        val argb = (a shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
+        val argb = (currentAlpha shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
         hexText = ThemeColors.formatHexColor(argb)
     }
 
