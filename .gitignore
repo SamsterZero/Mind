@@ -8,6 +8,7 @@ build/
 .cxx
 
 # IDE & OS
+/.vscode/*
 *.iml
 /.idea/*
 /.idea/caches
