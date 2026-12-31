@@ -142,6 +142,9 @@ fun ThemeEditorScreen(
     }
 
     var name by rememberSaveable(initialPreset.id) { mutableStateOf(initialPreset.name) }
+    val baselineDescription = rememberSaveable(initialPreset.id) {
+        initialPreset.description.orEmpty().trim().take(com.mysteriouszero.mind.feature.theme.engine.ThemeValidator.MAX_DESCRIPTION_LENGTH)
+    }
     var description by rememberSaveable(initialPreset.id) { mutableStateOf(initialPreset.description.orEmpty()) }
     var lightVariant by rememberSaveable(initialPreset.id, stateSaver = variantSaver) {
         mutableStateOf(initialPreset.light)
@@ -182,7 +185,7 @@ fun ThemeEditorScreen(
     )
 
     val hasUnsavedChanges = name.trim() != initialPreset.name.trim() ||
-        description.trim() != initialPreset.description.orEmpty().trim() ||
+        description.trim() != baselineDescription ||
         lightVariant != initialPreset.light ||
         darkVariant != initialPreset.dark
 

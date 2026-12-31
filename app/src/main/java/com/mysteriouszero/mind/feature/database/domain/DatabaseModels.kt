@@ -10,6 +10,7 @@ data class DatabaseConnectionInfo(
     val isInMemory: Boolean = false,
     val engineId: String = "sqlite",
     val isRemote: Boolean = false,
+    val noBackslashEscapes: Boolean = false,
 )
 
 fun cleanDatabaseDisplayName(raw: String): String {

@@ -948,7 +948,7 @@ class DatabaseSession(
         _schemaError.value = null
         scope.launch {
             try {
-                val res = manager.createIndex(request)
+                val res = manager.createIndex(request.copy(ifNotExists = false))
                 res.onFailure { _schemaError.value = it.message ?: "Failed to create index." }
                 res.onSuccess {
                     refreshSchemaInternal()

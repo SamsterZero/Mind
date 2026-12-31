@@ -30,14 +30,17 @@ class ThemeManager(
     val selection: StateFlow<ThemeSelectionState> = _selection.asStateFlow()
 
     private val selectionSaveMutex = Mutex()
+    private val catalogMutex = Mutex()
     private var presetSelectedByUser = false
     private var modeSelectedByUser = false
 
     private val initJob: Job = scope.launch {
         try {
-            _presets.value = repository.loadAllPresets()
+            val loadedPresets = catalogMutex.withLock {
+                repository.loadAllPresets().also { _presets.value = it }
+            }
             val loadedSelection = repository.loadSelection()
-            val exists = _presets.value.any { it.id == loadedSelection.selectedPresetId }
+            val exists = loadedPresets.any { it.id == loadedSelection.selectedPresetId }
             val loadedPresetId = if (exists) {
                 loadedSelection.selectedPresetId
             } else {
@@ -98,29 +101,39 @@ class ThemeManager(
     }
 
     suspend fun saveCustomTheme(preset: ThemePreset, selectAfterSave: Boolean = false): Result<ThemePreset> {
-        val result = repository.saveCustomTheme(preset)
-        if (result.isSuccess) {
-            _presets.value = repository.loadAllPresets()
-            if (selectAfterSave) {
-                selectPreset(result.getOrThrow().id)
+        val result = catalogMutex.withLock {
+            val res = repository.saveCustomTheme(preset)
+            if (res.isSuccess) {
+                _presets.value = repository.loadAllPresets()
             }
+            res
+        }
+        if (result.isSuccess && selectAfterSave) {
+            selectPreset(result.getOrThrow().id)
         }
         return result
     }
 
     suspend fun duplicatePreset(source: ThemePreset, newName: String? = null): Result<ThemePreset> {
-        val result = repository.duplicatePreset(source, newName)
-        if (result.isSuccess) {
-            _presets.value = repository.loadAllPresets()
+        return catalogMutex.withLock {
+            val result = repository.duplicatePreset(source, newName)
+            if (result.isSuccess) {
+                _presets.value = repository.loadAllPresets()
+            }
+            result
         }
-        return result
     }
 
     suspend fun deleteCustomTheme(id: String): Result<Unit> {
         initJob.join()
-        val result = repository.deleteCustomTheme(id)
+        val result = catalogMutex.withLock {
+            val res = repository.deleteCustomTheme(id)
+            if (res.isSuccess) {
+                _presets.value = repository.loadAllPresets()
+            }
+            res
+        }
         if (result.isSuccess) {
-            _presets.value = repository.loadAllPresets()
             selectionSaveMutex.withLock {
                 if (_selection.value.selectedPresetId == id) {
                     val reset = _selection.value.copy(
@@ -141,11 +154,13 @@ class ThemeManager(
     }
 
     suspend fun importTheme(jsonText: String): Result<ThemePreset> {
-        val result = repository.importTheme(jsonText)
-        if (result.isSuccess) {
-            _presets.value = repository.loadAllPresets()
+        return catalogMutex.withLock {
+            val result = repository.importTheme(jsonText)
+            if (result.isSuccess) {
+                _presets.value = repository.loadAllPresets()
+            }
+            result
         }
-        return result
     }
 
     fun exportTheme(preset: ThemePreset): String = repository.exportTheme(preset)

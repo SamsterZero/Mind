@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -241,24 +242,60 @@ class ThemeSystemTest {
     @Test
     fun `ThemeManager deleteCustomTheme persists reset to default even with concurrent selection save`() {
         val tempRoot = Files.createTempDirectory("mind-theme-delete-test").toFile()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val managerQueue = ArrayDeque<Runnable>()
+        val ioQueue = ArrayDeque<Runnable>()
+        val managerDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                managerQueue.addLast(block)
+            }
+        }
+        val ioDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                ioQueue.addLast(block)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + managerDispatcher)
         try {
             val themesDir = File(tempRoot, "themes")
             val prefsFile = File(tempRoot, "theme_prefs.json")
-            val repo = ThemeRepository(themesDir, prefsFile, ioDispatcher = Dispatchers.Unconfined)
-            val manager = com.mysteriouszero.mind.feature.theme.engine.ThemeManager(repo, scope)
             val custom = BundledThemePresets.Dracula.copy(
                 id = "custom_del_test",
                 name = "Custom Delete Test",
                 isBuiltIn = false,
             )
-
             runBlocking {
-                assertTrue(manager.saveCustomTheme(custom, selectAfterSave = true).isSuccess)
-                assertEquals("custom_del_test", manager.selection.value.selectedPresetId)
-                assertTrue(manager.deleteCustomTheme("custom_del_test").isSuccess)
+                val seedRepo = ThemeRepository(themesDir, prefsFile, ioDispatcher = Dispatchers.Unconfined)
+                assertTrue(seedRepo.saveCustomTheme(custom).isSuccess)
             }
 
+            val repo = ThemeRepository(themesDir, prefsFile, ioDispatcher = ioDispatcher)
+            val manager = com.mysteriouszero.mind.feature.theme.engine.ThemeManager(repo, scope)
+
+            // Drain initJob completely
+            while (managerQueue.isNotEmpty() || ioQueue.isNotEmpty()) {
+                while (managerQueue.isNotEmpty()) managerQueue.removeFirst().run()
+                while (ioQueue.isNotEmpty()) ioQueue.removeFirst().run()
+            }
+
+            // Schedule a selection save for the custom theme, holding its IO runnable in ioQueue
+            manager.selectPreset("custom_del_test")
+            while (managerQueue.isNotEmpty()) managerQueue.removeFirst().run()
+            assertTrue(ioQueue.isNotEmpty())
+
+            // Run deleteCustomTheme on an unconfined coroutine while the selection save IO is still pending;
+            // drain managerQueue/ioQueue to completion and verify DEFAULT_PRESET_ID wins on disk.
+            var deleteResult: Result<Unit>? = null
+            val deleteScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val deleteJob = deleteScope.launch {
+                deleteResult = manager.deleteCustomTheme("custom_del_test")
+            }
+            while (!deleteJob.isCompleted || managerQueue.isNotEmpty() || ioQueue.isNotEmpty()) {
+                while (ioQueue.isNotEmpty()) ioQueue.removeFirst().run()
+                while (managerQueue.isNotEmpty()) managerQueue.removeFirst().run()
+            }
+            deleteScope.cancel()
+
+            assertTrue(deleteResult?.isSuccess == true)
             assertEquals(ThemeSelectionState.DEFAULT_PRESET_ID, manager.selection.value.selectedPresetId)
             val persisted = runBlocking {
                 ThemeRepository(themesDir, prefsFile, ioDispatcher = Dispatchers.Unconfined).loadSelection()
@@ -271,7 +308,7 @@ class ThemeSystemTest {
     }
 
     @Test
-    fun `ThemeValidator rejects oversized description to protect saved state`() {
+    fun `ThemeValidator rejects oversized description and ThemeRepository bounds imported names`() {
         val oversized = BundledThemePresets.Dracula.copy(
             id = "custom_oversized",
             name = "Oversized",
@@ -279,5 +316,34 @@ class ThemeSystemTest {
             description = "x".repeat(ThemeValidator.MAX_DESCRIPTION_LENGTH + 1),
         )
         assertTrue(ThemeValidator.validate(oversized).isFailure)
+
+        val tempRoot = Files.createTempDirectory("mind-theme-name-limit").toFile()
+        try {
+            val repo = ThemeRepository(
+                File(tempRoot, "themes"),
+                File(tempRoot, "theme_prefs.json"),
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+            val longName = "A".repeat(ThemeValidator.MAX_NAME_LENGTH)
+            val base = BundledThemePresets.Dracula.copy(id = "custom_long_1", name = longName, isBuiltIn = false)
+            runBlocking {
+                assertTrue(repo.saveCustomTheme(base).isSuccess)
+                val dup = repo.duplicatePreset(base)
+                assertTrue(dup.isSuccess)
+                assertTrue(dup.getOrThrow().name.length <= ThemeValidator.MAX_NAME_LENGTH)
+
+                val invalidJson = ThemeSerializer.encode(
+                    BundledThemePresets.Dracula.copy(
+                        id = "custom_bad_import",
+                        name = "Bad Import",
+                        description = "y".repeat(ThemeValidator.MAX_DESCRIPTION_LENGTH + 1),
+                    ),
+                    pretty = false,
+                )
+                assertTrue(repo.importTheme(invalidJson).isFailure)
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }

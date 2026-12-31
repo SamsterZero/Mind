@@ -83,15 +83,6 @@ fun WelcomeScreen(
                 .padding(horizontal = 24.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.align(Alignment.TopEnd),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                )
-            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,6 +235,16 @@ fun WelcomeScreen(
             TextButton(onClick = onContinueWithoutDb) {
                 Text("Continue to SQL Editor")
             }
+            }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.align(Alignment.TopEnd),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                )
             }
         }
     }
