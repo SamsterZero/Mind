@@ -401,8 +401,11 @@ fun SqlWorkspace(
         }
     }
 
-    LaunchedEffect(activeEngine.id) {
-        editorViewModel.setDialectEngine(activeEngine.id)
+    LaunchedEffect(activeEngine.id, activeConnection?.noBackslashEscapes) {
+        editorViewModel.setDialectEngine(
+            engineId = activeEngine.id,
+            noBackslashEscapes = activeConnection?.noBackslashEscapes == true,
+        )
     }
 
     LaunchedEffect(activeConnection?.id) {
@@ -972,16 +975,17 @@ fun SqlWorkspace(
                                         onRunQuery()
                                     } else {
                                         val dialect = SqlDialect.fromEngineId(activeEngine.id)
+                                        val noBackslashEscapes = activeConnection?.noBackslashEscapes == true
                                         val stmt = SqlStatementSplitter.statementAtCursor(
                                             source = editorState.text,
                                             cursorOffset = editorState.selection.end,
                                             dialect = dialect,
+                                            noBackslashEscapes = noBackslashEscapes,
                                         )
                                         if (stmt != null) {
                                             transientHighlightState.value = TextRange(stmt.startOffset, stmt.endOffset)
                                             transientHighlightVersion++
                                             val executableSql = stmt.toExecutableSql(dialect)
-                                            val noBackslashEscapes = activeConnection?.noBackslashEscapes == true
                                             val reasons = if (preferences.confirmDestructiveQueries) {
                                                 SqlStatementSplitter.findDestructiveReasons(
                                                     source = executableSql,

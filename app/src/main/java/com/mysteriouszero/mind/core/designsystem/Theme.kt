@@ -146,6 +146,15 @@ val LocalMindColors = compositionLocalOf {
     MindExtendedColors.fromThemeColors(BundledThemePresets.Adwaita.light!!.colors)
 }
 
+@Composable
+fun mindFilledButtonColors(): androidx.compose.material3.ButtonColors {
+    val ext = LocalMindColors.current
+    return androidx.compose.material3.ButtonDefaults.buttonColors(
+        containerColor = ext.button,
+        contentColor = ext.onButton,
+    )
+}
+
 private val ThemeTransitionSpec = tween<Float>(
     durationMillis = 220,
     easing = FastOutSlowInEasing,

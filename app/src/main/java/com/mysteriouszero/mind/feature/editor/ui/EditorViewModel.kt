@@ -81,7 +81,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun saveAndClosePendingTab() = session.saveAndClosePendingTab()
     fun dismissCloseTabPrompt() = session.dismissCloseTabPrompt()
     fun insertTextAtCursor(snippet: String) = session.insertTextAtCursor(snippet)
-    fun setDialectEngine(engineId: String) = session.setDialectEngine(engineId)
+    fun setDialectEngine(engineId: String, noBackslashEscapes: Boolean = false) =
+        session.setDialectEngine(engineId, noBackslashEscapes)
     fun updateSchemaCompletion(
         tables: List<String>,
         views: List<String>,

@@ -71,6 +71,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
 
     @Volatile
     private var activeDocumentUri: Uri? = null
+    private var hasUnsavedChanges: Boolean = false
 
     private val _recentConnections = MutableStateFlow<List<RecentConnection>>(emptyList())
     val recentConnections: StateFlow<List<RecentConnection>> = _recentConnections.asStateFlow()
@@ -97,7 +98,10 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         queryLibraryRepository = QueryLibraryRepository(File(application.filesDir, "query_library")),
         erdLayoutRepository = ErdLayoutRepository(File(application.filesDir, "erd_layouts")),
         autoConnectDefault = false,
-        onDatabaseMutated = { syncActiveDatabaseToFile() },
+        onDatabaseMutated = {
+            hasUnsavedChanges = true
+            syncActiveDatabaseToFile()
+        },
     )
 
     init {
@@ -183,10 +187,12 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
     fun openDatabaseFile(uri: Uri, displayName: String) {
         _connectionError.value = null
         viewModelScope.launch {
-            val preSync = syncActiveDatabaseToFileInternal()
-            if (preSync.isFailure) {
-                _connectionError.value = preSync.exceptionOrNull()?.message ?: "Failed to save current database changes."
-                return@launch
+            if (hasUnsavedChanges) {
+                val preSync = syncActiveDatabaseToFileInternal()
+                if (preSync.isFailure) {
+                    _connectionError.value = preSync.exceptionOrNull()?.message ?: "Failed to save current database changes."
+                    return@launch
+                }
             }
             val resolver = getApplication<Application>().contentResolver
             runCatching {
@@ -231,10 +237,14 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             if (replaceResult.isFailure) {
+                activeDocumentUri = null
+                hasUnsavedChanges = false
+                session.disconnect()
                 _connectionError.value = replaceResult.exceptionOrNull()?.message ?: "Failed to replace database mirror."
                 return@launch
             }
             activeDocumentUri = uri
+            hasUnsavedChanges = false
             ensureSqliteExecutor()
             session.openLocalFileBlocking(mirror, displayName)
             recordRecent(uri, displayName)
@@ -391,6 +401,10 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
                     out.write(bytes)
                     out.flush()
                 } ?: error("Unable to write to database file.")
+            }.onSuccess {
+                if (uri == activeDocumentUri) {
+                    hasUnsavedChanges = false
+                }
             }
         }
     }

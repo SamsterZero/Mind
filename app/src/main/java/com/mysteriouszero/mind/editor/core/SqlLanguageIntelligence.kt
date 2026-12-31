@@ -1259,7 +1259,12 @@ class SqlLanguageIntelligence(
                     if (ch == '\n') sawNewline = true
                     i++
                 }
-                ch == '-' && i + 1 < len && input[i + 1] == '-' -> {
+                ch == '-' && i + 1 < len && input[i + 1] == '-' && (
+                    !isMysqlFamily ||
+                        i + 2 >= len ||
+                        input[i + 2].isWhitespace() ||
+                        input[i + 2].isISOControl()
+                    ) -> {
                     val start = i
                     i += 2
                     while (i < len && input[i] != '\n') i++
@@ -1392,6 +1397,14 @@ class SqlLanguageIntelligence(
                     }
                     tokens.add(FormatToken(FormatTokenType.STRING, input.substring(start, i)))
                 }
+                ch == '0' && i + 1 < len && (input[i + 1] == 'x' || input[i + 1] == 'X') &&
+                    i + 2 < len && isHexDigit(input[i + 2]) -> {
+                    val start = i
+                    i += 2
+                    while (i < len && isHexDigit(input[i])) i++
+                    tokens.add(FormatToken(FormatTokenType.NUMBER, input.substring(start, i), sawNewline))
+                    sawNewline = false
+                }
                 ch.isDigit() -> {
                     val start = i
                     while (i < len && (input[i].isDigit() || input[i] == '.')) i++
@@ -1474,6 +1487,9 @@ class SqlLanguageIntelligence(
         val MYSQL_THREE_CHAR_OPERATORS = setOf("->>", "<=>")
         val TWO_CHAR_OPERATORS = setOf("!=", "<>", "<=", ">=", "||", "::", "->", "<<", ">>", "==", "#>")
         val MYSQL_TWO_CHAR_OPERATORS = setOf("!=", "<>", "<=", ">=", "||", "::", "->", "<<", ">>", "==", "&&")
+
+        private fun isHexDigit(ch: Char): Boolean =
+            ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
 
         private fun matchOperator(input: String, index: Int, isMysqlFamily: Boolean): String {
             val remaining = input.length - index

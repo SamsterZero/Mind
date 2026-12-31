@@ -348,5 +348,12 @@ class SqlLanguageIntelligenceTest {
         assertEquals("SELECT a->'k',a->>'k',1<<2,4>>1,a==b;", intel.uglify("SELECT a -> 'k', a ->> 'k', 1 << 2, 4 >> 1, a == b;"))
         assertEquals("SELECT a&&b,a<=>b,a->'k',a->>'k';", mysql.minify("SELECT a && b, a <=> b, a -> 'k', a ->> 'k';"))
         assertEquals("SELECT 1- -2;", mysql.minify("SELECT 1 - -2;"))
+
+        // Hexadecimal literals stay single tokens in both minify and uglify
+        assertEquals("SELECT 0xDEAD,0X1a2b;", intel.minify("SELECT 0xDEAD, 0X1a2b;"))
+        assertEquals("SELECT 0xDEAD,0X1a2b;", intel.uglify("SELECT 0xDEAD, 0X1a2b;"))
+
+        // MySQL '--' without trailing whitespace/control is subtraction + unary negation, not a comment
+        assertEquals("SELECT 1- -2 AS v;", mysql.minify("SELECT 1--2 AS v;"))
     }
 }

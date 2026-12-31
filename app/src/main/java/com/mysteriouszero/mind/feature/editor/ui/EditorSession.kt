@@ -408,9 +408,13 @@ class EditorSession(
         }
     }
 
-    fun setDialectEngine(engineId: String) {
-        val profile = SqlDialectProfile.forEngine(engineId)
-        if (languageIntelligence.languageId != profile.id) {
+    private var _currentDialectProfile: SqlDialectProfile = SqlDialectProfile.SQLITE
+
+    fun setDialectEngine(engineId: String, noBackslashEscapes: Boolean = false) {
+        val baseProfile = SqlDialectProfile.forEngine(engineId)
+        val profile = if (noBackslashEscapes) baseProfile.copy(allowBackslashEscapes = false) else baseProfile
+        if (profile != _currentDialectProfile) {
+            _currentDialectProfile = profile
             languageIntelligence = SqlLanguageIntelligence(profile)
         }
     }
