@@ -178,7 +178,7 @@ fun SqlEditor(
         }
     }
 
-    val outputTransformation = remember(palette, mindColors) {
+    val outputTransformation = remember(palette, mindColors, topPaddingPx) {
         OutputTransformation {
             val currentSnapshot = highlightSnapshot.value
             val doc = currentSnapshot.document

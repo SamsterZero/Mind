@@ -1015,7 +1015,7 @@ class SqlLanguageIntelligence(
     private fun tokenizeForFormatting(input: String): List<FormatToken> {
         val tokens = ArrayList<FormatToken>()
         val isMysqlFamily = dialect.id == "mysql" || dialect.id == "mariadb"
-        val supportsNestedBlockComments = dialect.id == "postgresql"
+        val supportsNestedBlockComments = dialect.id == SqlDialectProfile.POSTGRESQL.id
         var i = 0
         val len = input.length
         while (i < len) {
@@ -1063,7 +1063,7 @@ class SqlLanguageIntelligence(
                         i++
                     }
                 }
-                (ch == 'E' || ch == 'e') && i + 1 < len && input[i + 1] == '\'' -> {
+                dialect.id == SqlDialectProfile.POSTGRESQL.id && (ch == 'E' || ch == 'e') && i + 1 < len && input[i + 1] == '\'' -> {
                     val start = i
                     i += 2
                     while (i < len) {
@@ -1085,7 +1085,7 @@ class SqlLanguageIntelligence(
                 ch == '\'' || ch == '"' || ch == '`' -> {
                     val start = i
                     val quote = ch
-                    val allowBackslash = isMysqlFamily && ch == '\''
+                    val allowBackslash = isMysqlFamily && (ch == '\'' || ch == '"')
                     i++
                     while (i < len) {
                         if (allowBackslash && input[i] == '\\' && i + 1 < len) {

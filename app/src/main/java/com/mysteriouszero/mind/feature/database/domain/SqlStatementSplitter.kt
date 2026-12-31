@@ -754,7 +754,7 @@ object SqlStatementSplitter {
                     "DROP" -> reasons.add("DROP")
                     "TRUNCATE" -> reasons.add("TRUNCATE")
                     "DELETE", "UPDATE" -> {
-                        if (prevWord != "ON" && prevWord != "DO") {
+                        if (prevWord != "ON" && prevWord != "DO" && prevWord != "FOR" && prevWord != "KEY") {
                             val previous = activeBodies.put(parenDepth, BodyState(word))
                             if (previous != null && !previous.hasWhere) {
                                 reasons.add("${previous.kind} without WHERE")
@@ -811,12 +811,12 @@ object SqlStatementSplitter {
                         i = skipBlockComment(sql, i)
                     }
                 }
-                c == '\'' || c == '"' || (dialect.isMysqlFamily && c == '`') -> {
+                c == '\'' || c == '"' || (c == '`' && dialect != SqlDialect.POSTGRESQL) -> {
                     i = skipQuoted(
                         source = sql,
                         startIndex = i,
                         quote = c,
-                        allowBackslashEscape = (dialect.isMysqlFamily && c == '\'') ||
+                        allowBackslashEscape = (dialect.isMysqlFamily && (c == '\'' || c == '"')) ||
                             (dialect == SqlDialect.POSTGRESQL && c == '\'' && i > 0 && (sql[i - 1] == 'E' || sql[i - 1] == 'e')),
                     )
                 }
@@ -828,6 +828,13 @@ object SqlStatementSplitter {
                 dialect == SqlDialect.POSTGRESQL && c == '$' -> {
                     val tagEnd = matchDollarTag(sql, i)
                     i = if (tagEnd != -1) skipDollarQuoted(sql, i, tagEnd) else i + 1
+                }
+                (c == ':' || c == '@' || (c == '$' && dialect == SqlDialect.SQLITE)) &&
+                    !(c == ':' && i + 1 < len && sql[i + 1] == ':') &&
+                    i + 1 < len &&
+                    (sql[i + 1].isLetter() || sql[i + 1] == '_') -> {
+                    i += 2
+                    while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
                 }
                 c.isLetter() || c == '_' -> {
                     val start = i

@@ -239,5 +239,36 @@ class SqlStatementSplitterTest {
             setOf("UPDATE without WHERE"),
             SqlStatementSplitter.findDestructiveReasons(cteWithWhereOuterUpdate, SqlDialect.POSTGRESQL),
         )
+
+        // SQLite backtick identifier containing WHERE must not satisfy DELETE without WHERE
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons("DELETE FROM `where`;", SqlDialect.SQLITE),
+        )
+
+        // MySQL backslash-escaped double-quoted string must not leak WHERE
+        assertEquals(
+            setOf("DELETE without WHERE"),
+            SqlStatementSplitter.findDestructiveReasons(
+                """DELETE FROM users; -- ignore\nUPDATE users SET a = "x\" WHERE 1=1";""",
+                SqlDialect.MYSQL,
+            ),
+        )
+
+        // Named parameters and non-statement UPDATE qualifiers must not trigger false positives
+        assertEquals(
+            emptySet<String>(),
+            SqlStatementSplitter.findDestructiveReasons(
+                "SELECT * FROM users FOR UPDATE; INSERT INTO t (a) VALUES (:delete);",
+                SqlDialect.POSTGRESQL,
+            ),
+        )
+        assertEquals(
+            emptySet<String>(),
+            SqlStatementSplitter.findDestructiveReasons(
+                "INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2;",
+                SqlDialect.MYSQL,
+            ),
+        )
     }
 }
