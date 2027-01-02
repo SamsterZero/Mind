@@ -176,4 +176,29 @@ class MongoDriverTest {
         assertTrue(errSummary.hasError)
         exec.close()
     }
+
+    @Test
+    fun `BsonCodec preserves regex ObjectId DateTime Timestamp and Decimal128 through Extended JSON`() {
+        val orig = linkedMapOf<String, Any?>(
+            "_id" to BsonObjectId("507f1f77bcf86cd799439011"),
+            "rx" to BsonRegex("^abc", "i"),
+            "dt" to BsonDateTime(1700000000000L),
+            "ts" to BsonTimestamp((1700000000L shl 32) or 42L),
+            "dec" to BsonDecimal128(0x1234L, 0x3040000000000000L),
+        )
+        val decoded = BsonCodec.decodeDocument(BsonCodec.encodeDocument(orig))
+        assertEquals(BsonObjectId("507f1f77bcf86cd799439011"), decoded["_id"])
+        assertEquals(BsonRegex("^abc", "i"), decoded["rx"])
+        assertEquals(BsonDateTime(1700000000000L), decoded["dt"])
+        assertEquals(BsonTimestamp((1700000000L shl 32) or 42L), decoded["ts"])
+        assertEquals(BsonDecimal128(0x1234L, 0x3040000000000000L), decoded["dec"])
+
+        val extJson = com.mysteriouszero.mind.database.common.JsonCodec.stringify(BsonCodec.toExtendedJsonValue(decoded))
+        val parsedBack = BsonCodec.fromExtendedJsonValue(com.mysteriouszero.mind.database.common.JsonCodec.parse(extJson)) as Map<*, *>
+        assertEquals(orig["_id"], parsedBack["_id"])
+        assertEquals(orig["rx"], parsedBack["rx"])
+        assertEquals(orig["dt"], parsedBack["dt"])
+        assertEquals(orig["ts"], parsedBack["ts"])
+        assertEquals(orig["dec"], parsedBack["dec"])
+    }
 }

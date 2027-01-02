@@ -369,7 +369,8 @@ class EditorSession(
             combine(
                 activeTextFlow.debounce(250L),
                 _dialectProfile,
-            ) { textSeq, _ -> textSeq }
+                _isSqlLanguageMode,
+            ) { textSeq, _, _ -> textSeq }
                 .mapLatest { textSeq ->
                     if (!_isSqlLanguageMode.value) {
                         emptyList()

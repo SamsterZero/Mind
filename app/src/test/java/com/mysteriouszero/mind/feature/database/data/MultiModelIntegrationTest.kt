@@ -174,12 +174,22 @@ class MultiModelIntegrationTest {
                 assertTrue(largeRows.truncated)
 
                 var cancelFn: (() -> Unit)? = null
+                var cancelOutcome: com.mysteriouszero.mind.database.api.QueryExecutionSummary? = null
                 val job = launch(Dispatchers.IO) {
-                    exec.executeScript("SELECT sleep(3)", onCancelHook = { cancelFn = it })
+                    cancelOutcome = exec.executeScript("SELECT sleep(3)", onCancelHook = { cancelFn = it })
                 }
-                delay(300)
-                cancelFn?.invoke()
-                job.join()
+                kotlinx.coroutines.withTimeout(2_000) {
+                    while (cancelFn == null) {
+                        delay(20)
+                    }
+                    delay(150)
+                    cancelFn?.invoke()
+                    job.join()
+                }
+                assertTrue(
+                    "Expected cancelled ClickHouse query to fail/abort",
+                    cancelOutcome?.hasError == true,
+                )
 
                 assertTrue(exec.executeScript("SELECT nonexistent_col FROM ch_events").hasError)
             } finally {

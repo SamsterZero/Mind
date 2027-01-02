@@ -46,28 +46,36 @@ internal class MongoClient(
             put(docBytes)
         }.array()
 
-        output.write(packet)
-        output.flush()
+        try {
+            output.write(packet)
+            output.flush()
 
-        val headerBytes = ByteArray(16)
-        input.readFully(headerBytes)
-        val header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN)
-        val respLen = header.int
-        /* val respReqId = */ header.int
-        /* val respTo = */ header.int
-        val respOp = header.int
-        if (respOp != OP_MSG) {
-            throw IllegalStateException("Expected MongoDB OP_MSG response, got opcode $respOp")
+            val headerBytes = ByteArray(16)
+            input.readFully(headerBytes)
+            val header = ByteBuffer.wrap(headerBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val respLen = header.int
+            /* val respReqId = */ header.int
+            val respTo = header.int
+            val respOp = header.int
+            if (respTo != 0 && respTo != reqId) {
+                throw IllegalStateException("MongoDB responseTo mismatch (expected $reqId, got $respTo)")
+            }
+            if (respOp != OP_MSG) {
+                throw IllegalStateException("Expected MongoDB OP_MSG response, got opcode $respOp")
+            }
+            val payload = ByteArray((respLen - 16).coerceAtLeast(0))
+            input.readFully(payload)
+            val bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+            /* val respFlags = */ bb.int
+            val sectionKind = bb.get()
+            if (sectionKind != 0.toByte()) {
+                throw IllegalStateException("Unsupported MongoDB OP_MSG response section kind $sectionKind")
+            }
+            return BsonCodec.readDocument(bb)
+        } catch (e: Exception) {
+            runCatching { socket.close() }
+            throw e
         }
-        val payload = ByteArray((respLen - 16).coerceAtLeast(0))
-        input.readFully(payload)
-        val bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
-        /* val respFlags = */ bb.int
-        val sectionKind = bb.get()
-        if (sectionKind != 0.toByte()) {
-            throw IllegalStateException("Unsupported MongoDB OP_MSG response section kind $sectionKind")
-        }
-        return BsonCodec.readDocument(bb)
     }
 
     fun authenticateScramSha256(authDb: String, username: String, password: String) {

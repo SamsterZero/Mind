@@ -139,6 +139,10 @@ class CqlClient(
         if ((flags and RESP_FLAG_TRACING) != 0) {
             dis.skipBytes(16) // tracing UUID
         }
+        if ((flags and RESP_FLAG_WARNING) != 0) {
+            val warnCount = dis.readUnsignedShort()
+            repeat(warnCount) { readShortString(dis) }
+        }
         if ((flags and RESP_FLAG_CUSTOM_PAYLOAD) != 0) {
             val mapCount = dis.readUnsignedShort()
             repeat(mapCount) {
@@ -147,11 +151,7 @@ class CqlClient(
                 if (valLen > 0) dis.skipBytes(valLen)
             }
         }
-        if ((flags and RESP_FLAG_WARNING) != 0) {
-            val warnCount = dis.readUnsignedShort()
-            repeat(warnCount) { readShortString(dis) }
-        }
-        return dis.readAllBytes()
+        return dis.readBytes()
     }
 
     private fun decodeError(body: ByteArray): CqlServerException {

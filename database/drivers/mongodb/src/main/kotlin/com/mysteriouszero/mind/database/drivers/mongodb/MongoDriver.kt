@@ -27,7 +27,9 @@ import com.mysteriouszero.mind.database.api.RecordKey
 import com.mysteriouszero.mind.database.api.cleanDatabaseDisplayName
 import com.mysteriouszero.mind.database.common.JsonCodec
 import com.mysteriouszero.mind.database.common.SocketTlsHelper
+import java.io.IOException
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -158,14 +160,26 @@ class MongoExecutor(
         onCancelHook: ((() -> Unit) -> Unit)?,
     ): QueryExecutionSummary = withContext(ioDispatcher) {
         val startNanos = System.nanoTime()
-        val activeClient = client ?: return@withContext QueryExecutionSummary(
-            results = listOf(QueryResult.Error("No active MongoDB connection.", command, 0, durationMs = 0L)),
-            totalDurationMs = 0L,
-        )
-        onCancelHook?.invoke { activeSocket.get()?.let { runCatching { it.close() } } }
+        if (currentConfig == null && client == null) {
+            return@withContext QueryExecutionSummary(
+                results = listOf(QueryResult.Error("No active MongoDB connection.", command, 0, durationMs = 0L)),
+                totalDurationMs = 0L,
+            )
+        }
+        val cancelled = AtomicBoolean(false)
+        onCancelHook?.invoke {
+            cancelled.set(true)
+            invalidateConnectionAsync()
+        }
 
         val trimmed = command.trim()
         if (trimmed.isEmpty()) return@withContext QueryExecutionSummary(emptyList(), 0L)
+        if (cancelled.get()) {
+            return@withContext QueryExecutionSummary(
+                results = listOf(QueryResult.Error("Command cancelled.", command, 0, durationMs = 0L)),
+                totalDurationMs = 0L,
+            )
+        }
 
         val parsed = runCatching { JsonCodec.parse(trimmed) as? Map<*, *> }.getOrNull()
         if (parsed == null) {
@@ -183,18 +197,30 @@ class MongoExecutor(
         }
 
         val cmdMap = LinkedHashMap<String, Any?>(parsed.size)
-        for ((k, v) in parsed) cmdMap[k.toString()] = v
+        for ((k, v) in parsed) cmdMap[k.toString()] = BsonCodec.fromExtendedJsonValue(v)
         val targetDb = currentConfig?.database?.trim()?.takeIf { it.isNotEmpty() } ?: "admin"
 
         val result = try {
             val resp = mutex.withLock {
-                val first = activeClient.runCommand(targetDb, cmdMap)
-                collectCursorPages(activeClient, targetDb, first, maxRows)
+                if (cancelled.get()) error("Command cancelled.")
+                val activeClient = ensureClient()
+                try {
+                    val first = activeClient.runCommand(targetDb, cmdMap)
+                    collectCursorPages(activeClient, targetDb, first, maxRows)
+                } catch (e: IOException) {
+                    invalidateConnectionSync()
+                    throw e
+                } catch (e: IllegalStateException) {
+                    if (e.message?.contains("responseTo") == true || e.message?.contains("OP_MSG") == true) {
+                        invalidateConnectionSync()
+                    }
+                    throw e
+                }
             }
             mapMongoResponse(resp, command, maxRows, elapsedMs(startNanos))
         } catch (e: Exception) {
             QueryResult.Error(
-                message = e.message ?: "MongoDB command failed.",
+                message = e.message ?: if (cancelled.get()) "Command cancelled." else "MongoDB command failed.",
                 statementSql = command,
                 statementStartOffset = 0,
                 durationMs = elapsedMs(startNanos),
@@ -219,7 +245,11 @@ class MongoExecutor(
         val objects = ArrayList<DatabaseObject>()
         for (db in dbs) {
             val resp = mutex.withLock {
-                runCatching { activeClient.runCommand(db, linkedMapOf("listCollections" to 1)) }.getOrNull()
+                runCatching {
+                    val activeClient = ensureClient()
+                    val first = activeClient.runCommand(db, linkedMapOf("listCollections" to 1))
+                    collectCursorPages(activeClient, db, first, Int.MAX_VALUE - 1)
+                }.getOrNull()
             } ?: continue
             val cursor = resp["cursor"] as? Map<*, *> ?: continue
             val batch = cursor["firstBatch"] as? List<*> ?: continue
@@ -262,29 +292,34 @@ class MongoExecutor(
         page: Int,
         pageSize: Int,
     ): ObjectDataPage = withContext(ioDispatcher) {
-        val activeClient = client ?: error("No active MongoDB connection.")
         val db = obj.schema?.takeIf { it.isNotBlank() } ?: currentConfig?.database?.trim()?.ifEmpty { "admin" } ?: "admin"
-        val skip = page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)
-        val limit = pageSize.coerceAtLeast(1) + 1
+        val safePageSize = pageSize.coerceAtLeast(1)
+        val skip = page.coerceAtLeast(0) * safePageSize
+        val limit = safePageSize + 1
         val resp = mutex.withLock {
-            activeClient.runCommand(db, linkedMapOf("find" to obj.name, "skip" to skip, "limit" to limit))
+            val activeClient = ensureClient()
+            val first = activeClient.runCommand(db, linkedMapOf("find" to obj.name, "skip" to skip, "limit" to limit))
+            collectCursorPages(activeClient, db, first, safePageSize)
         }
         val ok = (resp["ok"] as? Number)?.toDouble() ?: 0.0
         if (ok != 1.0) {
             error(resp["errmsg"]?.toString() ?: "MongoDB find failed.")
         }
         val batch = ((resp["cursor"] as? Map<*, *>)?.get("firstBatch") as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-        val hasMore = batch.size > pageSize
-        val pageDocs = if (hasMore) batch.take(pageSize) else batch
+        val hasMore = batch.size > safePageSize
+        val pageDocs = if (hasMore) batch.take(safePageSize) else batch
         val columns = listOf(
             DatabaseObjectField("_id", "any", nullable = false, isPrimaryKey = true),
             DatabaseObjectField("document", "json", nullable = true),
         )
         val records = pageDocs.map { doc ->
-            val id = doc["_id"]?.toString().orEmpty()
+            val rawId = doc["_id"]
+            val displayId = formatIdDisplay(rawId)
+            val encodedKey = encodeTypedRecordId(rawId)
+            val jsonDoc = BsonCodec.toExtendedJsonValue(doc)
             DataRecord(
-                key = RecordKey.DocumentId(id),
-                values = listOf(CellValue.Text(id), CellValue.Text(JsonCodec.stringify(doc))),
+                key = RecordKey.DocumentId(encodedKey),
+                values = listOf(CellValue.Text(displayId), CellValue.Text(JsonCodec.stringify(jsonDoc))),
             )
         }
         ObjectDataPage(
@@ -303,13 +338,13 @@ class MongoExecutor(
         values: Map<String, DataValue>,
     ): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
-            val activeClient = client ?: error("No active MongoDB connection.")
             val db = obj.schema?.takeIf { it.isNotBlank() } ?: currentConfig?.database?.trim()?.ifEmpty { "admin" } ?: "admin"
             val doc = buildDocumentPayload(values)
             val resp = mutex.withLock {
+                val activeClient = ensureClient()
                 activeClient.runCommand(db, linkedMapOf("insert" to obj.name, "documents" to listOf(doc)))
             }
-            requireOk(resp, "Insert")
+            requireWriteOk(resp, "Insert", requireMatchedNonZero = false)
         }
     }
 
@@ -341,12 +376,12 @@ class MongoExecutor(
         updates: Map<String, DataValue>,
     ): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
-            val activeClient = client ?: error("No active MongoDB connection.")
             val docId = (key as? RecordKey.DocumentId)?.id ?: error("MongoDB updates require a DocumentId key.")
             val db = obj.schema?.takeIf { it.isNotBlank() } ?: currentConfig?.database?.trim()?.ifEmpty { "admin" } ?: "admin"
             val doc = buildDocumentPayload(updates)
             doc.remove("_id")
             val resp = mutex.withLock {
+                val activeClient = ensureClient()
                 activeClient.runCommand(
                     db,
                     linkedMapOf(
@@ -360,7 +395,7 @@ class MongoExecutor(
                     ),
                 )
             }
-            requireOk(resp, "Update")
+            requireWriteOk(resp, "Update", requireMatchedNonZero = true)
         }
     }
 
@@ -369,10 +404,10 @@ class MongoExecutor(
         key: RecordKey,
     ): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
-            val activeClient = client ?: error("No active MongoDB connection.")
             val docId = (key as? RecordKey.DocumentId)?.id ?: error("MongoDB deletes require a DocumentId key.")
             val db = obj.schema?.takeIf { it.isNotBlank() } ?: currentConfig?.database?.trim()?.ifEmpty { "admin" } ?: "admin"
             val resp = mutex.withLock {
+                val activeClient = ensureClient()
                 activeClient.runCommand(
                     db,
                     linkedMapOf(
@@ -383,7 +418,7 @@ class MongoExecutor(
                     ),
                 )
             }
-            requireOk(resp, "Delete")
+            requireWriteOk(resp, "Delete", requireMatchedNonZero = true)
         }
     }
 
@@ -416,13 +451,63 @@ class MongoExecutor(
         }
     }
 
-    private fun idFilter(docId: String): LinkedHashMap<String, Any?> {
-        val isHex24 = docId.length == 24 && docId.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-        return if (isHex24) {
-            linkedMapOf("_id" to linkedMapOf("\$in" to listOf(docId, BsonObjectId(docId))))
-        } else {
-            linkedMapOf("_id" to docId)
+    private fun ensureClient(): MongoClient {
+        val existing = client
+        val sock = activeSocket.get()
+        if (existing != null && sock != null && !sock.isClosed) {
+            return existing
         }
+        val cfg = currentConfig ?: error("No active MongoDB connection.")
+        val freshSock = openAndAuthenticate(cfg)
+        activeSocket.set(freshSock)
+        return MongoClient(freshSock).also { client = it }
+    }
+
+    private fun invalidateConnectionSync() {
+        client = null
+        activeSocket.getAndSet(null)?.let { runCatching { it.close() } }
+    }
+
+    private fun invalidateConnectionAsync() {
+        client = null
+        val sock = activeSocket.getAndSet(null) ?: return
+        Thread({ runCatching { sock.close() } }, "mind-mongo-cancel").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun idFilter(docId: String): LinkedHashMap<String, Any?> =
+        linkedMapOf("_id" to decodeTypedRecordId(docId))
+
+    private fun formatIdDisplay(rawId: Any?): String = when (rawId) {
+        null -> ""
+        is BsonObjectId -> rawId.hex
+        is BsonDateTime -> rawId.millis.toString()
+        else -> rawId.toString()
+    }
+
+    private fun encodeTypedRecordId(rawId: Any?): String = when (rawId) {
+        is BsonObjectId -> "bson:oid:${rawId.hex}"
+        is Int -> "bson:int:$rawId"
+        is Long -> "bson:long:$rawId"
+        is Double -> "bson:double:$rawId"
+        is Float -> "bson:double:${rawId.toDouble()}"
+        is Boolean -> "bson:bool:$rawId"
+        is BsonDateTime -> "bson:date:${rawId.millis}"
+        is String -> "bson:str:$rawId"
+        else -> rawId?.toString().orEmpty()
+    }
+
+    private fun decodeTypedRecordId(encoded: String): Any? = when {
+        encoded.startsWith("bson:oid:") -> BsonObjectId(encoded.removePrefix("bson:oid:"))
+        encoded.startsWith("bson:int:") -> encoded.removePrefix("bson:int:").toIntOrNull() ?: encoded
+        encoded.startsWith("bson:long:") -> encoded.removePrefix("bson:long:").toLongOrNull() ?: encoded
+        encoded.startsWith("bson:double:") -> encoded.removePrefix("bson:double:").toDoubleOrNull() ?: encoded
+        encoded.startsWith("bson:bool:") -> encoded.removePrefix("bson:bool:").toBooleanStrictOrNull() ?: encoded
+        encoded.startsWith("bson:date:") -> encoded.removePrefix("bson:date:").toLongOrNull()?.let(::BsonDateTime) ?: encoded
+        encoded.startsWith("bson:str:") -> encoded.removePrefix("bson:str:")
+        else -> encoded
     }
 
     private fun collectCursorPages(
@@ -440,7 +525,9 @@ class MongoExecutor(
         while (cursorId != 0L && combined.size <= maxRows) {
             val more = activeClient.runCommand(db, linkedMapOf("getMore" to cursorId, "collection" to collName))
             val ok = (more["ok"] as? Number)?.toDouble() ?: 0.0
-            if (ok != 1.0) break
+            if (ok != 1.0) {
+                throw IllegalStateException(more["errmsg"]?.toString() ?: "MongoDB getMore failed.")
+            }
             val nextCursor = more["cursor"] as? Map<*, *> ?: break
             val nextBatch = nextCursor["nextBatch"] as? List<*> ?: break
             combined.addAll(nextBatch)
@@ -472,6 +559,18 @@ class MongoExecutor(
                 durationMs = durationMs,
             )
         }
+        val writeErrors = (resp["writeErrors"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+        val n = (resp["n"] as? Number)?.toLong()
+        if (writeErrors.isNotEmpty()) {
+            val firstErr = writeErrors.first()["errmsg"]?.toString() ?: "MongoDB write error"
+            val prefix = if (n != null && n > 0) "Partial write (n=$n): " else ""
+            return QueryResult.Error(
+                message = "$prefix$firstErr",
+                statementSql = command,
+                statementStartOffset = 0,
+                durationMs = durationMs,
+            )
+        }
         val cursor = resp["cursor"] as? Map<*, *>
         val batch = cursor?.get("firstBatch") as? List<*>
         if (batch != null) {
@@ -479,18 +578,21 @@ class MongoExecutor(
             val slice = if (truncated) batch.take(maxRows) else batch
             val rows = slice.map { item ->
                 val m = item as? Map<*, *>
-                val id = m?.get("_id")?.toString() ?: ""
-                listOf(CellValue.Text(id), CellValue.Text(JsonCodec.stringify(item)))
+                val id = formatIdDisplay(m?.get("_id"))
+                val extJson = BsonCodec.toExtendedJsonValue(item)
+                listOf(CellValue.Text(id), CellValue.Text(JsonCodec.stringify(extJson)))
             }
             return QueryResult.Rows(listOf("_id", "document"), rows, truncated, durationMs)
         }
-        val n = (resp["n"] as? Number)?.toLong()
         if (n != null) {
-            return QueryResult.Update(n, JsonCodec.stringify(resp), durationMs)
+            val wcErr = (resp["writeConcernError"] as? Map<*, *>)?.get("errmsg")?.toString()
+            val body = JsonCodec.stringify(BsonCodec.toExtendedJsonValue(resp))
+            val msg = if (!wcErr.isNullOrBlank()) "Warning: writeConcernError: $wcErr | $body" else body
+            return QueryResult.Update(n, msg, durationMs)
         }
         return QueryResult.Rows(
             columns = listOf("response"),
-            rows = listOf(listOf(CellValue.Text(JsonCodec.stringify(resp)))),
+            rows = listOf(listOf(CellValue.Text(JsonCodec.stringify(BsonCodec.toExtendedJsonValue(resp))))),
             truncated = false,
             durationMs = durationMs,
         )
@@ -502,8 +604,10 @@ class MongoExecutor(
             val parsed = JsonCodec.parse(docText) as? Map<*, *>
                 ?: throw IllegalArgumentException("Document must be a JSON object.")
             val map = LinkedHashMap<String, Any?>(parsed.size)
-            for ((k, v) in parsed) map[k.toString()] = v
-            (values["_id"] as? DataValue.Text)?.value?.takeIf { it.isNotBlank() }?.let { map["_id"] = it }
+            for ((k, v) in parsed) map[k.toString()] = BsonCodec.fromExtendedJsonValue(v)
+            (values["_id"] as? DataValue.Text)?.value?.takeIf { it.isNotBlank() }?.let { rawId ->
+                map["_id"] = decodeTypedRecordId(rawId)
+            }
             return map
         }
         val map = LinkedHashMap<String, Any?>()
@@ -530,16 +634,35 @@ class MongoExecutor(
         is Boolean -> "boolean"
         is Int, is Long -> "integer"
         is Double, is Float -> "double"
-        is ByteArray -> "binary"
+        is ByteArray, is BsonBinary -> "binary"
+        is BsonObjectId -> "objectId"
+        is BsonDateTime -> "date"
+        is BsonTimestamp -> "timestamp"
+        is BsonDecimal128 -> "decimal128"
+        is BsonRegex -> "regex"
         is List<*> -> "array"
         is Map<*, *> -> "object"
         else -> "string"
     }
 
-    private fun requireOk(resp: Map<String, Any?>, op: String) {
+    private fun requireWriteOk(
+        resp: Map<String, Any?>,
+        op: String,
+        requireMatchedNonZero: Boolean,
+    ) {
         val ok = (resp["ok"] as? Number)?.toDouble() ?: 0.0
         if (ok != 1.0) {
             error("$op failed: ${resp["errmsg"]?.toString() ?: "Unknown error"}")
+        }
+        val writeErrors = (resp["writeErrors"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+        val n = (resp["n"] as? Number)?.toLong() ?: 0L
+        if (writeErrors.isNotEmpty()) {
+            val firstErr = writeErrors.first()["errmsg"]?.toString() ?: "Unknown write error"
+            val prefix = if (n > 0) "Partial write (n=$n): " else ""
+            error("$op failed: $prefix$firstErr")
+        }
+        if (requireMatchedNonZero && n == 0L) {
+            error("$op failed: No matching document found.")
         }
     }
 

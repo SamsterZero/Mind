@@ -5,10 +5,20 @@ import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.EOFException
 import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 
 sealed interface RespValue {
     data class SimpleString(val value: String) : RespValue
-    data class BulkString(val value: String?) : RespValue
+    data class Error(val message: String) : RespValue
+    data class BulkString(val bytes: ByteArray?) : RespValue {
+        val value: String? get() = bytes?.toString(Charsets.UTF_8)
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is BulkString && bytes.contentEquals(other.bytes))
+
+        override fun hashCode(): Int = bytes?.contentHashCode() ?: 0
+    }
     data class Integer(val value: Long) : RespValue
     data class DoubleValue(val value: Double) : RespValue
     data class BooleanValue(val value: Boolean) : RespValue
@@ -30,42 +40,48 @@ class RespClient(
     private val output = BufferedOutputStream(socket.getOutputStream())
 
     @Synchronized
-    fun execute(args: List<String>): RespValue {
-        require(args.isNotEmpty()) { "RESP command requires at least one argument." }
-        writeArray(args)
-        output.flush()
-        return readValue()
-    }
+    fun execute(args: List<String>): RespValue =
+        executeBytes(args.map { it.toByteArray(Charsets.UTF_8) })
 
     fun execute(vararg args: String): RespValue = execute(args.toList())
 
-    private fun writeArray(args: List<String>) {
+    @Synchronized
+    fun executeBytes(args: List<ByteArray>): RespValue {
+        require(args.isNotEmpty()) { "RESP command requires at least one argument." }
+        writeArray(args)
+        output.flush()
+        return readValue(isTopLevel = true)
+    }
+
+    private fun writeArray(args: List<ByteArray>) {
         val header = "*${args.size}\r\n".toByteArray(Charsets.UTF_8)
         output.write(header)
-        for (arg in args) {
-            val bytes = arg.toByteArray(Charsets.UTF_8)
+        for (bytes in args) {
             output.write("$${bytes.size}\r\n".toByteArray(Charsets.UTF_8))
             output.write(bytes)
             output.write(CRLF)
         }
     }
 
-    private fun readValue(): RespValue {
+    private fun readValue(isTopLevel: Boolean = false): RespValue {
         val prefix = input.read()
         if (prefix == -1) throw EOFException("Unexpected end of RESP stream.")
         return when (prefix.toChar()) {
             '+' -> RespValue.SimpleString(readLine())
-            '-' -> throw RespServerException(readLine())
+            '-' -> {
+                val msg = readLine()
+                if (isTopLevel) throw RespServerException(msg) else RespValue.Error(msg)
+            }
             ':' -> RespValue.Integer(readLine().toLong())
             '$' -> {
                 val len = readLine().toInt()
                 if (len < 0) RespValue.BulkString(null)
-                else RespValue.BulkString(readExactBytes(len).toString(Charsets.UTF_8))
+                else RespValue.BulkString(readExactBytes(len))
             }
             '*' -> {
                 val count = readLine().toInt()
                 if (count < 0) RespValue.ArrayValue(null)
-                else RespValue.ArrayValue(List(count) { readValue() })
+                else RespValue.ArrayValue(List(count) { readValue(isTopLevel = false) })
             }
             '_' -> {
                 readLine()
@@ -80,21 +96,22 @@ class RespClient(
             '!' -> {
                 val len = readLine().toInt()
                 val msg = if (len < 0) "RESP error" else readExactBytes(len).toString(Charsets.UTF_8)
-                throw RespServerException(msg)
+                if (isTopLevel) throw RespServerException(msg) else RespValue.Error(msg)
             }
             '=' -> {
                 val len = readLine().toInt()
                 if (len < 0) RespValue.BulkString(null)
                 else {
-                    val raw = readExactBytes(len).toString(Charsets.UTF_8)
-                    val idx = raw.indexOf(':')
-                    RespValue.BulkString(if (idx >= 0) raw.substring(idx + 1) else raw)
+                    val raw = readExactBytes(len)
+                    val idx = raw.indexOf(':'.code.toByte())
+                    val payload = if (idx >= 0) raw.copyOfRange(idx + 1, raw.size) else raw
+                    RespValue.BulkString(payload)
                 }
             }
             '~', '>' -> {
                 val count = readLine().toInt()
                 if (count < 0) RespValue.ArrayValue(null)
-                else RespValue.ArrayValue(List(count) { readValue() })
+                else RespValue.ArrayValue(List(count) { readValue(isTopLevel = false) })
             }
             '%' -> {
                 val pairs = readLine().toInt()
@@ -102,8 +119,8 @@ class RespClient(
                 else {
                     val map = LinkedHashMap<RespValue, RespValue>(pairs)
                     repeat(pairs) {
-                        val k = readValue()
-                        val v = readValue()
+                        val k = readValue(isTopLevel = false)
+                        val v = readValue(isTopLevel = false)
                         map[k] = v
                     }
                     RespValue.MapValue(map)
@@ -152,5 +169,15 @@ class RespClient(
 
     companion object {
         private val CRLF = byteArrayOf('\r'.code.toByte(), '\n'.code.toByte())
+
+        fun isValidUtf8(bytes: ByteArray): Boolean = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }

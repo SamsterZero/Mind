@@ -23,7 +23,9 @@ import com.mysteriouszero.mind.database.api.QueryResult
 import com.mysteriouszero.mind.database.api.RecordKey
 import com.mysteriouszero.mind.database.api.cleanDatabaseDisplayName
 import com.mysteriouszero.mind.database.common.SocketTlsHelper
+import java.io.IOException
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -120,11 +122,17 @@ class RespKeyValueExecutor(
         onCancelHook: ((() -> Unit) -> Unit)?,
     ): QueryExecutionSummary = withContext(ioDispatcher) {
         val scriptStart = System.nanoTime()
-        val activeClient = client ?: return@withContext QueryExecutionSummary(
-            results = listOf(QueryResult.Error("No active ${engine.displayName} connection.", command, 0, durationMs = 0L)),
-            totalDurationMs = 0L,
-        )
-        onCancelHook?.invoke { activeSocket.get()?.let { runCatching { it.close() } } }
+        if (currentConfig == null && client == null) {
+            return@withContext QueryExecutionSummary(
+                results = listOf(QueryResult.Error("No active ${engine.displayName} connection.", command, 0, durationMs = 0L)),
+                totalDurationMs = 0L,
+            )
+        }
+        val cancelled = AtomicBoolean(false)
+        onCancelHook?.invoke {
+            cancelled.set(true)
+            invalidateConnectionAsync()
+        }
 
         val lines = command.lines()
             .map { it.trim() }
@@ -133,16 +141,40 @@ class RespKeyValueExecutor(
 
         val results = ArrayList<QueryResult>(lines.size)
         for (line in lines) {
+            if (cancelled.get()) {
+                results.add(
+                    QueryResult.Error(
+                        message = "${engine.displayName} command cancelled.",
+                        statementSql = line,
+                        statementStartOffset = 0,
+                        durationMs = 0L,
+                    ),
+                )
+                break
+            }
             val cmdStart = System.nanoTime()
-            val tokens = tokenizeCommand(line)
-            if (tokens.isEmpty()) continue
             try {
-                val resp = mutex.withLock { activeClient.execute(tokens) }
+                val tokens = tokenizeCommand(line)
+                if (tokens.isEmpty()) continue
+                val resp = mutex.withLock {
+                    if (cancelled.get()) error("${engine.displayName} command cancelled.")
+                    val activeClient = ensureClient()
+                    try {
+                        activeClient.execute(tokens)
+                    } catch (e: RespServerException) {
+                        // Top-level server errors leave the RESP stream aligned on the next reply.
+                        throw e
+                    } catch (e: Exception) {
+                        // Transport/framing/timeout errors may leave unread or partial bytes on the socket.
+                        invalidateConnectionSync()
+                        throw e
+                    }
+                }
                 results.add(mapRespToQueryResult(resp, maxRows, elapsedMs(cmdStart)))
             } catch (e: Exception) {
                 results.add(
                     QueryResult.Error(
-                        message = e.message ?: "${engine.displayName} command failed.",
+                        message = e.message ?: if (cancelled.get()) "${engine.displayName} command cancelled." else "${engine.displayName} command failed.",
                         statementSql = line,
                         statementStartOffset = 0,
                         durationMs = elapsedMs(cmdStart),
@@ -212,13 +244,20 @@ class RespKeyValueExecutor(
             val ttl = (activeClient.execute("TTL", obj.name) as? RespValue.Integer)?.value ?: -2L
             when (typeStr.lowercase()) {
                 "string" -> {
-                    val v = scalarText(activeClient.execute("GET", obj.name))
+                    val raw = executeSafe { it.execute("GET", obj.name) } as? RespValue.BulkString
+                    val bytes = raw?.bytes
+                    val isUtf8 = bytes == null || RespClient.isValidUtf8(bytes)
+                    val cell = when {
+                        bytes == null -> CellValue.Null
+                        isUtf8 -> CellValue.Text(bytes.toString(Charsets.UTF_8))
+                        else -> CellValue.Blob(bytes.size, bytes)
+                    }
                     ObjectDataPage(
                         obj = obj,
                         columns = listOf(
                             DatabaseObjectField("key", "string", nullable = false, isPrimaryKey = true),
                             DatabaseObjectField("ttl_seconds", "integer", nullable = false),
-                            DatabaseObjectField("value", "string", nullable = true),
+                            DatabaseObjectField("value", if (isUtf8) "string" else "blob", nullable = true),
                         ),
                         rows = listOf(
                             DataRecord(
@@ -226,20 +265,26 @@ class RespKeyValueExecutor(
                                 values = listOf(
                                     CellValue.Text(obj.name),
                                     CellValue.Integer(ttl),
-                                    v?.let { CellValue.Text(it) } ?: CellValue.Null,
+                                    cell,
                                 ),
                             ),
                         ),
                         page = 0,
                         pageSize = safeSize,
                         hasMore = false,
-                        isEditable = true,
+                        isEditable = isUtf8,
                     )
                 }
                 "hash" -> {
-                    val raw = (activeClient.execute("HGETALL", obj.name) as? RespValue.ArrayValue)?.items.orEmpty()
-                    val pairs = raw.chunked(2).mapNotNull { chunk ->
-                        if (chunk.size < 2) null else (scalarText(chunk[0]) ?: "") to (scalarText(chunk[1]) ?: "")
+                    val resp = executeSafe { it.execute("HGETALL", obj.name) }
+                    val pairs = when (resp) {
+                        is RespValue.MapValue -> resp.entries.entries.map { (k, v) ->
+                            (scalarText(k) ?: "") to (scalarText(v) ?: "")
+                        }
+                        is RespValue.ArrayValue -> resp.items.orEmpty().chunked(2).mapNotNull { chunk ->
+                            if (chunk.size < 2) null else (scalarText(chunk[0]) ?: "") to (scalarText(chunk[1]) ?: "")
+                        }
+                        else -> emptyList()
                     }
                     val sliced = pairs.drop(start).take(safeSize + 1)
                     val hasMore = sliced.size > safeSize
@@ -305,9 +350,16 @@ class RespKeyValueExecutor(
                     )
                 }
                 "zset" -> {
-                    val items = (activeClient.execute("ZRANGE", obj.name, start.toString(), stop.toString(), "WITHSCORES") as? RespValue.ArrayValue)?.items.orEmpty()
-                    val pairs = items.chunked(2).mapNotNull { chunk ->
-                        if (chunk.size < 2) null else (scalarText(chunk[0]) ?: "") to (scalarText(chunk[1]) ?: "")
+                    val items = (executeSafe { it.execute("ZRANGE", obj.name, start.toString(), stop.toString(), "WITHSCORES") } as? RespValue.ArrayValue)?.items.orEmpty()
+                    val pairs = if (items.firstOrNull() is RespValue.ArrayValue) {
+                        items.mapNotNull { entry ->
+                            val pair = (entry as? RespValue.ArrayValue)?.items ?: return@mapNotNull null
+                            if (pair.size < 2) null else (scalarText(pair[0]) ?: "") to (scalarText(pair[1]) ?: "")
+                        }
+                    } else {
+                        items.chunked(2).mapNotNull { chunk ->
+                            if (chunk.size < 2) null else (scalarText(chunk[0]) ?: "") to (scalarText(chunk[1]) ?: "")
+                        }
                     }
                     val hasMore = pairs.size > safeSize
                     val rows = pairs.take(safeSize).map { (member, score) ->
@@ -383,14 +435,18 @@ class RespKeyValueExecutor(
         updates: Map<String, DataValue>,
     ): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
-            val activeClient = client ?: error("No active ${engine.displayName} connection.")
             val targetKey = (key as? RecordKey.DocumentId)?.id ?: obj.name
             mutex.withLock {
+                val activeClient = ensureClient()
                 val valueUpdate = updates["value"]
-                if (valueUpdate != null && valueUpdate != DataValue.Missing) {
-                    activeClient.execute("SET", targetKey, dataValueToString(valueUpdate))
-                }
                 val ttlUpdate = updates["ttl_seconds"]
+                if (valueUpdate != null && valueUpdate != DataValue.Missing) {
+                    if (ttlUpdate !is DataValue.Integer) {
+                        activeClient.execute("SET", targetKey, dataValueToString(valueUpdate), "KEEPTTL")
+                    } else {
+                        activeClient.execute("SET", targetKey, dataValueToString(valueUpdate))
+                    }
+                }
                 if (ttlUpdate is DataValue.Integer) {
                     if (ttlUpdate.value < 0) activeClient.execute("PERSIST", targetKey)
                     else activeClient.execute("EXPIRE", targetKey, ttlUpdate.value.toString())
@@ -459,6 +515,7 @@ class RespKeyValueExecutor(
             if (resp.value == "OK") QueryResult.Update(1L, "OK", durationMs)
             else QueryResult.Rows(listOf("result"), listOf(listOf(CellValue.Text(resp.value))), false, durationMs)
         }
+        is RespValue.Error -> QueryResult.Error(resp.message, "", 0, durationMs = durationMs)
         is RespValue.Integer -> QueryResult.Rows(
             columns = listOf("integer"),
             rows = listOf(listOf(CellValue.Integer(resp.value))),
@@ -478,12 +535,20 @@ class RespKeyValueExecutor(
             durationMs = durationMs,
         )
         RespValue.Null -> QueryResult.Rows(listOf("result"), listOf(listOf(CellValue.Null)), false, durationMs)
-        is RespValue.BulkString -> QueryResult.Rows(
-            columns = listOf("value"),
-            rows = listOf(listOf(resp.value?.let { CellValue.Text(it) } ?: CellValue.Null)),
-            truncated = false,
-            durationMs = durationMs,
-        )
+        is RespValue.BulkString -> {
+            val bytes = resp.bytes
+            val cell = when {
+                bytes == null -> CellValue.Null
+                RespClient.isValidUtf8(bytes) -> CellValue.Text(bytes.toString(Charsets.UTF_8))
+                else -> CellValue.Blob(bytes.size, bytes)
+            }
+            QueryResult.Rows(
+                columns = listOf("value"),
+                rows = listOf(listOf(cell)),
+                truncated = false,
+                durationMs = durationMs,
+            )
+        }
         is RespValue.ArrayValue -> {
             val items = resp.items.orEmpty()
             val truncated = items.size > maxRows
@@ -504,7 +569,15 @@ class RespKeyValueExecutor(
 
     private fun toCellValue(v: RespValue): CellValue = when (v) {
         is RespValue.SimpleString -> CellValue.Text(v.value)
-        is RespValue.BulkString -> v.value?.let { CellValue.Text(it) } ?: CellValue.Null
+        is RespValue.Error -> CellValue.Text("ERR: ${v.message}")
+        is RespValue.BulkString -> {
+            val bytes = v.bytes
+            when {
+                bytes == null -> CellValue.Null
+                RespClient.isValidUtf8(bytes) -> CellValue.Text(bytes.toString(Charsets.UTF_8))
+                else -> CellValue.Blob(bytes.size, bytes)
+            }
+        }
         is RespValue.Integer -> CellValue.Integer(v.value)
         is RespValue.DoubleValue -> CellValue.Real(v.value)
         is RespValue.BooleanValue -> CellValue.Text(v.value.toString())
@@ -517,7 +590,15 @@ class RespKeyValueExecutor(
 
     private fun scalarText(v: RespValue): String? = when (v) {
         is RespValue.SimpleString -> v.value
-        is RespValue.BulkString -> v.value
+        is RespValue.Error -> "ERR: ${v.message}"
+        is RespValue.BulkString -> {
+            val bytes = v.bytes
+            when {
+                bytes == null -> null
+                RespClient.isValidUtf8(bytes) -> bytes.toString(Charsets.UTF_8)
+                else -> toCellValue(v).displayText()
+            }
+        }
         is RespValue.Integer -> v.value.toString()
         is RespValue.DoubleValue -> v.value.toString()
         is RespValue.BooleanValue -> v.value.toString()
@@ -591,8 +672,49 @@ class RespKeyValueExecutor(
             }
             i++
         }
+        if (quoteChar != null) {
+            throw IllegalArgumentException("Unterminated quoted argument in command.")
+        }
         if (inToken) tokens.add(current.toString())
         return tokens
+    }
+
+    private fun ensureClient(): RespClient {
+        val existing = client
+        val sock = activeSocket.get()
+        if (existing != null && sock != null && !sock.isClosed) {
+            return existing
+        }
+        val remote = currentConfig ?: error("No active ${engine.displayName} connection.")
+        val newSock = openAndAuthenticate(remote)
+        activeSocket.set(newSock)
+        return RespClient(newSock).also { client = it }
+    }
+
+    private inline fun <T> executeSafe(block: (RespClient) -> T): T {
+        val activeClient = ensureClient()
+        return try {
+            block(activeClient)
+        } catch (e: RespServerException) {
+            throw e
+        } catch (e: Exception) {
+            invalidateConnectionSync()
+            throw e
+        }
+    }
+
+    private fun invalidateConnectionSync() {
+        client = null
+        activeSocket.getAndSet(null)?.let { runCatching { it.close() } }
+    }
+
+    private fun invalidateConnectionAsync() {
+        client = null
+        val sock = activeSocket.getAndSet(null) ?: return
+        Thread({ runCatching { sock.close() } }, "mind-resp-cancel").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun elapsedMs(startNanos: Long): Long =

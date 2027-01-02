@@ -83,6 +83,44 @@ class EditorSessionInitTest {
     }
 
     @Test
+    fun `switching from non-SQL back to SQL recomputes diagnostics without text edit`() = runBlocking {
+        val tempDir = Files.createTempDirectory("mind_editor_session_diag").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repo = DocumentDraftRepository(tempDir, Dispatchers.Unconfined)
+            val session = EditorSession(
+                draftRepository = repo,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+                scope = scope,
+            )
+            yield()
+
+            session.activeState.edit {
+                replace(0, length, "SELECT (1")
+                selection = TextRange(9)
+            }
+            Snapshot.sendApplyNotifications()
+            delay(320)
+            assertTrue("Expected unclosed bracket diagnostic in SQL mode", session.diagnostics.value.isNotEmpty())
+
+            session.setDialectEngine(engineId = "mongodb", queryLanguage = "json")
+            yield()
+            assertTrue("Expected diagnostics cleared in JSON mode", session.diagnostics.value.isEmpty())
+
+            session.setDialectEngine(engineId = "sqlite", queryLanguage = "sql-sqlite")
+            delay(320)
+            assertTrue(
+                "Expected diagnostics recomputed when returning to SQL mode without text edit",
+                session.diagnostics.value.isNotEmpty(),
+            )
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `SQLite and PostgreSQL highlight keywords strings comments numbers and identifiers`() = runBlocking {
         val tempDir = Files.createTempDirectory("mind_editor_session_hl").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)

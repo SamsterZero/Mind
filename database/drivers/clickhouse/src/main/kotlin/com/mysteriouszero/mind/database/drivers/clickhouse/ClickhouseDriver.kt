@@ -32,10 +32,13 @@ import com.mysteriouszero.mind.database.common.JsonCodec
 import com.mysteriouszero.mind.database.common.SqlDialect
 import com.mysteriouszero.mind.database.common.SqlStatementSplitter
 import com.mysteriouszero.mind.database.common.StatementExecutionKind
+import java.io.EOFException
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.util.UUID
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -176,7 +179,13 @@ class ClickhouseExecutor(
             results = listOf(QueryResult.Error("No active ClickHouse connection.", sql, 0, durationMs = 0L)),
             totalDurationMs = 0L,
         )
-        onCancelHook?.invoke { cancelActiveQuery() }
+        val cancelled = AtomicBoolean(false)
+        val scriptHttp = AtomicReference<HttpURLConnection?>(null)
+        val scriptQid = AtomicReference<String?>(null)
+        onCancelHook?.invoke {
+            cancelled.set(true)
+            cancelActiveQuery(scriptHttp, scriptQid)
+        }
 
         val statements = SqlStatementSplitter.split(sql, SqlDialect.CLICKHOUSE)
         if (statements.isEmpty()) {
@@ -185,6 +194,17 @@ class ClickhouseExecutor(
 
         val results = ArrayList<QueryResult>(statements.size)
         for (stmt in statements) {
+            if (cancelled.get()) {
+                results.add(
+                    QueryResult.Error(
+                        message = "Query cancelled.",
+                        statementSql = stmt.sql,
+                        statementStartOffset = stmt.startOffset,
+                        durationMs = 0L,
+                    ),
+                )
+                break
+            }
             val stmtStart = System.nanoTime()
             val kind = SqlStatementSplitter.classifyExecution(stmt.sql)
             val isRowQuery = kind == StatementExecutionKind.QUERY_WITH_ROWS ||
@@ -194,15 +214,36 @@ class ClickhouseExecutor(
                         s.startsWith("DESC ", ignoreCase = true) ||
                         s.startsWith("EXISTS ", ignoreCase = true)
                 }
-            val queryToSend = if (isRowQuery && !hasFormatClause(stmt.sql)) {
-                "${stmt.sql.trimEnd(';', ' ', '\n', '\r', '\t')} FORMAT JSONCompact"
-            } else {
-                stmt.sql
-            }
             val qid = "mind_${UUID.randomUUID().toString().replace("-", "")}"
+            scriptQid.set(qid)
             activeQueryId.set(qid)
+            if (cancelled.get()) {
+                scriptQid.compareAndSet(qid, null)
+                activeQueryId.compareAndSet(qid, null)
+                results.add(
+                    QueryResult.Error(
+                        message = "Query cancelled.",
+                        statementSql = stmt.sql,
+                        statementStartOffset = stmt.startOffset,
+                        durationMs = 0L,
+                    ),
+                )
+                break
+            }
+            val nonJsonFormat = hasExplicitNonJsonFormat(stmt.sql)
+            val defaultFormat = if (isRowQuery && !nonJsonFormat) "JSONCompact" else null
+            val serverMaxRows = if (isRowQuery && !nonJsonFormat && maxRows > 0) maxRows + 1 else null
             try {
-                val resp = executeHttp(cfg, resolvedUseHttps, queryToSend, qid)
+                val resp = executeHttp(
+                    config = cfg,
+                    useHttps = resolvedUseHttps,
+                    query = stmt.sql,
+                    queryId = qid,
+                    defaultFormat = defaultFormat,
+                    maxResultRows = serverMaxRows,
+                    cancelConnSlot = scriptHttp,
+                    cancelledFlag = cancelled,
+                )
                 val duration = elapsedMs(stmtStart)
                 if (resp.status !in 200..299) {
                     results.add(
@@ -215,7 +256,19 @@ class ClickhouseExecutor(
                     )
                     break
                 }
-                if (isRowQuery && !hasExplicitNonJsonFormat(stmt.sql)) {
+                val bodyException = detectClickHouseBodyException(resp.body)
+                if (bodyException != null) {
+                    results.add(
+                        QueryResult.Error(
+                            message = bodyException,
+                            statementSql = stmt.sql,
+                            statementStartOffset = stmt.startOffset,
+                            durationMs = duration,
+                        ),
+                    )
+                    break
+                }
+                if (isRowQuery && !nonJsonFormat) {
                     results.add(parseJsonCompactResult(resp.body, maxRows, duration))
                 } else {
                     results.add(
@@ -229,7 +282,7 @@ class ClickhouseExecutor(
             } catch (e: Exception) {
                 results.add(
                     QueryResult.Error(
-                        message = e.message ?: "ClickHouse query failed.",
+                        message = e.message ?: if (cancelled.get()) "Query cancelled." else "ClickHouse query failed.",
                         statementSql = stmt.sql,
                         statementStartOffset = stmt.startOffset,
                         durationMs = elapsedMs(stmtStart),
@@ -237,6 +290,7 @@ class ClickhouseExecutor(
                 )
                 break
             } finally {
+                scriptQid.compareAndSet(qid, null)
                 activeQueryId.compareAndSet(qid, null)
             }
         }
@@ -314,8 +368,11 @@ class ClickhouseExecutor(
         if (resp.status !in 200..299) {
             error(resp.body.trim().ifBlank { "ClickHouse HTTP ${resp.status}" })
         }
-        val parsed = parseJsonCompactResult(resp.body, pageSize, 0L) as QueryResult.Rows
-        val fields = details?.fields ?: parsed.columns.map { DatabaseObjectField(it, "String") }
+        val parsed = parseJsonCompactResult(resp.body, pageSize, 0L)
+        val detailsByName = details?.fields?.associateBy { it.name }.orEmpty()
+        val fields = parsed.columns.map { colName ->
+            detailsByName[colName] ?: DatabaseObjectField(colName, "String")
+        }
         ObjectDataPage(
             obj = obj,
             columns = fields,
@@ -379,22 +436,27 @@ class ClickhouseExecutor(
         else -> CellValue.Text(JsonCodec.stringify(value))
     }
 
-    private fun cancelActiveQuery() {
-        val qid = activeQueryId.getAndSet(null)
-        activeHttp.getAndSet(null)?.disconnect()
+    private fun cancelActiveQuery(
+        connSlot: AtomicReference<HttpURLConnection?> = activeHttp,
+        qidSlot: AtomicReference<String?> = activeQueryId,
+    ) {
+        val qid = qidSlot.getAndSet(null)
+        val conn = connSlot.getAndSet(null)
         val cfg = currentConfig
-        if (qid != null && cfg != null) {
-            Thread(
-                {
+        if (conn == null && (qid == null || cfg == null)) return
+        Thread(
+            {
+                runCatching { conn?.disconnect() }
+                if (qid != null && cfg != null) {
                     runCatching {
                         executeHttp(cfg, resolvedUseHttps, "KILL QUERY WHERE query_id = '${escapeSqlLiteral(qid)}' SYNC", null)
                     }
-                },
-                "mind-ch-cancel",
-            ).apply {
-                isDaemon = true
-                start()
-            }
+                }
+            },
+            "mind-ch-cancel",
+        ).apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -405,10 +467,10 @@ class ClickhouseExecutor(
     ): Pair<Boolean, HttpResponse> {
         val useHttpsFirst = config.tlsMode != TlsMode.DISABLE
         return try {
-            useHttpsFirst to executeHttp(config, useHttpsFirst, query, queryId)
+            useHttpsFirst to executeHttp(config, useHttpsFirst, query, queryId, isProbe = true)
         } catch (e: Exception) {
             if (config.tlsMode == TlsMode.PREFER && HttpTlsHelper.isTlsHandshakeFailure(e)) {
-                false to executeHttp(config, false, query, queryId)
+                false to executeHttp(config, false, query, queryId, isProbe = true)
             } else {
                 throw e
             }
@@ -420,11 +482,21 @@ class ClickhouseExecutor(
         useHttps: Boolean,
         query: String,
         queryId: String?,
+        defaultFormat: String? = null,
+        maxResultRows: Int? = null,
+        isProbe: Boolean = false,
+        cancelConnSlot: AtomicReference<HttpURLConnection?>? = null,
+        cancelledFlag: AtomicBoolean? = null,
     ): HttpResponse {
         val params = buildList {
             val db = config.database.trim()
             if (db.isNotEmpty()) add("database=${encodeParam(db)}")
             if (!queryId.isNullOrBlank()) add("query_id=${encodeParam(queryId)}")
+            if (!defaultFormat.isNullOrBlank()) add("default_format=${encodeParam(defaultFormat)}")
+            if (maxResultRows != null && maxResultRows > 0) {
+                add("max_result_rows=$maxResultRows")
+                add("result_overflow_mode=break")
+            }
         }
         val path = if (params.isEmpty()) "/" else "/?${params.joinToString("&")}"
         val conn = HttpTlsHelper.openConnection(
@@ -434,8 +506,15 @@ class ClickhouseExecutor(
             useHttps = useHttps,
             tlsMode = config.tlsMode,
             caCertificatePem = config.caCertificatePem,
+            isProbe = isProbe,
         )
-        activeHttp.set(conn)
+        conn.instanceFollowRedirects = false
+        cancelConnSlot?.set(conn)
+        if (cancelledFlag?.get() == true) {
+            cancelConnSlot?.compareAndSet(conn, null)
+            runCatching { conn.disconnect() }
+            throw CancellationException("Query cancelled.")
+        }
         return try {
             conn.requestMethod = "POST"
             conn.doOutput = true
@@ -452,17 +531,74 @@ class ClickhouseExecutor(
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             HttpResponse(status, text)
         } finally {
-            activeHttp.compareAndSet(conn, null)
+            cancelConnSlot?.compareAndSet(conn, null)
             conn.disconnect()
         }
     }
 
-    private fun hasFormatClause(sql: String): Boolean =
-        Regex("""\bFORMAT\s+[A-Za-z0-9_]+\s*;?\s*$""", RegexOption.IGNORE_CASE).containsMatchIn(sql.trim())
-
     private fun hasExplicitNonJsonFormat(sql: String): Boolean {
-        val match = Regex("""\bFORMAT\s+([A-Za-z0-9_]+)\s*;?\s*$""", RegexOption.IGNORE_CASE).find(sql.trim())
+        val tail = stripTrailingSqlCommentsAndSemicolons(sql)
+        val match = Regex("""\bFORMAT\s+([A-Za-z0-9_]+)\s*$""", RegexOption.IGNORE_CASE).find(tail)
         return match != null && !match.groupValues[1].equals("JSONCompact", ignoreCase = true)
+    }
+
+    private fun stripTrailingSqlCommentsAndSemicolons(sql: String): String {
+        val tokens = ArrayList<String>()
+        var i = 0
+        val len = sql.length
+        while (i < len) {
+            val c = sql[i]
+            when {
+                c.isWhitespace() -> i++
+                c == '-' && i + 1 < len && sql[i + 1] == '-' -> {
+                    while (i < len && sql[i] != '\n') i++
+                }
+                c == '#' -> {
+                    while (i < len && sql[i] != '\n') i++
+                }
+                c == '/' && i + 1 < len && sql[i + 1] == '*' -> {
+                    i += 2
+                    while (i + 1 < len && !(sql[i] == '*' && sql[i + 1] == '/')) i++
+                    i = (i + 2).coerceAtMost(len)
+                }
+                c == '\'' || c == '"' || c == '`' -> {
+                    val q = c
+                    val start = i
+                    i++
+                    while (i < len) {
+                        if (q == '\'' && sql[i] == '\\' && i + 1 < len) {
+                            i += 2
+                        } else if (sql[i] == q) {
+                            i++
+                            if (i < len && sql[i] == q) i++ else break
+                        } else {
+                            i++
+                        }
+                    }
+                    tokens.add(sql.substring(start, i))
+                }
+                c == ';' -> i++
+                c.isLetterOrDigit() || c == '_' -> {
+                    val start = i
+                    while (i < len && (sql[i].isLetterOrDigit() || sql[i] == '_')) i++
+                    tokens.add(sql.substring(start, i))
+                }
+                else -> {
+                    tokens.add(c.toString())
+                    i++
+                }
+            }
+        }
+        return tokens.takeLast(2).joinToString(" ")
+    }
+
+    private fun detectClickHouseBodyException(body: String): String? {
+        val idx = body.lastIndexOf("DB::Exception:")
+        if (idx < 0) return null
+        val prefix = body.substring(0, idx)
+        if (!Regex("""Code:\s*\d+\.\s*$""").containsMatchIn(prefix)) return null
+        val lineStart = prefix.lastIndexOf('\n').let { if (it < 0) 0 else it + 1 }
+        return body.substring(lineStart).trim().take(500)
     }
 
     private fun quoteIdent(name: String): String = "`${name.replace("`", "``")}`"

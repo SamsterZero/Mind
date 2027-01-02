@@ -187,6 +187,47 @@ class RespKeyValueExecutorTest {
 
         val errRes = exec.executeCommand("BADCMD")
         assertTrue(errRes.hasError)
+
+        val badQuoteRes = exec.executeCommand("SET k \"unterminated")
+        assertTrue(badQuoteRes.hasError)
         exec.close()
+    }
+
+    @Test
+    fun `RespClient consumes nested aggregate error without desynchronizing and preserves binary bytes`() {
+        val server = java.net.ServerSocket(0)
+        val serverThread = Thread {
+            server.accept().use { sock ->
+                val out = sock.getOutputStream()
+                val inp = sock.getInputStream()
+                val buf = ByteArray(1024)
+                inp.read(buf)
+                out.write("*2\r\n-ERR inner failure\r\n:7\r\n".toByteArray(Charsets.UTF_8))
+                out.flush()
+                inp.read(buf)
+                out.write("+OK\r\n".toByteArray(Charsets.UTF_8))
+                out.flush()
+                inp.read(buf)
+                out.write(byteArrayOf('$'.code.toByte(), '2'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte(), 0xFF.toByte(), 0xFE.toByte(), '\r'.code.toByte(), '\n'.code.toByte()))
+                out.flush()
+            }
+        }
+        serverThread.start()
+        try {
+            java.net.Socket("127.0.0.1", server.localPort).use { sock ->
+                val client = RespClient(sock)
+                val nested = client.execute("MULTI_ERR") as RespValue.ArrayValue
+                assertEquals(RespValue.Error("ERR inner failure"), nested.items!![0])
+                assertEquals(RespValue.Integer(7L), nested.items!![1])
+                assertEquals(RespValue.SimpleString("OK"), client.execute("PING"))
+                val bin = client.execute("GET", "bin") as RespValue.BulkString
+                assertTrue(bin.bytes!!.contentEquals(byteArrayOf(0xFF.toByte(), 0xFE.toByte())))
+                assertTrue(!RespClient.isValidUtf8(bin.bytes!!))
+                Unit
+            }
+        } finally {
+            server.close()
+            serverThread.join(2000)
+        }
     }
 }

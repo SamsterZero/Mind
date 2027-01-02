@@ -45,13 +45,21 @@ object HttpTlsHelper {
         caCertificatePem: String?,
         connectTimeoutMs: Int = 10_000,
         readTimeoutMs: Int = 30_000,
+        isProbe: Boolean = false,
     ): HttpURLConnection {
         val scheme = if (useHttps) "https" else "http"
+        val trimmedHost = host.trim()
+        val authorityHost = if (trimmedHost.contains(':') && !trimmedHost.startsWith("[")) {
+            "[$trimmedHost]"
+        } else {
+            trimmedHost
+        }
         val normalizedPath = if (pathAndQuery.startsWith("/")) pathAndQuery else "/$pathAndQuery"
-        val url = URL("$scheme://${host.trim()}:$port$normalizedPath")
+        val url = URL("$scheme://$authorityHost:$port$normalizedPath")
         val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = if (useHttps && tlsMode == TlsMode.PREFER) minOf(connectTimeoutMs, 3_000) else connectTimeoutMs
-        conn.readTimeout = if (useHttps && tlsMode == TlsMode.PREFER) minOf(readTimeoutMs, 3_000) else readTimeoutMs
+        val useShortProbeTimeout = isProbe && useHttps && tlsMode == TlsMode.PREFER
+        conn.connectTimeout = if (useShortProbeTimeout) minOf(connectTimeoutMs, 3_000) else connectTimeoutMs
+        conn.readTimeout = if (useShortProbeTimeout) minOf(readTimeoutMs, 3_000) else readTimeoutMs
         if (conn is HttpsURLConnection) {
             when (tlsMode) {
                 TlsMode.DISABLE -> Unit

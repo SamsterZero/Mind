@@ -24,7 +24,9 @@ import com.mysteriouszero.mind.database.api.cleanDatabaseDisplayName
 import com.mysteriouszero.mind.database.common.SocketTlsHelper
 import com.mysteriouszero.mind.database.common.SqlDialect
 import com.mysteriouszero.mind.database.common.SqlStatementSplitter
+import java.io.IOException
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -137,20 +139,65 @@ class CqlWideColumnExecutor(
         onCancelHook: ((() -> Unit) -> Unit)?,
     ): QueryExecutionSummary = withContext(ioDispatcher) {
         val scriptStart = System.nanoTime()
-        val activeClient = client ?: return@withContext QueryExecutionSummary(
-            results = listOf(QueryResult.Error("No active ${engine.displayName} connection.", command, 0, durationMs = 0L)),
-            totalDurationMs = 0L,
-        )
-        onCancelHook?.invoke { activeSocket.get()?.let { runCatching { it.close() } } }
+        if (currentConfig == null && client == null) {
+            return@withContext QueryExecutionSummary(
+                results = listOf(QueryResult.Error("No active ${engine.displayName} connection.", command, 0, durationMs = 0L)),
+                totalDurationMs = 0L,
+            )
+        }
+        val cancelled = AtomicBoolean(false)
+        onCancelHook?.invoke {
+            cancelled.set(true)
+            invalidateConnectionAsync()
+        }
 
-        val statements = SqlStatementSplitter.split(command, SqlDialect.POSTGRESQL)
+        val statements = splitCqlStatements(command)
         if (statements.isEmpty()) return@withContext QueryExecutionSummary(emptyList(), 0L)
 
+        val boundedPageSize = if (maxRows > 0) maxRows + 1 else 500
         val results = ArrayList<QueryResult>(statements.size)
         for (stmt in statements) {
+            if (cancelled.get()) {
+                results.add(
+                    QueryResult.Error(
+                        message = "CQL execution cancelled.",
+                        statementSql = stmt.sql,
+                        statementStartOffset = stmt.startOffset,
+                        durationMs = 0L,
+                    ),
+                )
+                break
+            }
             val stmtStart = System.nanoTime()
             try {
-                val res = mutex.withLock { activeClient.query(stmt.sql) }
+                val res = mutex.withLock {
+                    if (cancelled.get()) error("CQL execution cancelled.")
+                    val activeClient = ensureClient()
+                    try {
+                        val first = activeClient.query(stmt.sql, pageSize = boundedPageSize)
+                        if (first is CqlResult.Rows && first.pagingState != null && first.rows.size <= maxRows) {
+                            val combined = first.rows.toMutableList()
+                            var nextState = first.pagingState
+                            while (nextState != null && combined.size <= maxRows) {
+                                if (cancelled.get()) error("CQL execution cancelled.")
+                                val remaining = (maxRows + 1 - combined.size).coerceAtLeast(1)
+                                val nextPage = activeClient.query(stmt.sql, pageSize = remaining, pagingState = nextState)
+                                    as? CqlResult.Rows ?: break
+                                combined.addAll(nextPage.rows)
+                                nextState = nextPage.pagingState
+                            }
+                            CqlResult.Rows(first.columns, combined, nextState)
+                        } else {
+                            first
+                        }
+                    } catch (e: IOException) {
+                        invalidateConnectionSync()
+                        throw e
+                    } catch (e: IllegalStateException) {
+                        invalidateConnectionSync()
+                        throw e
+                    }
+                }
                 val duration = elapsedMs(stmtStart)
                 results.add(
                     when (res) {
@@ -158,19 +205,10 @@ class CqlWideColumnExecutor(
                         is CqlResult.SetKeyspace -> QueryResult.Update(0L, "Keyspace set to ${res.keyspace}", duration)
                         is CqlResult.SchemaChange -> QueryResult.Update(0L, res.summary, duration)
                         is CqlResult.Rows -> {
-                            val combined = res.rows.toMutableList()
-                            var nextState = res.pagingState
-                            while (nextState != null && combined.size <= maxRows) {
-                                val nextPage = mutex.withLock {
-                                    activeClient.query(stmt.sql, pagingState = nextState)
-                                } as? CqlResult.Rows ?: break
-                                combined.addAll(nextPage.rows)
-                                nextState = nextPage.pagingState
-                            }
-                            val truncated = combined.size > maxRows || nextState != null
+                            val truncated = res.rows.size > maxRows || res.pagingState != null
                             QueryResult.Rows(
                                 columns = res.columns.map { it.name },
-                                rows = if (combined.size > maxRows) combined.take(maxRows) else combined,
+                                rows = if (res.rows.size > maxRows) res.rows.take(maxRows) else res.rows,
                                 truncated = truncated,
                                 durationMs = duration,
                             )
@@ -180,7 +218,7 @@ class CqlWideColumnExecutor(
             } catch (e: Exception) {
                 results.add(
                     QueryResult.Error(
-                        message = e.message ?: "CQL query failed.",
+                        message = e.message ?: if (cancelled.get()) "CQL execution cancelled." else "CQL query failed.",
                         statementSql = stmt.sql,
                         statementStartOffset = stmt.startOffset,
                         durationMs = elapsedMs(stmtStart),
@@ -268,7 +306,10 @@ class CqlWideColumnExecutor(
             pagingState = res.pagingState
         }
         val hasMore = pagingState != null
-        val columns = details?.fields ?: res.columns.map { DatabaseObjectField(it.name, "text") }
+        val detailsByName = details?.fields?.associateBy { it.name }.orEmpty()
+        val columns = res.columns.map { col ->
+            detailsByName[col.name] ?: DatabaseObjectField(col.name, "text")
+        }
         ObjectDataPage(
             obj = obj,
             columns = columns,
@@ -298,6 +339,132 @@ class CqlWideColumnExecutor(
 
     override suspend fun deleteRecord(obj: DatabaseObject, key: RecordKey): Result<Unit> =
         Result.failure(UnsupportedOperationException("Use CQL DELETE statements in the editor for ${engine.displayName}."))
+
+    private fun ensureClient(): CqlClient {
+        val existing = client
+        val sock = activeSocket.get()
+        if (existing != null && sock != null && !sock.isClosed) {
+            return existing
+        }
+        val remote = currentConfig ?: error("No active ${engine.displayName} connection.")
+        val socket = SocketTlsHelper.connect(
+            host = remote.host,
+            port = remote.port,
+            tlsMode = remote.tlsMode,
+            caCertificatePem = remote.caCertificatePem,
+        )
+        val newClient = CqlClient(socket)
+        try {
+            newClient.connectAndAuthenticate(remote.username, remote.password)
+            val ks = remote.database.trim()
+            if (ks.isNotEmpty()) {
+                newClient.query("USE ${quoteIdent(ks)}")
+            }
+        } catch (e: Exception) {
+            runCatching { newClient.close() }
+            throw e
+        }
+        client = newClient
+        activeSocket.set(socket)
+        return newClient
+    }
+
+    private fun invalidateConnectionSync() {
+        client = null
+        activeSocket.getAndSet(null)?.let { runCatching { it.close() } }
+    }
+
+    private fun invalidateConnectionAsync() {
+        client = null
+        val sock = activeSocket.getAndSet(null) ?: return
+        Thread({ runCatching { sock.close() } }, "mind-cql-cancel").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private data class CqlStatement(val sql: String, val startOffset: Int)
+
+    private fun splitCqlStatements(source: CharSequence): List<CqlStatement> {
+        val statements = ArrayList<CqlStatement>()
+        val len = source.length
+        var i = 0
+        var stmtStart = 0
+        var inBatch = false
+        val recentWords = ArrayDeque<String>(4)
+
+        fun recordWord(word: String) {
+            val upper = word.uppercase()
+            if (recentWords.size == 4) recentWords.removeFirst()
+            recentWords.addLast(upper)
+            if (upper == "BATCH") {
+                val prev = recentWords.elementAtOrNull(recentWords.size - 2)
+                val prev2 = recentWords.elementAtOrNull(recentWords.size - 3)
+                when {
+                    prev == "BEGIN" || (prev2 == "BEGIN" && (prev == "UNLOGGED" || prev == "COUNTER")) -> inBatch = true
+                    prev == "APPLY" -> inBatch = false
+                }
+            }
+        }
+
+        fun emitStatement(endIdx: Int) {
+            val raw = source.subSequence(stmtStart, endIdx).toString().trim()
+            if (raw.isNotEmpty()) {
+                val leadingTrim = source.subSequence(stmtStart, endIdx).indexOfFirst { !it.isWhitespace() }
+                val startOffset = if (leadingTrim >= 0) stmtStart + leadingTrim else stmtStart
+                statements.add(CqlStatement(raw, startOffset))
+            }
+            stmtStart = endIdx + 1
+            recentWords.clear()
+        }
+
+        while (i < len) {
+            val c = source[i]
+            when {
+                c.isWhitespace() -> i++
+                (c == '-' && i + 1 < len && source[i + 1] == '-') ||
+                    (c == '/' && i + 1 < len && source[i + 1] == '/') -> {
+                    while (i < len && source[i] != '\n') i++
+                }
+                c == '/' && i + 1 < len && source[i + 1] == '*' -> {
+                    i += 2
+                    while (i + 1 < len && !(source[i] == '*' && source[i + 1] == '/')) i++
+                    i = (i + 2).coerceAtMost(len)
+                }
+                c == '\'' || c == '"' -> {
+                    val q = c
+                    i++
+                    while (i < len) {
+                        if (source[i] == q) {
+                            i++
+                            if (i < len && source[i] == q) i++ else break
+                        } else {
+                            i++
+                        }
+                    }
+                }
+                c == '$' && i + 1 < len && source[i + 1] == '$' -> {
+                    i += 2
+                    while (i + 1 < len && !(source[i] == '$' && source[i + 1] == '$')) i++
+                    i = (i + 2).coerceAtMost(len)
+                }
+                c == ';' && !inBatch -> {
+                    emitStatement(i)
+                    i++
+                }
+                c.isLetterOrDigit() || c == '_' -> {
+                    val wStart = i
+                    while (i < len && (source[i].isLetterOrDigit() || source[i] == '_')) i++
+                    recordWord(source.subSequence(wStart, i).toString())
+                }
+                else -> i++
+            }
+        }
+        if (stmtStart < len) {
+            emitStatement(len)
+        }
+        return statements
+    }
 
     private fun quoteIdent(name: String): String = "\"${name.replace("\"", "\"\"")}\""
 

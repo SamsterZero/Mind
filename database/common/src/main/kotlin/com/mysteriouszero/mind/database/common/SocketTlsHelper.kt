@@ -2,6 +2,7 @@ package com.mysteriouszero.mind.database.common
 
 import com.mysteriouszero.mind.database.api.TlsMode
 import java.io.EOFException
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketException
@@ -47,10 +48,12 @@ object SocketTlsHelper {
         if (tlsMode == TlsMode.DISABLE) {
             return openPlainSocket(trimmedHost, port, connectTimeoutMs, readTimeoutMs)
         }
+        val raw = openPlainSocket(trimmedHost, port, connectTimeoutMs, readTimeoutMs)
         return try {
-            openTlsSocket(trimmedHost, port, tlsMode, caCertificatePem, connectTimeoutMs, readTimeoutMs)
+            upgradeToTlsSocket(raw, trimmedHost, port, tlsMode, caCertificatePem, connectTimeoutMs, readTimeoutMs)
         } catch (e: Exception) {
-            if (tlsMode == TlsMode.PREFER && isTlsFailure(e)) {
+            runCatching { raw.close() }
+            if (tlsMode == TlsMode.PREFER && isPlaintextFallbackTlsFailure(e)) {
                 openPlainSocket(trimmedHost, port, connectTimeoutMs, readTimeoutMs)
             } else {
                 throw e
@@ -68,7 +71,8 @@ object SocketTlsHelper {
         soTimeout = readTimeoutMs
     }
 
-    private fun openTlsSocket(
+    private fun upgradeToTlsSocket(
+        raw: Socket,
         host: String,
         port: Int,
         tlsMode: TlsMode,
@@ -81,15 +85,13 @@ object SocketTlsHelper {
             TlsMode.VERIFY_CA, TlsMode.VERIFY_FULL -> SystemOrCustomCaSslSocketFactory(caCertificatePem)
             TlsMode.DISABLE -> error("Unreachable")
         }
-        val raw = openPlainSocket(host, port, connectTimeoutMs, readTimeoutMs)
-        val sslSocket = try {
-            factory.createSocket(raw, host, port, true) as SSLSocket
-        } catch (e: Exception) {
-            runCatching { raw.close() }
-            throw e
-        }
+        val sslSocket = factory.createSocket(raw, host, port, true) as SSLSocket
         return try {
-            sslSocket.soTimeout = connectTimeoutMs.coerceAtMost(3_000)
+            sslSocket.soTimeout = if (tlsMode == TlsMode.PREFER) {
+                connectTimeoutMs.coerceAtMost(3_000)
+            } else {
+                connectTimeoutMs
+            }
             sslSocket.startHandshake()
             if (tlsMode == TlsMode.VERIFY_FULL) {
                 val verifier = HttpsURLConnection.getDefaultHostnameVerifier()
@@ -103,6 +105,18 @@ object SocketTlsHelper {
             runCatching { sslSocket.close() }
             throw e
         }
+    }
+
+    /**
+     * Only fall back to plaintext in [TlsMode.PREFER] when the server clearly rejected TLS or
+     * closed the TLS handshake, never on ambiguous timeouts or TCP connect failures.
+     */
+    private fun isPlaintextFallbackTlsFailure(error: Throwable): Boolean {
+        val causes = generateSequence(error) { it.cause }.toList()
+        if (causes.any { it is SocketTimeoutException || it is ConnectException }) {
+            return false
+        }
+        return causes.any { it is SSLException || it is EOFException || it is SocketException }
     }
 
     fun isTlsFailure(error: Throwable): Boolean =

@@ -31,6 +31,8 @@ import com.mysteriouszero.mind.database.common.JsonCodec
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.util.Base64
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -173,14 +175,29 @@ class CouchdbExecutor(
                 cfg,
                 resolvedUseHttps,
                 "GET",
-                "/${encodeSegment(targetDb)}/_all_docs?startkey=%22_design/%22&endkey=%22_design0%22",
+                "/${encodeSegment(targetDb)}/_all_docs?startkey=%22_design/%22&endkey=%22_design0%22&include_docs=true",
             )
             if (designResp.status in 200..299) {
                 val parsed = runCatching { JsonCodec.parse(designResp.body) as? Map<*, *> }.getOrNull()
                 val rows = parsed?.get("rows") as? List<*>
                 rows?.forEach { row ->
-                    val id = (row as? Map<*, *>)?.get("id")?.toString()
-                    if (!id.isNullOrBlank()) {
+                    val rowMap = row as? Map<*, *> ?: return@forEach
+                    val id = rowMap["id"]?.toString() ?: return@forEach
+                    val designName = id.removePrefix("_design/")
+                    val doc = rowMap["doc"] as? Map<*, *>
+                    val views = doc?.get("views") as? Map<*, *>
+                    if (views != null && views.isNotEmpty()) {
+                        views.keys.forEach { viewKey ->
+                            val viewName = viewKey?.toString() ?: return@forEach
+                            list.add(
+                                DatabaseObject(
+                                    name = "$designName/$viewName",
+                                    kind = DatabaseObjectKind.VIEW,
+                                    schema = targetDb,
+                                ),
+                            )
+                        }
+                    } else if (id.isNotBlank()) {
                         list.add(DatabaseObject(name = id, kind = DatabaseObjectKind.VIEW, schema = targetDb))
                     }
                 }
@@ -225,11 +242,19 @@ class CouchdbExecutor(
         val dbName = obj.schema ?: obj.name
         val skip = page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)
         val limit = pageSize.coerceAtLeast(1) + 1
+        val path = if (obj.kind == DatabaseObjectKind.VIEW && obj.name.contains('/')) {
+            val slash = obj.name.indexOf('/')
+            val design = obj.name.substring(0, slash).removePrefix("_design/")
+            val view = obj.name.substring(slash + 1)
+            "/${encodeSegment(dbName)}/_design/${encodeSegment(design)}/_view/${encodeSegment(view)}?include_docs=true&limit=$limit&skip=$skip"
+        } else {
+            "/${encodeSegment(dbName)}/_all_docs?include_docs=true&limit=$limit&skip=$skip"
+        }
         val resp = executeHttp(
             cfg,
             resolvedUseHttps,
             "GET",
-            "/${encodeSegment(dbName)}/_all_docs?include_docs=true&limit=$limit&skip=$skip",
+            path,
         )
         if (resp.status !in 200..299) {
             error("Failed to browse '$dbName' (HTTP ${resp.status}): ${extractError(resp.body)}")
@@ -388,28 +413,45 @@ class CouchdbExecutor(
             results = listOf(QueryResult.Error("No active CouchDB connection.", command, 0, durationMs = 0L)),
             totalDurationMs = 0L,
         )
-        onCancelHook?.invoke { activeHttp.getAndSet(null)?.disconnect() }
+        val cancelled = AtomicBoolean(false)
+        val commandHttp = AtomicReference<HttpURLConnection?>(null)
+        onCancelHook?.invoke {
+            cancelled.set(true)
+            val conn = commandHttp.getAndSet(null)
+            if (conn != null) {
+                Thread({ runCatching { conn.disconnect() } }, "mind-couch-cancel").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
 
         val trimmed = command.trim()
         if (trimmed.isEmpty()) {
             return@withContext QueryExecutionSummary(emptyList(), 0L)
         }
+        if (cancelled.get()) {
+            return@withContext QueryExecutionSummary(
+                results = listOf(QueryResult.Error("Command cancelled.", command, 0, durationMs = 0L)),
+                totalDurationMs = 0L,
+            )
+        }
 
         val result: QueryResult = try {
             if (trimmed.startsWith("{")) {
-                executeJsonCommand(cfg, trimmed, maxRows, startNanos)
+                executeJsonCommand(cfg, trimmed, maxRows, startNanos, commandHttp, cancelled)
             } else {
-                executeHttpCommand(cfg, trimmed, maxRows, startNanos)
+                executeHttpCommand(cfg, trimmed, maxRows, startNanos, commandHttp, cancelled)
             }
         } catch (e: Exception) {
             QueryResult.Error(
-                message = e.message ?: "CouchDB command failed.",
+                message = e.message ?: if (cancelled.get()) "Command cancelled." else "CouchDB command failed.",
                 statementSql = command,
                 statementStartOffset = 0,
                 durationMs = elapsedMs(startNanos),
             )
         } finally {
-            activeHttp.set(null)
+            commandHttp.set(null)
         }
         QueryExecutionSummary(results = listOf(result), totalDurationMs = elapsedMs(startNanos))
     }
@@ -419,6 +461,8 @@ class CouchdbExecutor(
         jsonText: String,
         maxRows: Int,
         startNanos: Long,
+        commandHttp: AtomicReference<HttpURLConnection?>,
+        cancelled: AtomicBoolean,
     ): QueryResult {
         val parsed = JsonCodec.parse(jsonText) as? Map<*, *>
             ?: return QueryResult.Error("Command JSON must be an object.", jsonText, 0, durationMs = elapsedMs(startNanos))
@@ -426,22 +470,37 @@ class CouchdbExecutor(
 
         return when {
             parsed.containsKey("source") && parsed.containsKey("target") -> {
-                val resp = executeHttp(cfg, resolvedUseHttps, "POST", "/_replicate", jsonText)
+                val resp = executeHttp(cfg, resolvedUseHttps, "POST", "/_replicate", jsonText, cancelConnSlot = commandHttp, cancelledFlag = cancelled)
                 mapHttpResponse(resp, jsonText, maxRows, startNanos)
             }
             parsed.containsKey("design") && parsed.containsKey("view") -> {
                 require(db.isNotEmpty()) { "Select or configure a database to query a CouchDB view." }
                 val design = encodeSegment(parsed["design"].toString())
                 val view = encodeSegment(parsed["view"].toString())
-                val resp = executeHttp(cfg, resolvedUseHttps, "GET", "/${encodeSegment(db)}/_design/$design/_view/$view?limit=$maxRows")
+                val resp = executeHttp(
+                    cfg,
+                    resolvedUseHttps,
+                    "GET",
+                    "/${encodeSegment(db)}/_design/$design/_view/$view?limit=${maxRows + 1}",
+                    cancelConnSlot = commandHttp,
+                    cancelledFlag = cancelled,
+                )
                 mapHttpResponse(resp, jsonText, maxRows, startNanos)
             }
             else -> {
                 require(db.isNotEmpty()) { "Select or configure a database to run a Mango _find query." }
                 val payload = LinkedHashMap<String, Any?>()
                 for ((k, v) in parsed) payload[k.toString()] = v
-                if (!payload.containsKey("limit")) payload["limit"] = maxRows
-                val resp = executeHttp(cfg, resolvedUseHttps, "POST", "/${encodeSegment(db)}/_find", JsonCodec.stringify(payload))
+                if (!payload.containsKey("limit")) payload["limit"] = maxRows + 1
+                val resp = executeHttp(
+                    cfg,
+                    resolvedUseHttps,
+                    "POST",
+                    "/${encodeSegment(db)}/_find",
+                    JsonCodec.stringify(payload),
+                    cancelConnSlot = commandHttp,
+                    cancelledFlag = cancelled,
+                )
                 mapHttpResponse(resp, jsonText, maxRows, startNanos)
             }
         }
@@ -452,6 +511,8 @@ class CouchdbExecutor(
         line: String,
         maxRows: Int,
         startNanos: Long,
+        commandHttp: AtomicReference<HttpURLConnection?>,
+        cancelled: AtomicBoolean,
     ): QueryResult {
         val parts = line.split(Regex("\\s+"), limit = 3)
         val method = parts[0].uppercase()
@@ -465,7 +526,15 @@ class CouchdbExecutor(
         }
         val path = parts[1]
         val body = parts.getOrNull(2)
-        val resp = executeHttp(cfg, resolvedUseHttps, method, path, body)
+        val resp = executeHttp(
+            cfg,
+            resolvedUseHttps,
+            method,
+            path,
+            body,
+            cancelConnSlot = commandHttp,
+            cancelledFlag = cancelled,
+        )
         return mapHttpResponse(resp, line, maxRows, startNanos)
     }
 
@@ -556,10 +625,10 @@ class CouchdbExecutor(
     ): Pair<Boolean, HttpResponse> {
         val useHttpsFirst = config.tlsMode != TlsMode.DISABLE
         return try {
-            useHttpsFirst to executeHttp(config, useHttpsFirst, method, path, body)
+            useHttpsFirst to executeHttp(config, useHttpsFirst, method, path, body, isProbe = true)
         } catch (e: Exception) {
             if (config.tlsMode == TlsMode.PREFER && HttpTlsHelper.isTlsHandshakeFailure(e)) {
-                false to executeHttp(config, false, method, path, body)
+                false to executeHttp(config, false, method, path, body, isProbe = true)
             } else {
                 throw e
             }
@@ -572,6 +641,9 @@ class CouchdbExecutor(
         method: String,
         pathAndQuery: String,
         body: String? = null,
+        isProbe: Boolean = false,
+        cancelConnSlot: AtomicReference<HttpURLConnection?>? = null,
+        cancelledFlag: AtomicBoolean? = null,
     ): HttpResponse {
         val conn = HttpTlsHelper.openConnection(
             host = config.host,
@@ -580,8 +652,15 @@ class CouchdbExecutor(
             useHttps = useHttps,
             tlsMode = config.tlsMode,
             caCertificatePem = config.caCertificatePem,
+            isProbe = isProbe,
         )
-        activeHttp.set(conn)
+        conn.instanceFollowRedirects = false
+        cancelConnSlot?.set(conn)
+        if (cancelledFlag?.get() == true) {
+            cancelConnSlot?.compareAndSet(conn, null)
+            runCatching { conn.disconnect() }
+            throw CancellationException("Command cancelled.")
+        }
         return try {
             conn.requestMethod = method
             conn.setRequestProperty("Accept", "application/json")
@@ -599,7 +678,7 @@ class CouchdbExecutor(
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             HttpResponse(status, text)
         } finally {
-            activeHttp.compareAndSet(conn, null)
+            cancelConnSlot?.compareAndSet(conn, null)
             conn.disconnect()
         }
     }

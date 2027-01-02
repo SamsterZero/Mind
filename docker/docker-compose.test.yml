@@ -64,14 +64,14 @@ services:
       MAX_HEAP_SIZE: 512M
       HEAP_NEWSIZE: 128M
     ports:
-      - "${MIND_CASSANDRA_PORT:-19042}:9042"
+      - "127.0.0.1:${MIND_CASSANDRA_PORT:-19042}:9042"
 
   scylladb:
     image: scylladb/scylla:6.2
     ports:
-      - "${MIND_SCYLLA_PORT:-19043}:9042"
+      - "127.0.0.1:${MIND_SCYLLA_PORT:-19043}:9042"
 
   mongodb:
     image: mongo:7
     ports:
-      - "${MIND_MONGO_PORT:-27017}:27017"
+      - "127.0.0.1:${MIND_MONGO_PORT:-27017}:27017"

@@ -238,4 +238,17 @@ class CqlWideColumnExecutorTest {
         assertTrue(errSummary.hasError)
         exec.close()
     }
+
+    @Test
+    fun `CQL splitter preserves slash-slash comments and BEGIN BATCH blocks`() = runBlocking {
+        val exec = executor()
+        exec.open(config())
+        val script = """
+            // leading comment; with semicolon
+            BEGIN BATCH INSERT INTO app_ks.events (id) VALUES (1); APPLY BATCH;
+        """.trimIndent()
+        val summary = exec.executeCommand(script)
+        assertEquals(1, summary.results.size)
+        exec.close()
+    }
 }
