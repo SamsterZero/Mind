@@ -103,6 +103,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -709,7 +710,17 @@ fun SqlWorkspace(
                     innerPadding.calculateTopPadding() -
                     innerPadding.calculateBottomPadding()
                 ).coerceAtLeast(140.dp)
-            val tabRowHeight = if (benchmarkState == null) 52.dp else 0.dp
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            var measuredTabRowHeightPx by remember { mutableIntStateOf(0) }
+            val tabRowHeight = if (benchmarkState == null) {
+                if (measuredTabRowHeightPx > 0) {
+                    with(density) { measuredTabRowHeightPx.toDp() }
+                } else {
+                    44.dp
+                }
+            } else {
+                0.dp
+            }
             Column(modifier = Modifier.fillMaxSize()) {
             if (isErdTabOpen && isErdTabSelected && benchmarkState == null) {
                 val erdBackdropState = rememberLiquidGlassBackdropState()
@@ -739,7 +750,8 @@ fun SqlWorkspace(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(top = innerPadding.calculateTopPadding() + 8.dp),
+                                .padding(top = innerPadding.calculateTopPadding() + 8.dp)
+                                .onSizeChanged { measuredTabRowHeightPx = it.height + with(density) { 8.dp.roundToPx() } },
                         ) {
                             val erdPillShape = androidx.compose.foundation.shape.CircleShape
                             EditorTabBar(
@@ -878,7 +890,8 @@ fun SqlWorkspace(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(top = innerPadding.calculateTopPadding() + 8.dp),
+                                .padding(top = innerPadding.calculateTopPadding() + 8.dp)
+                                .onSizeChanged { measuredTabRowHeightPx = it.height + with(density) { 8.dp.roundToPx() } },
                         ) {
                             val sqlPillShape = androidx.compose.foundation.shape.CircleShape
                             EditorTabBar(
