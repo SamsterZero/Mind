@@ -28,3 +28,50 @@ services:
       MARIADB_PASSWORD: ${MIND_MARIADB_PASS:-mindpass}
     ports:
       - "${MIND_MARIADB_PORT:-13307}:3306"
+
+  couchdb:
+    image: couchdb:3.3
+    environment:
+      COUCHDB_USER: ${MIND_COUCHDB_USER:-mind}
+      COUCHDB_PASSWORD: ${MIND_COUCHDB_PASS:-mindpass}
+    ports:
+      - "${MIND_COUCHDB_PORT:-15984}:5984"
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    environment:
+      CLICKHOUSE_DB: ${MIND_CH_DB:-mindtest}
+      CLICKHOUSE_USER: ${MIND_CH_USER:-mind}
+      CLICKHOUSE_PASSWORD: ${MIND_CH_PASS:-mindpass}
+    ports:
+      - "${MIND_CH_PORT:-18123}:8123"
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --requirepass ${MIND_REDIS_PASS:-mindpass}
+    ports:
+      - "${MIND_REDIS_PORT:-16379}:6379"
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: valkey-server --requirepass ${MIND_VALKEY_PASS:-mindpass}
+    ports:
+      - "${MIND_VALKEY_PORT:-16380}:6379"
+
+  cassandra:
+    image: cassandra:5.0
+    environment:
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    ports:
+      - "${MIND_CASSANDRA_PORT:-19042}:9042"
+
+  scylladb:
+    image: scylladb/scylla:6.2
+    ports:
+      - "${MIND_SCYLLA_PORT:-19043}:9042"
+
+  mongodb:
+    image: mongo:7
+    ports:
+      - "${MIND_MONGO_PORT:-27017}:27017"
