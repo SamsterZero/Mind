@@ -10,50 +10,44 @@ typealias SqlTokenType = TokenType
 typealias SqlToken = LexToken
 
 /**
- * Single-pass, line-stateful SQL lexer (SQLite-first) with zero regex allocations.
- * Produces line-relative [SqlToken]s and the outgoing [LexerLineState] so an
- * incremental highlighter can stop re-lexing as soon as line state converges.
+ * Single-pass, line-stateful SQL lexer parameterized by [SqlDialectProfile] so each
+ * database dialect uses only its own keywords, functions, types, and lexical rules.
+ *
+ * [SqlLexer] itself remains the default SQLite [LineLexer] for callers that do not
+ * specify a dialect, while [forDialect] returns the dialect-isolated lexer instance.
  */
 object SqlLexer : LineLexer {
 
-    override val languageId: String = "sql-sqlite"
+    private val sqliteLexer = DialectSqlLexer(SqlDialectProfile.SQLITE)
+    private val postgresLexer = DialectSqlLexer(SqlDialectProfile.POSTGRESQL)
+    private val mysqlLexer = DialectSqlLexer(SqlDialectProfile.MYSQL)
+    private val mariadbLexer = DialectSqlLexer(SqlDialectProfile.MARIADB)
+    private val clickhouseLexer = DialectSqlLexer(SqlDialectProfile.CLICKHOUSE)
 
-    private val keywords: Set<String> = hashSetOf(
-        "ABORT", "ACTION", "ADD", "AFTER", "ALL", "ALTER", "ALWAYS", "ANALYZE", "AND", "AS",
-        "ASC", "ATTACH", "AUTOINCREMENT", "BEFORE", "BEGIN", "BETWEEN", "BY", "CASCADE", "CASE",
-        "CAST", "CHECK", "COLLATE", "COLUMN", "COMMIT", "CONFLICT", "CONSTRAINT", "CREATE",
-        "CROSS", "CURRENT", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "DATABASE",
-        "DEFAULT", "DEFERRABLE", "DEFERRED", "DELETE", "DESC", "DETACH", "DISTINCT", "DO",
-        "DROP", "EACH", "ELSE", "END", "ESCAPE", "EXCEPT", "EXCLUDE", "EXCLUSIVE", "EXISTS",
-        "EXPLAIN", "FAIL", "FALSE", "FILTER", "FIRST", "FOLLOWING", "FOR", "FOREIGN", "FROM",
-        "FULL", "GENERATED", "GLOB", "GROUP", "GROUPS", "HAVING", "IF", "IGNORE", "IMMEDIATE",
-        "IN", "INDEX", "INDEXED", "INITIALLY", "INNER", "INSERT", "INSTEAD", "INTERSECT",
-        "INTO", "IS", "ISNULL", "JOIN", "KEY", "LAST", "LEFT", "LIKE", "LIMIT", "MATCH",
-        "MATERIALIZED", "NATURAL", "NO", "NOT", "NOTHING", "NOTNULL", "NULL", "NULLS", "OF",
-        "OFFSET", "ON", "OR", "ORDER", "OTHERS", "OUTER", "OVER", "PARTITION", "PLAN",
-        "PRAGMA", "PRECEDING", "PRIMARY", "QUERY", "RAISE", "RANGE", "RECURSIVE", "REFERENCES",
-        "REGEXP", "REINDEX", "RELEASE", "RENAME", "REPLACE", "RESTRICT", "RETURNING", "RIGHT",
-        "ROLLBACK", "ROW", "ROWS", "SAVEPOINT", "SELECT", "SET", "STRICT", "TABLE", "TEMP",
-        "TEMPORARY", "THEN", "TIES", "TO", "TRANSACTION", "TRIGGER", "TRUE", "UNBOUNDED",
-        "UNION", "UNIQUE", "UPDATE", "USING", "VACUUM", "VALUES", "VIEW", "VIRTUAL", "WHEN",
-        "WHERE", "WINDOW", "WITH", "WITHOUT",
-    )
+    override val languageId: String = sqliteLexer.languageId
 
-    private val functions: Set<String> = hashSetOf(
-        "ABS", "AVG", "CHANGES", "CHAR", "COALESCE", "COUNT", "DATE", "DATETIME", "FORMAT",
-        "GLOB", "GROUP_CONCAT", "HEX", "IFNULL", "IIF", "INSTR", "JSON", "JSON_ARRAY",
-        "JSON_EXTRACT", "JSON_OBJECT", "JSON_TYPE", "JULIANDAY", "LAG", "LAST_INSERT_ROWID",
-        "LEAD", "LENGTH", "LIKELIHOOD", "LIKELY", "LOWER", "LTRIM", "MAX", "MIN", "NULLIF",
-        "PRINTF", "QUOTE", "RANDOM", "RANDOMBLOB", "REPLACE", "ROUND", "ROW_NUMBER", "RTRIM",
-        "SIGN", "SQLITE_VERSION", "STRFTIME", "SUBSTR", "SUBSTRING", "SUM", "TIME", "TOTAL",
-        "TOTAL_CHANGES", "TRIM", "TYPEOF", "UNICODE", "UNLIKELY", "UPPER", "ZEROBLOB",
-    )
+    override fun lexLine(line: CharSequence, initialState: LexerLineState): LexedLine =
+        sqliteLexer.lexLine(line, initialState)
 
-    private val types: Set<String> = hashSetOf(
-        "ANY", "BIGINT", "BLOB", "BOOLEAN", "CHAR", "CHARACTER", "CLOB", "DATE", "DATETIME",
-        "DECIMAL", "DOUBLE", "FLOAT", "INT", "INT2", "INT8", "INTEGER", "MEDIUMINT", "NCHAR",
-        "NUMERIC", "NVARCHAR", "REAL", "SMALLINT", "TEXT", "TINYINT", "VARCHAR",
-    )
+    fun forDialect(profile: SqlDialectProfile): LineLexer = when (profile) {
+        SqlDialectProfile.SQLITE -> this
+        SqlDialectProfile.POSTGRESQL -> postgresLexer
+        SqlDialectProfile.MYSQL -> mysqlLexer
+        SqlDialectProfile.MARIADB -> mariadbLexer
+        SqlDialectProfile.CLICKHOUSE -> clickhouseLexer
+        else -> DialectSqlLexer(profile)
+    }
+}
+
+private class DialectSqlLexer(
+    private val profile: SqlDialectProfile,
+) : LineLexer {
+
+    override val languageId: String = "sql-${profile.id}"
+
+    private val keywords: Set<String> = profile.keywords
+    private val functions: Set<String> = profile.functions
+    private val types: Set<String> = profile.types
 
     override fun lexLine(line: CharSequence, initialState: LexerLineState): LexedLine {
         val len = line.length
@@ -86,7 +80,10 @@ object SqlLexer : LineLexer {
                     val start = i
                     var closed = false
                     while (i < len) {
-                        if (line[i] == '\'') {
+                        val ch = line[i]
+                        if (profile.allowBackslashEscapes && ch == '\\') {
+                            i = if (i + 1 < len) i + 2 else i + 1
+                        } else if (ch == '\'') {
                             if (i + 1 < len && line[i + 1] == '\'') {
                                 i += 2
                             } else {
@@ -106,7 +103,10 @@ object SqlLexer : LineLexer {
                     val start = i
                     var closed = false
                     while (i < len) {
-                        if (line[i] == '"') {
+                        val ch = line[i]
+                        if (profile.allowBackslashEscapes && ch == '\\') {
+                            i = if (i + 1 < len) i + 2 else i + 1
+                        } else if (ch == '"') {
                             if (i + 1 < len && line[i + 1] == '"') {
                                 i += 2
                             } else {
@@ -131,7 +131,13 @@ object SqlLexer : LineLexer {
                             tokens.add(SqlToken(start, i, SqlTokenType.WHITESPACE))
                         }
 
-                        c == '-' && i + 1 < len && line[i + 1] == '-' -> {
+                        c == '-' && i + 1 < len && line[i + 1] == '-' &&
+                            (!profile.requiresWhitespaceAfterDashComment || i + 2 >= len || line[i + 2].isWhitespace() || line[i + 2].isISOControl()) -> {
+                            tokens.add(SqlToken(i, len, SqlTokenType.COMMENT))
+                            i = len
+                        }
+
+                        profile.supportsHashLineComments && c == '#' -> {
                             tokens.add(SqlToken(i, len, SqlTokenType.COMMENT))
                             i = len
                         }
@@ -157,7 +163,10 @@ object SqlLexer : LineLexer {
                             i++
                             var closed = false
                             while (i < len) {
-                                if (line[i] == '\'') {
+                                val ch = line[i]
+                                if (profile.allowBackslashEscapes && ch == '\\') {
+                                    i = if (i + 1 < len) i + 2 else i + 1
+                                } else if (ch == '\'') {
                                     if (i + 1 < len && line[i + 1] == '\'') {
                                         i += 2
                                     } else {
@@ -178,7 +187,10 @@ object SqlLexer : LineLexer {
                             i++
                             var closed = false
                             while (i < len) {
-                                if (line[i] == '"') {
+                                val ch = line[i]
+                                if (profile.allowBackslashEscapes && ch == '\\') {
+                                    i = if (i + 1 < len) i + 2 else i + 1
+                                } else if (ch == '"') {
                                     if (i + 1 < len && line[i + 1] == '"') {
                                         i += 2
                                     } else {
@@ -194,11 +206,18 @@ object SqlLexer : LineLexer {
                             if (!closed) state = LexerLineState.IN_DOUBLE_QUOTE_IDENTIFIER
                         }
 
-                        c == '`' || c == '[' -> {
-                            val closing = if (c == '[') ']' else '`'
+                        c == '`' && profile.supportsBacktickIdentifiers -> {
                             val start = i
                             i++
-                            while (i < len && line[i] != closing) i++
+                            while (i < len && line[i] != '`') i++
+                            if (i < len) i++
+                            tokens.add(SqlToken(start, i, SqlTokenType.IDENTIFIER))
+                        }
+
+                        c == '[' && profile.supportsBracketIdentifiers -> {
+                            val start = i
+                            i++
+                            while (i < len && line[i] != ']') i++
                             if (i < len) i++
                             tokens.add(SqlToken(start, i, SqlTokenType.IDENTIFIER))
                         }
@@ -221,6 +240,30 @@ object SqlLexer : LineLexer {
                                 }
                             }
                             tokens.add(SqlToken(start, i, SqlTokenType.NUMBER))
+                        }
+
+                        c == '$' && profile.supportsDollarQuotedStrings -> {
+                            val dollarEnd = matchDollarTagEnd(line, i)
+                            if (dollarEnd > i) {
+                                val tag = line.subSequence(i, dollarEnd).toString()
+                                val closeIdx = line.indexOf(tag, startIndex = dollarEnd)
+                                if (closeIdx >= 0) {
+                                    tokens.add(SqlToken(i, closeIdx + tag.length, SqlTokenType.STRING))
+                                    i = closeIdx + tag.length
+                                } else {
+                                    tokens.add(SqlToken(i, len, SqlTokenType.STRING))
+                                    i = len
+                                }
+                            } else {
+                                val start = i
+                                i++
+                                if (i < len && (line[i].isLetterOrDigit() || line[i] == '_')) {
+                                    while (i < len && (line[i].isLetterOrDigit() || line[i] == '_')) i++
+                                    tokens.add(SqlToken(start, i, SqlTokenType.PARAMETER))
+                                } else {
+                                    tokens.add(SqlToken(start, i, SqlTokenType.OPERATOR))
+                                }
+                            }
                         }
 
                         c == '?' || c == ':' || c == '@' || c == '$' -> {
@@ -275,6 +318,17 @@ object SqlLexer : LineLexer {
         return LexedLine(initialState, state, tokens)
     }
 
+    private fun matchDollarTagEnd(line: CharSequence, start: Int): Int {
+        val len = line.length
+        if (start + 1 >= len || line[start] != '$') return -1
+        var j = start + 1
+        if (line[j] == '$') return j + 1
+        if (!line[j].isIdentifierStart()) return -1
+        j++
+        while (j < len && (line[j].isLetterOrDigit() || line[j] == '_')) j++
+        return if (j < len && line[j] == '$') j + 1 else -1
+    }
+
     private fun Char.isIdentifierStart(): Boolean = isLetter() || this == '_'
     private fun Char.isIdentifierPart(): Boolean = isLetterOrDigit() || this == '_' || this == '$'
     private fun Char.isHexDigit(): Boolean = isDigit() || this in 'a'..'f' || this in 'A'..'F'
@@ -288,6 +342,8 @@ object SqlLexer : LineLexer {
         else -> false
     }
 
-    private const val OPERATORS = "=<>!+-*/%&|~^"
-    private const val PUNCTUATION = "(),.;[]"
+    private companion object {
+        const val OPERATORS = "=<>!+-*/%&|~^"
+        const val PUNCTUATION = "(),.;[]"
+    }
 }

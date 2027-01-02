@@ -1,13 +1,18 @@
-# Database Platform & Execution (Phases 2–5)
+# Database Platform & Execution (Phases 2–6)
 
 Mind keeps database execution decoupled from `editor.core` and `app` UI across dedicated `database/*` Gradle modules:
 
-- **`:database:api`** (`com.mysteriouszero.mind.database.api`) — `DatabaseExecutor`, `SqlExecutor`, `DatabaseDriver`, capability interfaces, and shared models.
-- **`:database:common`** (`com.mysteriouszero.mind.database.common`) — `SqlStatementSplitter`, `DataExchange`, `JsonCodec`, and `CreateIndexSqlBuilder`.
-- **`:database:runtime`** (`com.mysteriouszero.mind.database.runtime`) — `DatabaseDriverRegistry` and `JdbcRelationalExecutor`.
+- **`:database:api`** (`com.mysteriouszero.mind.database.api`) — `DatabaseExecutor`, `SqlExecutor`, `CommandExecutor`, `ConnectionTestProvider`, `DatabaseDriver`, capability interfaces, and shared models.
+- **`:database:common`** (`com.mysteriouszero.mind.database.common`) — `SqlStatementSplitter`, `DataExchange`, `JsonCodec`, `CreateIndexSqlBuilder`, `SystemOrCustomCaSslSocketFactory`, `HttpTlsHelper`, and `SocketTlsHelper`.
+- **`:database:runtime`** (`com.mysteriouszero.mind.database.runtime`) — `DatabaseDriverRegistry`, `JdbcRelationalExecutor`, `RespClient` / `RespKeyValueExecutor`, and `CqlClient` / `CqlWideColumnExecutor`.
 - **`:database:drivers:sqlite`** (`com.mysteriouszero.mind.database.drivers.sqlite`) — `SqliteExecutor` (`SqliteDriver`) and `SqliteRowIdentity` for local/in-memory SQLite.
-- **`:database:drivers:postgresql`** (`com.mysteriouszero.mind.database.drivers.postgresql`) — `PostgresDriver` and `SystemOrCustomCaSslSocketFactory`.
+- **`:database:drivers:postgresql`** (`com.mysteriouszero.mind.database.drivers.postgresql`) — `PostgresDriver`.
 - **`:database:drivers:mysql`** (`com.mysteriouszero.mind.database.drivers.mysql`) & **`:database:drivers:mariadb`** (`com.mysteriouszero.mind.database.drivers.mariadb`) — `MysqlDriver` and `MariadbDriver`.
+- **`:database:drivers:couchdb`** (`com.mysteriouszero.mind.database.drivers.couchdb`) — `CouchdbDriver` (HTTP/HTTPS JSON REST API).
+- **`:database:drivers:clickhouse`** (`com.mysteriouszero.mind.database.drivers.clickhouse`) — `ClickhouseDriver` (HTTP(S) `FORMAT JSONCompact` SQL API).
+- **`:database:drivers:redis`** (`com.mysteriouszero.mind.database.drivers.redis`) & **`:database:drivers:valkey`** (`com.mysteriouszero.mind.database.drivers.valkey`) — `RedisDriver` and `ValkeyDriver` (pure-Kotlin RESP2/RESP3 over TCP/TLS).
+- **`:database:drivers:cassandra`** (`com.mysteriouszero.mind.database.drivers.cassandra`) & **`:database:drivers:scylladb`** (`com.mysteriouszero.mind.database.drivers.scylladb`) — `CassandraDriver` and `ScyllaDbDriver` (pure-Kotlin CQL Binary Protocol v4 over TCP/TLS).
+- **`:database:drivers:mongodb`** (`com.mysteriouszero.mind.database.drivers.mongodb`) — `MongoDriver` (pure-Kotlin `OP_MSG` + BSON + SCRAM-SHA-256 over TCP/TLS).
 
 ## Platform & Driver Boundary
 
@@ -50,3 +55,14 @@ Mind keeps database execution decoupled from `editor.core` and `app` UI across d
   - Passwords are never persisted in `RecentConnectionsRepository`.
 - **Multi-Schema Discovery & ERD**: PostgreSQL discovers across all non-system schemas (`TABLE`, `VIEW`, `MATERIALIZED_VIEW` via `pg_matviews`, `SEQUENCE`, `TRIGGER`, `FUNCTION`, `PROCEDURE`) and keys ERD nodes by schema-qualified `stableId` to prevent cross-schema name collisions.
 - **Local Integration Testing**: Run `podman compose -f docker/docker-compose.test.yml up -d` and `MIND_DB_INTEGRATION=true ./gradlew testDebugUnitTest --tests "com.mysteriouszero.mind.feature.database.data.RelationalIntegrationTest"`.
+
+## Phase 6 — Multi-Model Database Matrix & Android Compatibility
+
+| Engine | Module | Protocol / Client | Capabilities |
+|---|---|---|---|
+| **Apache CouchDB** | `:database:drivers:couchdb` | HTTP/HTTPS REST JSON (`HttpTlsHelper` + `JsonCodec`) | DB/design view discovery, `_all_docs` browsing, `_id`/`_rev` CRUD, Mango `_find`, views, `_replicate`, TLS |
+| **ClickHouse** | `:database:drivers:clickhouse` | HTTP(S) `FORMAT JSONCompact` | SQL execution, `system.tables`/`system.columns` inspection, table browsing, `KILL QUERY` cancellation, TLS |
+| **Redis / Valkey** | `:database:drivers:redis`, `:database:drivers:valkey` | Pure-Kotlin RESP2/RESP3 (`SocketTlsHelper`) | `AUTH`, `SELECT`, `SCAN` key discovery, `TYPE`/`TTL`, type-aware browsing, `SET`/`EXPIRE`/`DEL`, command execution, TLS |
+| **Cassandra / ScyllaDB** | `:database:drivers:cassandra`, `:database:drivers:scylladb` | Pure-Kotlin CQL v4 (`SocketTlsHelper`) | PlainText SASL auth, `USE` keyspace, `system_schema` discovery, table browsing, CQL execution, TLS |
+| **MongoDB** | `:database:drivers:mongodb` | Pure-Kotlin `OP_MSG` + BSON + SCRAM-SHA-256 | `listDatabases`/`listCollections`, `find` browsing, document CRUD, `aggregate`/JSON commands, TLS (`mongodb+srv://` DNS SRV not included) |
+| **DuckDB** | *Evaluated / Deferred* | Desktop `org.duckdb:duckdb_jdbc` | **Blocked on Android**: Maven Central `duckdb_jdbc` lacks Android Bionic JNI `.so` natives (`arm64-v8a` / `x86_64`) and throws `UnsatisfiedLinkError` on Android devices. |

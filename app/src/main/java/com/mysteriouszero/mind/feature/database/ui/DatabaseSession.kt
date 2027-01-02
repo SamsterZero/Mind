@@ -4,6 +4,7 @@ import com.mysteriouszero.mind.feature.database.data.ErdLayoutRepository
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.database.api.AttachedDatabaseInfo
 import com.mysteriouszero.mind.database.api.CellValue
+import com.mysteriouszero.mind.database.api.CommandExecutor
 import com.mysteriouszero.mind.database.api.ConnectionConfig
 import com.mysteriouszero.mind.database.api.CreateIndexRequest
 import com.mysteriouszero.mind.database.common.CsvImportOptions
@@ -507,52 +508,61 @@ class DatabaseSession(
         selectionStart: Int,
         selectionEnd: Int,
         parameters: Map<String, SqlParameterValue> = emptyMap(),
+    ) = runQuery(fullText, selectionStart, selectionEnd, parameters)
+
+    fun runQuery(
+        fullText: CharSequence,
+        selectionStart: Int,
+        selectionEnd: Int,
+        parameters: Map<String, SqlParameterValue> = emptyMap(),
     ) {
         val minOff = minOf(selectionStart, selectionEnd).coerceIn(0, fullText.length)
         val maxOff = maxOf(selectionStart, selectionEnd).coerceIn(0, fullText.length)
-        val sqlToRun = if (maxOff > minOff) {
+        val queryToRun = if (maxOff > minOff) {
             fullText.subSequence(minOff, maxOff).toString()
         } else {
             fullText.toString()
         }
 
-        if (parameters.isEmpty() && executor.capabilities.supportsParameters) {
+        if (executor is SqlExecutor && parameters.isEmpty() && executor.capabilities.supportsParameters) {
             val dialect = SqlDialect.fromEngineId(engine.id)
-            val requiredParams = SqlStatementSplitter.extractParameterNames(sqlToRun, dialect)
+            val requiredParams = SqlStatementSplitter.extractParameterNames(queryToRun, dialect)
             if (requiredParams.isNotEmpty()) {
                 _pendingParameters.value = PendingParameterRequest(
-                    sql = sqlToRun,
+                    sql = queryToRun,
                     parameterNames = requiredParams,
                 )
                 return
             }
         }
 
-        executePreparedSql(sqlToRun, parameters)
+        executePreparedQuery(queryToRun, parameters)
     }
 
     fun submitParameters(values: Map<String, SqlParameterValue>) {
         val pending = _pendingParameters.value ?: return
         _pendingParameters.value = null
-        executePreparedSql(pending.sql, values)
+        executePreparedQuery(pending.sql, values)
     }
 
     fun dismissParameterPrompt() {
         _pendingParameters.value = null
     }
 
-    private fun executePreparedSql(
-        sqlToRun: String,
+    private fun executePreparedQuery(
+        queryToRun: String,
         parameters: Map<String, SqlParameterValue>,
     ) {
-        val sqlExecutor = executor as? SqlExecutor
-        if (sqlExecutor == null) {
+        val activeExec = executor
+        val sqlExecutor = activeExec as? SqlExecutor
+        val commandExecutor = activeExec as? CommandExecutor
+        if (sqlExecutor == null && commandExecutor == null) {
             _isResultsVisible.value = true
             _executionSummary.value = QueryExecutionSummary(
                 results = listOf(
                     QueryResult.Error(
-                        message = "Engine '${engine.displayName}' does not support SQL script execution.",
-                        statementSql = sqlToRun,
+                        message = "Engine '${engine.displayName}' does not support SQL script execution or command execution.",
+                        statementSql = queryToRun,
                         statementStartOffset = 0,
                         durationMs = 0L,
                     ),
@@ -570,21 +580,29 @@ class DatabaseSession(
 
         activeJob = scope.launch {
             try {
-                val summary = sqlExecutor.executeScript(
-                    sql = sqlToRun,
-                    parameters = parameters,
-                    onCancelHook = { hook ->
-                        if (gen == executionGeneration.get()) {
-                            cancelHook = hook
-                        } else {
-                            hook()
-                        }
-                    },
-                )
-                if (executor === sqlExecutor) onDatabaseMutated?.invoke()
+                val hookInstaller: ((() -> Unit) -> Unit) = { hook ->
+                    if (gen == executionGeneration.get()) {
+                        cancelHook = hook
+                    } else {
+                        hook()
+                    }
+                }
+                val summary = if (sqlExecutor != null) {
+                    sqlExecutor.executeScript(
+                        sql = queryToRun,
+                        parameters = parameters,
+                        onCancelHook = hookInstaller,
+                    )
+                } else {
+                    commandExecutor!!.executeCommand(
+                        command = queryToRun,
+                        onCancelHook = hookInstaller,
+                    )
+                }
+                if (executor === activeExec) onDatabaseMutated?.invoke()
                 if (gen == executionGeneration.get()) {
                     _executionSummary.value = summary
-                    recordQueryHistory(sqlToRun, summary)
+                    recordQueryHistory(queryToRun, summary)
                     refreshSchemaInternal()
                 }
             } finally {

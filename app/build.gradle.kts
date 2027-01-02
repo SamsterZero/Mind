@@ -53,6 +53,13 @@ dependencies {
     implementation(project(":database:drivers:postgresql"))
     implementation(project(":database:drivers:mysql"))
     implementation(project(":database:drivers:mariadb"))
+    implementation(project(":database:drivers:couchdb"))
+    implementation(project(":database:drivers:clickhouse"))
+    implementation(project(":database:drivers:redis"))
+    implementation(project(":database:drivers:valkey"))
+    implementation(project(":database:drivers:cassandra"))
+    implementation(project(":database:drivers:scylladb"))
+    implementation(project(":database:drivers:mongodb"))
 
     // Android core
     implementation(libs.androidx.core.ktx)
@@ -77,6 +84,7 @@ dependencies {
 
     // Unit testing
     testImplementation(libs.junit)
+    testImplementation(libs.testcontainers)
 
     // Instrumented testing
     androidTestImplementation(platform(libs.androidx.compose.bom))

@@ -89,6 +89,14 @@ fun RemoteConnectionDialog(
     var caCertificatePem by remember { mutableStateOf("") }
 
     val isSqliteSelected = selectedEngineId == "sqlite" && showSqliteOption
+    val requiresDatabaseName = selectedEngine?.requiresDatabaseName ?: true
+    val requiresUsername = selectedEngine?.requiresUsername ?: true
+    val supportsTls = selectedEngine?.supportsTls ?: true
+    val databaseLabel = selectedEngine?.databaseFieldLabel?.let { base ->
+        if (requiresDatabaseName || base.contains("optional", ignoreCase = true)) base else "$base (optional)"
+    } ?: if (requiresDatabaseName) "Database" else "Database (optional)"
+    val databasePlaceholder = selectedEngine?.databaseFieldPlaceholder.orEmpty()
+    val usernameLabel = if (requiresUsername) "Username" else "Username (optional)"
     val parsedPort = portText.toIntOrNull()
     val canConnect = if (isSqliteSelected) {
         !isConnecting && sqliteFileName.isNotBlank()
@@ -97,8 +105,8 @@ fun RemoteConnectionDialog(
             host.isNotBlank() &&
             parsedPort != null &&
             parsedPort in 1..65535 &&
-            database.isNotBlank() &&
-            username.isNotBlank()
+            (!requiresDatabaseName || database.isNotBlank()) &&
+            (!requiresUsername || username.isNotBlank())
     }
 
     AlertDialog(
@@ -191,7 +199,8 @@ fun RemoteConnectionDialog(
                 MindCompactTextField(
                     value = database,
                     onValueChange = { database = it },
-                    label = "Database",
+                    label = databaseLabel,
+                    placeholder = databasePlaceholder,
                     enabled = !isConnecting,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -199,7 +208,7 @@ fun RemoteConnectionDialog(
                 MindCompactTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = "Username",
+                    label = usernameLabel,
                     enabled = !isConnecting,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -226,44 +235,46 @@ fun RemoteConnectionDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Text(
-                    text = "TLS / SSL",
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(
-                        TlsMode.PREFER to "Prefer",
-                        TlsMode.REQUIRE to "Require",
-                        TlsMode.VERIFY_CA to "Verify CA",
-                        TlsMode.VERIFY_FULL to "Verify Full",
-                        TlsMode.DISABLE to "Off",
-                    ).forEach { (mode, label) ->
-                        FilterChip(
-                            selected = tlsMode == mode,
-                            onClick = { tlsMode = mode },
-                            shape = CircleShape,
-                            label = { Text(label) },
+                if (supportsTls) {
+                    Text(
+                        text = "TLS / SSL",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            TlsMode.PREFER to "Prefer",
+                            TlsMode.REQUIRE to "Require",
+                            TlsMode.VERIFY_CA to "Verify CA",
+                            TlsMode.VERIFY_FULL to "Verify Full",
+                            TlsMode.DISABLE to "Off",
+                        ).forEach { (mode, label) ->
+                            FilterChip(
+                                selected = tlsMode == mode,
+                                onClick = { tlsMode = mode },
+                                shape = CircleShape,
+                                label = { Text(label) },
+                                enabled = !isConnecting && !isTesting,
+                            )
+                        }
+                    }
+
+                    if (tlsMode == TlsMode.VERIFY_CA || tlsMode == TlsMode.VERIFY_FULL) {
+                        MindCompactTextField(
+                            value = caCertificatePem,
+                            onValueChange = { caCertificatePem = it },
+                            label = "CA Certificate PEM (optional)",
+                            placeholder = "-----BEGIN CERTIFICATE-----",
+                            singleLine = false,
+                            minHeight = 68.dp,
                             enabled = !isConnecting && !isTesting,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                }
-
-                if (tlsMode == TlsMode.VERIFY_CA || tlsMode == TlsMode.VERIFY_FULL) {
-                    MindCompactTextField(
-                        value = caCertificatePem,
-                        onValueChange = { caCertificatePem = it },
-                        label = "CA Certificate PEM (optional)",
-                        placeholder = "-----BEGIN CERTIFICATE-----",
-                        singleLine = false,
-                        minHeight = 68.dp,
-                        enabled = !isConnecting && !isTesting,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
 
                 MindCompactTextField(

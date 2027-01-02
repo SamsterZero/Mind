@@ -36,7 +36,7 @@ class SqlLanguageProvider(
 ) : LanguageProvider {
     private val sqlIntelligence = SqlLanguageIntelligence(profile)
     override val languageId: String = sqlIntelligence.languageId
-    override val lexer: LineLexer = SqlLexer
+    override val lexer: LineLexer = SqlLexer.forDialect(profile)
     override val intelligence: LanguageIntelligenceProvider = sqlIntelligence
 }
 
@@ -44,41 +44,66 @@ data class SqlDialectProfile(
     val id: String,
     val keywords: Set<String>,
     val functions: Set<String>,
+    val types: Set<String> = emptySet(),
     val supportsBracketIdentifiers: Boolean = true,
     val allowBackslashEscapes: Boolean = false,
+    val supportsBacktickIdentifiers: Boolean = true,
+    val supportsHashLineComments: Boolean = false,
+    val supportsDollarQuotedStrings: Boolean = false,
+    val requiresWhitespaceAfterDashComment: Boolean = false,
 ) {
     companion object {
         val SQLITE = SqlDialectProfile(
             id = "sqlite",
             keywords = setOf(
-                "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL",
-                "AS", "DISTINCT", "ORDER", "BY", "ASC", "DESC", "GROUP", "HAVING",
-                "LIMIT", "OFFSET", "JOIN", "INNER", "LEFT", "RIGHT", "CROSS", "ON",
-                "UNION", "ALL", "EXCEPT", "INTERSECT", "INSERT", "INTO", "VALUES",
-                "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "VIEW", "INDEX",
-                "TRIGGER", "IF", "EXISTS", "DROP", "ALTER", "ADD", "COLUMN",
-                "RENAME", "TO", "PRIMARY", "KEY", "AUTOINCREMENT", "UNIQUE",
-                "CHECK", "DEFAULT", "FOREIGN", "REFERENCES", "CASCADE", "CONFLICT",
-                "RETURNING", "WITH", "RECURSIVE", "CASE", "WHEN", "THEN", "ELSE",
-                "END", "CAST", "LIKE", "GLOB", "BETWEEN", "EXISTS", "BEGIN",
-                "COMMIT", "ROLLBACK", "TRANSACTION", "PRAGMA", "EXPLAIN", "QUERY",
-                "PLAN", "VACUUM", "ANALYZE", "ATTACH", "DETACH", "REPLACE",
+                "ABORT", "ACTION", "ADD", "AFTER", "ALL", "ALTER", "ALWAYS", "ANALYZE",
+                "AND", "AS", "ASC", "ATTACH", "AUTOINCREMENT", "BEFORE", "BEGIN",
+                "BETWEEN", "BY", "CASCADE", "CASE", "CAST", "CHECK", "COLLATE",
+                "COLUMN", "COMMIT", "CONFLICT", "CONSTRAINT", "CREATE", "CROSS",
+                "CURRENT", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP",
+                "DATABASE", "DEFAULT", "DEFERRABLE", "DEFERRED", "DELETE", "DESC",
+                "DETACH", "DISTINCT", "DO", "DROP", "EACH", "ELSE", "END", "ESCAPE",
+                "EXCEPT", "EXCLUDE", "EXCLUSIVE", "EXISTS", "EXPLAIN", "FAIL", "FALSE",
+                "FILTER", "FIRST", "FOLLOWING", "FOR", "FOREIGN", "FROM", "FULL",
+                "GENERATED", "GLOB", "GROUP", "GROUPS", "HAVING", "IF", "IGNORE",
+                "IMMEDIATE", "IN", "INDEX", "INDEXED", "INITIALLY", "INNER", "INSERT",
+                "INSTEAD", "INTERSECT", "INTO", "IS", "ISNULL", "JOIN", "KEY", "LAST",
+                "LEFT", "LIKE", "LIMIT", "MATCH", "MATERIALIZED", "NATURAL", "NO",
+                "NOT", "NOTHING", "NOTNULL", "NULL", "NULLS", "OF", "OFFSET", "ON",
+                "OR", "ORDER", "OTHERS", "OUTER", "OVER", "PARTITION", "PLAN",
+                "PRAGMA", "PRECEDING", "PRIMARY", "QUERY", "RAISE", "RANGE",
+                "RECURSIVE", "REFERENCES", "REGEXP", "REINDEX", "RELEASE", "RENAME",
+                "REPLACE", "RESTRICT", "RETURNING", "RIGHT", "ROLLBACK", "ROW", "ROWS",
+                "SAVEPOINT", "SELECT", "SET", "STRICT", "TABLE", "TEMP", "TEMPORARY",
+                "THEN", "TIES", "TO", "TRANSACTION", "TRIGGER", "TRUE", "UNBOUNDED",
+                "UNION", "UNIQUE", "UPDATE", "USING", "VACUUM", "VALUES", "VIEW",
+                "VIRTUAL", "WHEN", "WHERE", "WINDOW", "WITH", "WITHOUT",
             ),
             functions = setOf(
-                "COUNT", "SUM", "AVG", "MIN", "MAX", "TOTAL", "GROUP_CONCAT",
-                "COALESCE", "IFNULL", "NULLIF", "IIF", "TYPEOF", "LENGTH",
-                "SUBSTR", "SUBSTRING", "TRIM", "LTRIM", "RTRIM", "UPPER", "LOWER",
-                "REPLACE", "INSTR", "PRINTF", "FORMAT", "ABS", "ROUND", "RANDOM",
-                "HEX", "UNHEX", "QUOTE", "UNICODE", "CHAR", "DATE", "TIME",
-                "DATETIME", "JULIANDAY", "STRFTIME", "UNIXEPOCH", "JSON",
-                "JSON_EXTRACT", "JSON_ARRAY", "JSON_OBJECT", "JSON_TYPE",
-                "LAST_INSERT_ROWID", "CHANGES", "TOTAL_CHANGES", "SQLITE_VERSION",
+                "ABS", "AVG", "CHANGES", "CHAR", "COALESCE", "COUNT", "DATE",
+                "DATETIME", "FORMAT", "GLOB", "GROUP_CONCAT", "HEX", "IFNULL", "IIF",
+                "INSTR", "JSON", "JSON_ARRAY", "JSON_EXTRACT", "JSON_OBJECT",
+                "JSON_TYPE", "JULIANDAY", "LAG", "LAST_INSERT_ROWID", "LEAD",
+                "LENGTH", "LIKELIHOOD", "LIKELY", "LOWER", "LTRIM", "MAX", "MIN",
+                "NULLIF", "PRINTF", "QUOTE", "RANDOM", "RANDOMBLOB", "REPLACE",
+                "ROUND", "ROW_NUMBER", "RTRIM", "SIGN", "SQLITE_VERSION", "STRFTIME",
+                "SUBSTR", "SUBSTRING", "SUM", "TIME", "TOTAL", "TOTAL_CHANGES", "TRIM",
+                "TYPEOF", "UNICODE", "UNHEX", "UNIXEPOCH", "UNLIKELY", "UPPER",
+                "ZEROBLOB",
+            ),
+            types = setOf(
+                "ANY", "BIGINT", "BLOB", "BOOLEAN", "CHAR", "CHARACTER", "CLOB",
+                "DATE", "DATETIME", "DECIMAL", "DOUBLE", "FLOAT", "INT", "INT2",
+                "INT8", "INTEGER", "MEDIUMINT", "NCHAR", "NUMERIC", "NVARCHAR",
+                "REAL", "SMALLINT", "TEXT", "TINYINT", "VARCHAR",
             ),
         )
 
         val POSTGRESQL = SqlDialectProfile(
             id = "postgres",
             supportsBracketIdentifiers = false,
+            supportsBacktickIdentifiers = false,
+            supportsDollarQuotedStrings = true,
             keywords = setOf(
                 "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL",
                 "AS", "DISTINCT", "ORDER", "BY", "ASC", "DESC", "NULLS", "FIRST",
@@ -89,13 +114,14 @@ data class SqlDialectProfile(
                 "CREATE", "TABLE", "VIEW", "MATERIALIZED", "INDEX", "CONCURRENTLY",
                 "TRIGGER", "FUNCTION", "PROCEDURE", "SCHEMA", "SEQUENCE", "TYPE",
                 "IF", "EXISTS", "DROP", "ALTER", "ADD", "COLUMN", "RENAME", "TO",
-                "PRIMARY", "KEY", "SERIAL", "BIGSERIAL", "GENERATED", "ALWAYS",
-                "IDENTITY", "UNIQUE", "CHECK", "DEFAULT", "FOREIGN", "REFERENCES",
-                "CASCADE", "RESTRICT", "ON", "CONFLICT", "DO", "NOTHING",
+                "PRIMARY", "KEY", "SERIAL", "BIGSERIAL", "SMALLSERIAL", "GENERATED",
+                "ALWAYS", "IDENTITY", "UNIQUE", "CHECK", "DEFAULT", "FOREIGN",
+                "REFERENCES", "CASCADE", "RESTRICT", "CONFLICT", "DO", "NOTHING",
                 "RETURNING", "WITH", "RECURSIVE", "CASE", "WHEN", "THEN", "ELSE",
                 "END", "CAST", "LIKE", "ILIKE", "SIMILAR", "BETWEEN", "BEGIN",
                 "COMMIT", "ROLLBACK", "TRANSACTION", "EXPLAIN", "ANALYZE",
-                "VACUUM", "TRUNCATE", "GRANT", "REVOKE", "COMMENT",
+                "VACUUM", "TRUNCATE", "GRANT", "REVOKE", "COMMENT", "TRUE", "FALSE",
+                "FILTER", "OVER", "PARTITION", "WINDOW",
             ),
             functions = setOf(
                 "COUNT", "SUM", "AVG", "MIN", "MAX", "STRING_AGG", "ARRAY_AGG",
@@ -108,12 +134,24 @@ data class SqlDialectProfile(
                 "AGE", "JSON_BUILD_OBJECT", "JSONB_BUILD_OBJECT", "JSONB_EXTRACT_PATH_TEXT",
                 "ROW_NUMBER", "RANK", "DENSE_RANK", "LAG", "LEAD", "VERSION",
             ),
+            types = setOf(
+                "BIGINT", "BIGSERIAL", "BIT", "BOOL", "BOOLEAN", "BOX", "BYTEA",
+                "CHAR", "CHARACTER", "CIDR", "CIRCLE", "DATE", "DECIMAL", "DOUBLE",
+                "FLOAT4", "FLOAT8", "INET", "INT", "INT2", "INT4", "INT8", "INTEGER",
+                "INTERVAL", "JSON", "JSONB", "LINE", "LSEG", "MACADDR", "MONEY",
+                "NUMERIC", "PATH", "POINT", "POLYGON", "REAL", "SERIAL", "SERIAL2",
+                "SERIAL4", "SERIAL8", "SMALLINT", "SMALLSERIAL", "TEXT", "TIME",
+                "TIMESTAMP", "TIMESTAMPTZ", "TIMETZ", "TSQUERY", "TSVECTOR", "UUID",
+                "VARBIT", "VARCHAR", "XML",
+            ),
         )
 
         val MYSQL = SqlDialectProfile(
             id = "mysql",
             supportsBracketIdentifiers = false,
             allowBackslashEscapes = true,
+            supportsHashLineComments = true,
+            requiresWhitespaceAfterDashComment = true,
             keywords = setOf(
                 "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL",
                 "AS", "DISTINCT", "ORDER", "BY", "ASC", "DESC", "GROUP", "HAVING",
@@ -124,11 +162,12 @@ data class SqlDialectProfile(
                 "IF", "EXISTS", "DROP", "ALTER", "ADD", "COLUMN", "MODIFY",
                 "CHANGE", "RENAME", "TO", "PRIMARY", "KEY", "AUTO_INCREMENT",
                 "UNIQUE", "CHECK", "DEFAULT", "FOREIGN", "REFERENCES", "CASCADE",
-                "RESTRICT", "ON", "DUPLICATE", "WITH", "RECURSIVE", "CASE", "WHEN",
+                "RESTRICT", "DUPLICATE", "WITH", "RECURSIVE", "CASE", "WHEN",
                 "THEN", "ELSE", "END", "CAST", "CONVERT", "LIKE", "REGEXP",
                 "BETWEEN", "BEGIN", "COMMIT", "ROLLBACK", "START", "TRANSACTION",
                 "EXPLAIN", "ANALYZE", "OPTIMIZE", "SHOW", "DESCRIBE", "USE",
-                "TRUNCATE", "ENGINE", "CHARSET", "COLLATE",
+                "TRUNCATE", "ENGINE", "CHARSET", "COLLATE", "TRUE", "FALSE",
+                "OVER", "PARTITION", "WINDOW",
             ),
             functions = setOf(
                 "COUNT", "SUM", "AVG", "MIN", "MAX", "GROUP_CONCAT", "JSON_ARRAYAGG",
@@ -141,17 +180,68 @@ data class SqlDialectProfile(
                 "JSON_UNQUOTE", "JSON_OBJECT", "JSON_ARRAY", "LAST_INSERT_ID",
                 "ROW_COUNT", "VERSION", "DATABASE",
             ),
+            types = setOf(
+                "BIGINT", "BINARY", "BIT", "BLOB", "BOOL", "BOOLEAN", "CHAR", "DATE",
+                "DATETIME", "DECIMAL", "DOUBLE", "ENUM", "FLOAT", "GEOMETRY", "INT",
+                "INTEGER", "JSON", "LONGBLOB", "LONGTEXT", "MEDIUMBLOB", "MEDIUMINT",
+                "MEDIUMTEXT", "NUMERIC", "REAL", "SET", "SMALLINT", "TEXT", "TIME",
+                "TIMESTAMP", "TINYBLOB", "TINYINT", "TINYTEXT", "UNSIGNED",
+                "VARBINARY", "VARCHAR", "YEAR",
+            ),
         )
 
         val MARIADB = MYSQL.copy(
             id = "mariadb",
             keywords = MYSQL.keywords + setOf("RETURNING", "SEQUENCE", "NEXT", "PREVIOUS"),
+            types = MYSQL.types + setOf("INET4", "INET6", "UUID"),
+        )
+
+        val CLICKHOUSE = SqlDialectProfile(
+            id = "clickhouse",
+            supportsBracketIdentifiers = false,
+            allowBackslashEscapes = true,
+            supportsHashLineComments = true,
+            keywords = setOf(
+                "SELECT", "FROM", "WHERE", "PREWHERE", "AND", "OR", "NOT", "IN",
+                "GLOBAL", "IS", "NULL", "AS", "DISTINCT", "ORDER", "BY", "ASC",
+                "DESC", "GROUP", "HAVING", "WITH", "TOTALS", "LIMIT", "OFFSET",
+                "BY", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "ANY",
+                "ALL", "ARRAY", "ON", "USING", "UNION", "EXCEPT", "INTERSECT",
+                "INSERT", "INTO", "VALUES", "FORMAT", "ALTER", "TABLE", "VIEW",
+                "MATERIALIZED", "DATABASE", "CREATE", "DROP", "TRUNCATE", "RENAME",
+                "ATTACH", "DETACH", "EXISTS", "IF", "ENGINE", "PARTITION", "PRIMARY",
+                "KEY", "SAMPLE", "FINAL", "SETTINGS", "TTL", "CODEC", "SYSTEM",
+                "OPTIMIZE", "DEDUPLICATE", "SHOW", "DESCRIBE", "EXPLAIN", "USE",
+                "KILL", "QUERY", "SYNC", "CASE", "WHEN", "THEN", "ELSE", "END",
+                "CAST", "LIKE", "ILIKE", "BETWEEN", "TRUE", "FALSE", "OVER",
+                "WINDOW",
+            ),
+            functions = setOf(
+                "COUNT", "COUNTIF", "SUM", "SUMIF", "AVG", "MIN", "MAX", "UNIQ",
+                "UNIQEXACT", "UNIQHLL12", "ARGMAX", "ARGMIN", "GROUPARRAY",
+                "GROUPUNIQARRAY", "ANY", "ANYLAST", "COALESCE", "IFNULL", "NULLIF",
+                "IF", "MULTI_IF", "LENGTH", "LOWER", "UPPER", "TRIM", "SUBSTRING",
+                "CONCAT", "REPLACEONE", "REPLACEALL", "SPLITBYCHAR", "ARRAYJOIN",
+                "NOW", "TODAY", "YESTERDAY", "TOSTARTOFHOUR",
+                "TOSTARTOFDAY", "TOSTARTOFMINUTE", "TODATE", "TODATETIME",
+                "TOSTRING", "TOINT64", "TOFLOAT64", "JSONEXTRACTSTRING",
+                "JSONEXTRACTINT", "VERSION",
+            ),
+            types = setOf(
+                "INT8", "INT16", "INT32", "INT64", "INT128", "INT256",
+                "UINT8", "UINT16", "UINT32", "UINT64", "UINT128", "UINT256",
+                "FLOAT32", "FLOAT64", "DECIMAL", "BOOLEAN", "BOOL", "STRING",
+                "FIXEDSTRING", "DATE", "DATE32", "DATETIME", "DATETIME64",
+                "UUID", "ENUM8", "ENUM16", "ARRAY", "MAP", "TUPLE", "NULLABLE",
+                "LOWCARDINALITY", "JSON", "IPV4", "IPV6",
+            ),
         )
 
         fun forEngine(engineId: String): SqlDialectProfile = when (engineId.lowercase()) {
             "postgres", "postgresql" -> POSTGRESQL
             "mysql" -> MYSQL
             "mariadb" -> MARIADB
+            "clickhouse" -> CLICKHOUSE
             else -> SQLITE
         }
     }

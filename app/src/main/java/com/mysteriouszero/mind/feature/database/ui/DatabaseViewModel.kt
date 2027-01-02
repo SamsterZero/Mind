@@ -6,16 +6,23 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysteriouszero.mind.feature.database.data.ErdLayoutRepository
-import com.mysteriouszero.mind.database.runtime.JdbcRelationalExecutor
+import com.mysteriouszero.mind.database.drivers.cassandra.CassandraDriver
+import com.mysteriouszero.mind.database.drivers.clickhouse.ClickhouseDriver
+import com.mysteriouszero.mind.database.drivers.couchdb.CouchdbDriver
 import com.mysteriouszero.mind.database.drivers.mariadb.MariadbDriver
+import com.mysteriouszero.mind.database.drivers.mongodb.MongoDriver
 import com.mysteriouszero.mind.database.drivers.mysql.MysqlDriver
 import com.mysteriouszero.mind.database.drivers.postgresql.PostgresDriver
+import com.mysteriouszero.mind.database.drivers.redis.RedisDriver
+import com.mysteriouszero.mind.database.drivers.scylladb.ScyllaDbDriver
+import com.mysteriouszero.mind.database.drivers.valkey.ValkeyDriver
 import com.mysteriouszero.mind.feature.database.data.QueryLibraryRepository
 import com.mysteriouszero.mind.feature.database.data.RecentConnectionsRepository
 import com.mysteriouszero.mind.database.drivers.sqlite.SqliteDriver
 import com.mysteriouszero.mind.database.drivers.sqlite.SqliteExecutor
 import com.mysteriouszero.mind.database.api.AttachedDatabaseInfo
 import com.mysteriouszero.mind.database.api.ConnectionConfig
+import com.mysteriouszero.mind.database.api.ConnectionTestProvider
 import com.mysteriouszero.mind.database.api.CreateIndexRequest
 import com.mysteriouszero.mind.database.common.CsvImportOptions
 import com.mysteriouszero.mind.database.common.DataExchangeFormat
@@ -64,6 +71,13 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         register(PostgresDriver)
         register(MysqlDriver)
         register(MariadbDriver)
+        register(CouchdbDriver)
+        register(ClickhouseDriver)
+        register(RedisDriver)
+        register(ValkeyDriver)
+        register(CassandraDriver)
+        register(ScyllaDbDriver)
+        register(MongoDriver)
     }
     private var activeExecutor: DatabaseExecutor = driverRegistry.get("sqlite")!!.createExecutor()
     private val mirrorsDir = File(application.cacheDir, "db_mirrors")
@@ -150,6 +164,9 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
 
     fun runSql(fullText: CharSequence, selectionStart: Int, selectionEnd: Int) =
         session.runSql(fullText, selectionStart, selectionEnd)
+
+    fun runQuery(fullText: CharSequence, selectionStart: Int, selectionEnd: Int) =
+        session.runQuery(fullText, selectionStart, selectionEnd)
 
     fun submitParameters(values: Map<String, SqlParameterValue>) = session.submitParameters(values)
     fun dismissParameterPrompt() = session.dismissParameterPrompt()
@@ -302,7 +319,7 @@ class DatabaseViewModel(application: Application) : AndroidViewModel(application
         _remoteTestResult.value = null
         _isTestingRemoteConnection.value = true
         viewModelScope.launch {
-            val candidate = driver.createExecutor() as? JdbcRelationalExecutor
+            val candidate = driver.createExecutor() as? ConnectionTestProvider
             _remoteTestResult.value = if (candidate == null) {
                 Result.failure(IllegalStateException("${driver.engine.displayName} does not support connection testing."))
             } else {

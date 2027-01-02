@@ -18,6 +18,11 @@ data class DatabaseEngine(
     val defaultQueryLanguage: String,
     val defaultPort: Int? = null,
     val supportsRemoteConnections: Boolean = false,
+    val requiresDatabaseName: Boolean = true,
+    val requiresUsername: Boolean = true,
+    val databaseFieldLabel: String = "Database",
+    val databaseFieldPlaceholder: String = "",
+    val supportsTls: Boolean = true,
 )
 
 data class DatabaseCapabilities(
@@ -348,4 +353,12 @@ interface DatabaseDriver {
     val engine: DatabaseEngine
     val capabilities: DatabaseCapabilities
     fun createExecutor(): DatabaseExecutor
+}
+
+/**
+ * Optional capability interface for executors that support pre-connect
+ * remote connectivity verification without adopting the executor as active.
+ */
+interface ConnectionTestProvider {
+    suspend fun testConnection(config: ConnectionConfig.Remote): Result<String>
 }

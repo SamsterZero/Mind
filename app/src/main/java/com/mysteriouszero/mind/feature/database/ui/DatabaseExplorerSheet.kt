@@ -1257,7 +1257,7 @@ private fun parseValueForColumn(raw: String, columnType: String): DataValue {
             ?: DataValue.Text(raw)
         upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") ->
             raw.toDoubleOrNull()?.let { DataValue.Real(it) } ?: DataValue.Text(raw)
-        upper.contains("TEXT") || upper.contains("CHAR") || upper.contains("CLOB") ->
+        upper.contains("TEXT") || upper.contains("CHAR") || upper.contains("CLOB") || upper == "STRING" ->
             DataValue.Text(raw)
         else -> raw.toLongOrNull()?.let { DataValue.Integer(it) }
             ?: raw.toDoubleOrNull()?.let { DataValue.Real(it) }

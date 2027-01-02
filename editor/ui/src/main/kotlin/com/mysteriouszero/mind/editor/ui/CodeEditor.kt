@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -111,6 +112,7 @@ fun CodeEditor(
     }
     val renderWithGlass = gutterGlassRenderer ?: defaultRenderer
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var isFocused by remember { mutableStateOf(false) }
 
@@ -233,24 +235,24 @@ fun CodeEditor(
                 }
             }
 
-            val matches = searchMatches.value
-            val activeIdx = activeMatchIndex.value
-            for (i in matches.indices) {
-                val match = matches[i]
+            val currentMatches = searchMatches.value
+            val currentActiveIdx = activeMatchIndex.value
+            for (i in currentMatches.indices) {
+                val match = currentMatches[i]
                 if (match.end <= visStart || match.start >= visEnd) continue
                 if (match.end <= length && match.start < match.end) {
                     addStyle(
-                        SpanStyle(background = if (i == activeIdx) activeMatchBg else matchBg),
+                        SpanStyle(background = if (i == currentActiveIdx) activeMatchBg else matchBg),
                         match.start,
                         match.end,
                     )
                 }
             }
 
-            val transientRange = transientHighlightRange.value
-            if (transientRange != null) {
-                val start = transientRange.start.coerceIn(0, length)
-                val end = transientRange.end.coerceIn(0, length)
+            val currentTransientRange = transientHighlightRange.value
+            if (currentTransientRange != null) {
+                val start = currentTransientRange.start.coerceIn(0, length)
+                val end = currentTransientRange.end.coerceIn(0, length)
                 if (end > start) {
                     addStyle(
                         SpanStyle(background = transientHighlightBg),
@@ -260,24 +262,24 @@ fun CodeEditor(
                 }
             }
 
-            val bracket = bracketMatch.value
-            if (bracket != null) {
-                val bg = if (bracket.isMatched) bracketMatchBg else bracketMismatchBg
-                if (bracket.openOffset in 0 until length) {
+            val currentBracket = bracketMatch.value
+            if (currentBracket != null) {
+                val bg = if (currentBracket.isMatched) bracketMatchBg else bracketMismatchBg
+                if (currentBracket.openOffset in 0 until length) {
                     addStyle(
                         SpanStyle(background = bg, fontWeight = FontWeight.Bold),
-                        bracket.openOffset,
-                        bracket.openOffset + 1,
+                        currentBracket.openOffset,
+                        currentBracket.openOffset + 1,
                     )
                 }
-                if (bracket.isMatched &&
-                    bracket.closeOffset != bracket.openOffset &&
-                    bracket.closeOffset in 0 until length
+                if (currentBracket.isMatched &&
+                    currentBracket.closeOffset != currentBracket.openOffset &&
+                    currentBracket.closeOffset in 0 until length
                 ) {
                     addStyle(
                         SpanStyle(background = bg, fontWeight = FontWeight.Bold),
-                        bracket.closeOffset,
-                        bracket.closeOffset + 1,
+                        currentBracket.closeOffset,
+                        currentBracket.closeOffset + 1,
                     )
                 }
             }
@@ -297,7 +299,10 @@ fun CodeEditor(
                         .then(sourceModifier)
                         .padding(start = 12.dp + gutterWidth + 16.dp)
                         .clipToBounds()
-                        .onSizeChanged { viewportHeightPx = it.height }
+                        .onSizeChanged {
+                            viewportWidthPx = it.width
+                            viewportHeightPx = it.height
+                        }
                         .horizontalScroll(horizontalScroll)
                         .onPreviewKeyEvent { keyEvent ->
                             if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -328,6 +333,7 @@ fun CodeEditor(
                             enabled = enabled,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .defaultMinSize(minWidth = with(density) { viewportWidthPx.toDp() })
                                 .onFocusChanged { isFocused = it.isFocused }
                                 .verticalScroll(verticalScroll)
                                 .padding(

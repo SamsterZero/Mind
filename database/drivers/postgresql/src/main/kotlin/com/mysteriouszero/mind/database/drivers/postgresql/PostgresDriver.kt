@@ -8,6 +8,7 @@ import com.mysteriouszero.mind.database.api.DatabaseEngine
 import com.mysteriouszero.mind.database.api.DatabaseExecutor
 import com.mysteriouszero.mind.database.api.TlsMode
 import com.mysteriouszero.mind.database.common.SqlDialect
+import com.mysteriouszero.mind.database.common.SystemOrCustomCaSslSocketFactory
 import com.mysteriouszero.mind.database.runtime.JdbcConnectionSpec
 import com.mysteriouszero.mind.database.runtime.JdbcDialectConfig
 import com.mysteriouszero.mind.database.runtime.JdbcRelationalExecutor

@@ -147,6 +147,10 @@ class EditorSession(
     private val _uglifyOptions = MutableStateFlow(SqlUglifyOptions())
     val uglifyOptions: StateFlow<SqlUglifyOptions> = _uglifyOptions.asStateFlow()
 
+    private val _dialectProfile = MutableStateFlow(SqlDialectProfile.SQLITE)
+    private val _isSqlLanguageMode = MutableStateFlow(true)
+    val isSqlLanguageMode: StateFlow<Boolean> = _isSqlLanguageMode.asStateFlow()
+
     private val formattingSaveMutex = Mutex()
     private var beautifyModifiedByUser = false
     private var uglifyModifiedByUser = false
@@ -248,18 +252,24 @@ class EditorSession(
 
     private fun observeTextForHighlighting() {
         scope.launch {
-            combine(_activeTextFieldState, _benchmarkTextFieldState) { activeTab, bench ->
-                (bench != null) to (bench ?: activeTab)
+            combine(
+                _activeTextFieldState,
+                _benchmarkTextFieldState,
+                _isSqlLanguageMode,
+                _dialectProfile,
+            ) { activeTab, bench, isSqlMode, dialectProfile ->
+                Triple(bench != null, bench ?: activeTab, isSqlMode to dialectProfile)
             }
-                .flatMapLatest { (isBenchmark, active) ->
+                .flatMapLatest { (isBenchmark, active, modeAndDialect) ->
                     snapshotFlow {
-                        Triple(isBenchmark, active.text, highlightRevision.incrementAndGet())
+                        Triple(isBenchmark to modeAndDialect, active.text, highlightRevision.incrementAndGet())
                     }
                 }
                 .distinctUntilChanged { old, new ->
                     old.first == new.first && old.second == new.second
                 }
-                .mapLatest { (isBenchmark, textSeq, rev) ->
+                .mapLatest { (modePair, textSeq, rev) ->
+                    val isBenchmark = modePair.first
                     withContext(defaultDispatcher) {
                         val highlighter = if (isBenchmark) benchmarkHighlighter else userHighlighter
                         val doc = TextDocument.fromString(textSeq.toString())
@@ -356,11 +366,18 @@ class EditorSession(
                 snapshotFlow { active.text }
             }.distinctUntilChanged()
 
-            activeTextFlow
-                .debounce(250L)
+            combine(
+                activeTextFlow.debounce(250L),
+                _dialectProfile,
+                _isSqlLanguageMode,
+            ) { textSeq, _, _ -> textSeq }
                 .mapLatest { textSeq ->
-                    withContext(defaultDispatcher) {
-                        languageIntelligence.diagnose(textSeq)
+                    if (!_isSqlLanguageMode.value) {
+                        emptyList()
+                    } else {
+                        withContext(defaultDispatcher) {
+                            languageIntelligence.diagnose(textSeq)
+                        }
                     }
                 }
                 .collect { diags ->
@@ -381,12 +398,13 @@ class EditorSession(
                 cursorStateFlow.debounce(60L),
                 _schemaCompletionSource,
                 _completionsDismissedAtOffset,
-            ) { (text, selStart, selEnd), schema, dismissedOffset ->
+                _dialectProfile,
+            ) { (text, selStart, selEnd), schema, dismissedOffset, _ ->
                 Triple(Triple(text, selStart, selEnd), schema, dismissedOffset)
             }
                 .mapLatest { (cursorTriple, schema, dismissedOffset) ->
                     val (text, selStart, selEnd) = cursorTriple
-                    if (selStart != selEnd) {
+                    if (!_isSqlLanguageMode.value || selStart != selEnd) {
                         Pair<BracketMatch?, List<CompletionItem>>(null, emptyList())
                     } else {
                         withContext(defaultDispatcher) {
@@ -408,16 +426,42 @@ class EditorSession(
         }
     }
 
-    private var _currentDialectProfile: SqlDialectProfile = SqlDialectProfile.SQLITE
-
-    fun setDialectEngine(engineId: String, noBackslashEscapes: Boolean = false) {
-        val baseProfile = SqlDialectProfile.forEngine(engineId)
-        val profile = if (noBackslashEscapes) baseProfile.copy(allowBackslashEscapes = false) else baseProfile
-        if (profile != _currentDialectProfile) {
-            _currentDialectProfile = profile
-            languageIntelligence = SqlLanguageIntelligence(profile)
+    fun setDialectEngine(
+        engineId: String,
+        noBackslashEscapes: Boolean = false,
+        queryLanguage: String = "sql",
+    ) {
+        val isSql = isSqlQueryLanguage(queryLanguage)
+        val wasSql = _isSqlLanguageMode.value
+        if (isSql) {
+            val baseProfile = SqlDialectProfile.forEngine(engineId)
+            val profile = if (noBackslashEscapes) baseProfile.copy(allowBackslashEscapes = false) else baseProfile
+            val dialectChanged = profile != _dialectProfile.value
+            if (!wasSql || dialectChanged) {
+                val dialectLexer = SqlLexer.forDialect(profile)
+                userHighlighter.setLexer(dialectLexer)
+                benchmarkHighlighter.setLexer(dialectLexer)
+            }
+            if (dialectChanged) {
+                languageIntelligence = SqlLanguageIntelligence(profile)
+                _dialectProfile.value = profile
+            }
+            if (!wasSql) {
+                _isSqlLanguageMode.value = true
+            }
+        } else if (wasSql) {
+            userHighlighter.setLexer(null)
+            benchmarkHighlighter.setLexer(null)
+            _diagnostics.value = emptyList()
+            _bracketMatch.value = null
+            _completionItems.value = emptyList()
+            _isSqlLanguageMode.value = false
         }
     }
+
+    private fun isSqlQueryLanguage(queryLanguage: String): Boolean =
+        queryLanguage.equals("sql", ignoreCase = true) ||
+            queryLanguage.startsWith("sql-", ignoreCase = true)
 
     fun updateSchemaCompletion(
         tables: List<String>,
@@ -432,7 +476,7 @@ class EditorSession(
     }
 
     fun applyCompletion(item: CompletionItem) {
-        if (_isRestoring.value) return
+        if (_isRestoring.value || !_isSqlLanguageMode.value) return
         val state = activeState
         val sel = state.selection
         if (!sel.collapsed) return
@@ -492,21 +536,21 @@ class EditorSession(
     }
 
     fun beautifySelectionOrDocument(options: SqlBeautifyOptions = _beautifyOptions.value) {
-        if (_isRestoring.value) return
+        if (_isRestoring.value || !_isSqlLanguageMode.value) return
         applyTextTransform { target ->
             languageIntelligence.beautify(target, options)
         }
     }
 
     fun uglifySelectionOrDocument(options: SqlUglifyOptions = _uglifyOptions.value) {
-        if (_isRestoring.value) return
+        if (_isRestoring.value || !_isSqlLanguageMode.value) return
         applyTextTransform { target ->
             languageIntelligence.uglify(target, options)
         }
     }
 
     fun minifySelectionOrDocument(options: SqlUglifyOptions = _uglifyOptions.value) {
-        if (_isRestoring.value) return
+        if (_isRestoring.value || !_isSqlLanguageMode.value) return
         applyTextTransform { target ->
             languageIntelligence.minify(target, options)
         }

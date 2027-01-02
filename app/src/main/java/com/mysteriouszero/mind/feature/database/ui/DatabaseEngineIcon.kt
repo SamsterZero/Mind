@@ -32,6 +32,13 @@ fun DatabaseEngineIcon(
         "postgres", "postgresql" -> R.drawable.ic_db_postgres
         "mysql" -> R.drawable.ic_db_mysql
         "mariadb" -> R.drawable.ic_db_mariadb
+        "mongodb" -> R.drawable.ic_db_mongodb
+        "couchdb" -> R.drawable.ic_db_couchdb
+        "redis" -> R.drawable.ic_db_redis
+        "valkey" -> R.drawable.ic_db_valkey
+        "cassandra" -> R.drawable.ic_db_cassandra
+        "scylladb" -> R.drawable.ic_db_scylladb
+        "clickhouse" -> R.drawable.ic_db_clickhouse
         else -> null
     }
     if (drawableRes != null) {

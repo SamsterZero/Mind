@@ -14,6 +14,7 @@ junitVersion = "1.3.0"
 espressoCore = "3.7.0"
 postgresJdbc = "42.2.5"
 mariadbJdbc = "2.3.0"
+testcontainers = "1.20.4"
 
 [libraries]
 # Android core
@@ -38,6 +39,7 @@ androidx-navigation-compose = { group = "androidx.navigation", name = "navigatio
 
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+testcontainers = { group = "org.testcontainers", name = "testcontainers", version.ref = "testcontainers" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }

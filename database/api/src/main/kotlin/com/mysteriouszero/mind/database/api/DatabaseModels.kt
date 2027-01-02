@@ -129,3 +129,15 @@ interface SqlExecutor : DatabaseExecutor {
         onCancelHook: ((() -> Unit) -> Unit)? = null,
     ): QueryExecutionSummary
 }
+
+/**
+ * Non-SQL query/command execution boundary extending [DatabaseExecutor] for
+ * document, key-value, or custom command-driven database engines.
+ */
+interface CommandExecutor : DatabaseExecutor {
+    suspend fun executeCommand(
+        command: String,
+        maxRows: Int = 1000,
+        onCancelHook: ((() -> Unit) -> Unit)? = null,
+    ): QueryExecutionSummary
+}

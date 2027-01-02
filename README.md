@@ -31,7 +31,7 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 
 - **Language:** Kotlin (`2.5.0`)
 - **UI:** Jetpack Compose (Material 3, Compose BOM `2026.12.00`)
-- **Architecture:** Modular `editor/*` (`core`, `language-api`, `language-runtime`, `ui`) + `database/*` (`api`, `common`, `runtime`, `drivers/{sqlite,postgresql,mysql,mariadb}`) + `app` ViewModels/UI (`EditorSession`, `DatabaseViewModel`, `DocumentDraftRepository`)
+- **Architecture:** Modular `editor/*` (`core`, `language-api`, `language-runtime`, `ui`) + `database/*` (`api`, `common`, `runtime`, `drivers/{sqlite,postgresql,mysql,mariadb,couchdb,clickhouse,redis,valkey,cassandra,scylladb,mongodb}`) + `app` ViewModels/UI (`EditorSession`, `DatabaseViewModel`, `DocumentDraftRepository`)
 - **Build System:** Gradle Kotlin DSL (AGP `9.5.3`)
 - **SDK Configuration:** `compileSdk` 37.2, `minSdk` 29, `targetSdk` 37 (JVM target 17; daemon toolchain 25)
 
@@ -42,7 +42,7 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 ./gradlew assembleDebug
 
 # Run JVM unit tests (Android + JVM database/editor modules)
-./gradlew testDebugUnitTest :database:api:test :database:common:test :database:runtime:test :database:drivers:postgresql:test :database:drivers:mysql:test :database:drivers:mariadb:test :editor:core:test :editor:language-api:test :editor:language-runtime:test
+./gradlew testDebugUnitTest :database:api:test :database:common:test :database:runtime:test :database:drivers:postgresql:test :database:drivers:mysql:test :database:drivers:mariadb:test :database:drivers:couchdb:test :database:drivers:clickhouse:test :database:drivers:redis:test :database:drivers:valkey:test :database:drivers:cassandra:test :database:drivers:scylladb:test :database:drivers:mongodb:test :editor:core:test :editor:language-api:test :editor:language-runtime:test
 
 # Run live PostgreSQL / MySQL / MariaDB integration tests (requires docker/podman compose)
 podman compose -f docker/docker-compose.test.yml up -d

@@ -411,10 +411,11 @@ fun SqlWorkspace(
         }
     }
 
-    LaunchedEffect(activeEngine.id, activeConnection?.noBackslashEscapes) {
+    LaunchedEffect(activeEngine.id, activeEngine.defaultQueryLanguage, activeConnection?.noBackslashEscapes) {
         editorViewModel.setDialectEngine(
             engineId = activeEngine.id,
             noBackslashEscapes = activeConnection?.noBackslashEscapes == true,
+            queryLanguage = activeEngine.defaultQueryLanguage,
         )
     }
 
@@ -994,6 +995,12 @@ fun SqlWorkspace(
                                 onClick = {
                                     if (onRunQuery != null) {
                                         onRunQuery()
+                                    } else if (!isSqlLanguage(activeEngine.defaultQueryLanguage)) {
+                                        databaseViewModel.runQuery(
+                                            fullText = editorState.text,
+                                            selectionStart = editorState.selection.start,
+                                            selectionEnd = editorState.selection.end,
+                                        )
                                     } else {
                                         val dialect = SqlDialect.fromEngineId(activeEngine.id)
                                         val noBackslashEscapes = activeConnection?.noBackslashEscapes == true
@@ -1041,31 +1048,39 @@ fun SqlWorkspace(
                                 },
                                 onLongClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    val dialect = SqlDialect.fromEngineId(activeEngine.id)
-                                    val fullSql = editorState.text.toString()
-                                    val noBackslashEscapes = activeConnection?.noBackslashEscapes == true
-                                    val reasons = if (preferences.confirmDestructiveQueries) {
-                                        SqlStatementSplitter.findDestructiveReasons(
-                                            source = fullSql,
-                                            dialect = dialect,
-                                            noBackslashEscapes = noBackslashEscapes,
-                                        )
-                                    } else {
-                                        emptySet()
-                                    }
-                                    if (reasons.isNotEmpty()) {
-                                        pendingRunAllConfirmation = PendingDestructiveRun(
-                                            sql = fullSql,
-                                            reasons = reasons,
-                                            isRunAll = true,
-                                            connectionId = activeConnection?.id,
-                                        )
-                                    } else {
-                                        databaseViewModel.runSql(
-                                            fullText = fullSql,
+                                    if (!isSqlLanguage(activeEngine.defaultQueryLanguage)) {
+                                        databaseViewModel.runQuery(
+                                            fullText = editorState.text,
                                             selectionStart = 0,
                                             selectionEnd = 0,
                                         )
+                                    } else {
+                                        val dialect = SqlDialect.fromEngineId(activeEngine.id)
+                                        val fullSql = editorState.text.toString()
+                                        val noBackslashEscapes = activeConnection?.noBackslashEscapes == true
+                                        val reasons = if (preferences.confirmDestructiveQueries) {
+                                            SqlStatementSplitter.findDestructiveReasons(
+                                                source = fullSql,
+                                                dialect = dialect,
+                                                noBackslashEscapes = noBackslashEscapes,
+                                            )
+                                        } else {
+                                            emptySet()
+                                        }
+                                        if (reasons.isNotEmpty()) {
+                                            pendingRunAllConfirmation = PendingDestructiveRun(
+                                                sql = fullSql,
+                                                reasons = reasons,
+                                                isRunAll = true,
+                                                connectionId = activeConnection?.id,
+                                            )
+                                        } else {
+                                            databaseViewModel.runSql(
+                                                fullText = fullSql,
+                                                selectionStart = 0,
+                                                selectionEnd = 0,
+                                            )
+                                        }
                                     }
                                 },
                             ),
@@ -1426,3 +1441,7 @@ private data class PendingDestructiveRun(
     val isRunAll: Boolean,
     val connectionId: String?,
 )
+
+private fun isSqlLanguage(queryLanguage: String): Boolean =
+    queryLanguage.equals("sql", ignoreCase = true) ||
+        queryLanguage.startsWith("sql-", ignoreCase = true)
