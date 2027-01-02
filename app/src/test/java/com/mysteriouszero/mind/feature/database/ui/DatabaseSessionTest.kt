@@ -2,6 +2,8 @@ package com.mysteriouszero.mind.feature.database.ui
 
 import com.mysteriouszero.mind.database.drivers.sqlite.SqliteDriver
 import com.mysteriouszero.mind.database.api.CellValue
+import com.mysteriouszero.mind.database.api.CommandExecutor
+import com.mysteriouszero.mind.database.api.ConnectionTestProvider
 import com.mysteriouszero.mind.database.api.ConnectionConfig
 import com.mysteriouszero.mind.database.api.CreateIndexRequest
 import com.mysteriouszero.mind.database.common.DataExchangeFormat
@@ -836,6 +838,81 @@ class DatabaseSessionTest {
             pgSession.saveQuery("Query 1", "SELECT 2;", scopeToConnection = false)
             assertEquals(3, pgSession.savedQueries.value.size)
             assertEquals(1, pgSession.savedQueries.value.count { it.engineId == "postgres" })
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `runQuery executes CommandExecutor without SQL parameter extraction`() {
+        val tempDir = Files.createTempDirectory("mind_cmd_exec").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val kvEngine = DatabaseEngine(
+                id = "redis",
+                displayName = "Redis",
+                category = DatabaseCategory.KEY_VALUE,
+                defaultQueryLanguage = "command",
+                defaultPort = 6379,
+                supportsRemoteConnections = true,
+                requiresDatabaseName = false,
+                requiresUsername = false,
+                databaseFieldLabel = "Database Index",
+                databaseFieldPlaceholder = "0",
+            )
+            val kvCaps = DatabaseCapabilities(
+                queryLanguages = setOf("command"),
+                supportsTransactions = false,
+                supportsParameters = false,
+                supportsCancellation = false,
+                supportsSchemaInspection = true,
+            )
+            var lastCommand: String? = null
+            val fakeCmdExecutor = object : CommandExecutor, ConnectionTestProvider {
+                override val engine: DatabaseEngine = kvEngine
+                override val capabilities: DatabaseCapabilities = kvCaps
+                private val _active = MutableStateFlow<DatabaseConnectionInfo?>(
+                    DatabaseConnectionInfo("redis://localhost:6379/0", "localhost", "localhost:6379", engineId = "redis", isRemote = true),
+                )
+                override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _active.asStateFlow()
+
+                override suspend fun open(config: ConnectionConfig): DatabaseConnectionInfo = _active.value!!
+                override suspend fun close() {}
+                override suspend fun testConnection(config: ConnectionConfig.Remote): Result<String> = Result.success("PONG")
+
+                override suspend fun executeCommand(
+                    command: String,
+                    maxRows: Int,
+                    onCancelHook: ((() -> Unit) -> Unit)?,
+                ): QueryExecutionSummary {
+                    lastCommand = command
+                    return QueryExecutionSummary(
+                        results = listOf(
+                            QueryResult.Rows(
+                                columns = listOf("value"),
+                                rows = listOf(listOf(CellValue.Text("bar"))),
+                                truncated = false,
+                                durationMs = 1L,
+                            ),
+                        ),
+                        totalDurationMs = 1L,
+                    )
+                }
+            }
+
+            val session = DatabaseSession(
+                fakeCmdExecutor,
+                tempDir,
+                scope,
+                autoConnectDefault = false,
+            )
+            session.runQuery("GET :not_a_sql_param", 0, 0)
+
+            assertEquals("GET :not_a_sql_param", lastCommand)
+            assertEquals(null, session.pendingParameters.value)
+            val rows = session.executionSummary.value?.primaryResult as? QueryResult.Rows
+            assertEquals(listOf(listOf(CellValue.Text("bar"))), rows?.rows)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()
