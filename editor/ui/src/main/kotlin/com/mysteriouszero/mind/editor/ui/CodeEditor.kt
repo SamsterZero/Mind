@@ -1,4 +1,4 @@
-package com.mysteriouszero.mind.feature.editor.ui
+package com.mysteriouszero.mind.editor.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -59,26 +59,21 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mysteriouszero.mind.core.designsystem.LiquidGlassEdge
-import com.mysteriouszero.mind.core.designsystem.LocalMindColors
-import com.mysteriouszero.mind.core.designsystem.liquidGlassBackdropSource
-import com.mysteriouszero.mind.core.designsystem.liquidGlassSurface
-import com.mysteriouszero.mind.core.designsystem.rememberLiquidGlassBackdropState
 import com.mysteriouszero.mind.editor.core.BracketMatch
 import com.mysteriouszero.mind.editor.core.DefaultKeyBindings
-import com.mysteriouszero.mind.editor.core.DiagnosticSeverity
 import com.mysteriouszero.mind.editor.core.EditorCommand
-import com.mysteriouszero.mind.editor.core.EditorDiagnostic
 import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.editor.core.GutterMetrics
-import com.mysteriouszero.mind.editor.core.HighlightSnapshot
 import com.mysteriouszero.mind.editor.core.KeyChord
 import com.mysteriouszero.mind.editor.core.SearchMatch
 import com.mysteriouszero.mind.editor.core.SmartEditHelper
+import com.mysteriouszero.mind.editor.language.api.DiagnosticSeverity
+import com.mysteriouszero.mind.editor.language.api.EditorDiagnostic
+import com.mysteriouszero.mind.editor.language.api.HighlightSnapshot
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SqlEditor(
+fun CodeEditor(
     state: TextFieldState,
     highlightSnapshot: State<HighlightSnapshot>,
     enabled: Boolean = true,
@@ -92,10 +87,25 @@ fun SqlEditor(
     modifier: Modifier = Modifier,
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
-    palette: SqlSyntaxPalette = SqlSyntaxPalette.fromMindColors(LocalMindColors.current),
+    themeColors: EditorThemeColors = LocalEditorThemeColors.current,
+    palette: SyntaxPalette = themeColors.syntax,
+    gutterGlassRenderer: (
+        @Composable (
+            content: @Composable (sourceModifier: Modifier) -> Unit,
+            gutter: @Composable (surfaceModifier: Modifier) -> Unit,
+        ) -> Unit
+    )? = null,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val mindColors = LocalMindColors.current
+    val defaultRenderer: @Composable (
+        @Composable (Modifier) -> Unit,
+        @Composable (Modifier) -> Unit,
+    ) -> Unit = { content, gutter ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            content(Modifier)
+            gutter(Modifier.background(themeColors.editorBackground.copy(alpha = 0.9f)))
+        }
+    }
+    val renderWithGlass = gutterGlassRenderer ?: defaultRenderer
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
 
@@ -105,6 +115,7 @@ fun SqlEditor(
     val snapshot = highlightSnapshot.value
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val topPaddingPx = with(density) { topContentPadding.toPx() }
     val digitCount = GutterMetrics.digitCount(snapshot.document.lineCount)
 
     val gutterWidth = remember(digitCount, density) {
@@ -119,14 +130,14 @@ fun SqlEditor(
         }
     }
 
-    val defaultTextColor = mindColors.editorForeground
-    val matchBg = mindColors.warningDiagnostic.copy(alpha = 0.28f)
-    val activeMatchBg = mindColors.warningDiagnostic.copy(alpha = 0.55f)
-    val bracketMatchBg = mindColors.primary.copy(alpha = 0.22f)
-    val bracketMismatchBg = mindColors.errorDiagnostic.copy(alpha = 0.28f)
-    val transientHighlightBg = mindColors.primary.copy(alpha = 0.18f)
-    val errorColor = mindColors.errorDiagnostic
-    val warningColor = mindColors.warningDiagnostic
+    val defaultTextColor = themeColors.editorForeground
+    val matchBg = themeColors.warningDiagnostic.copy(alpha = 0.28f)
+    val activeMatchBg = themeColors.warningDiagnostic.copy(alpha = 0.55f)
+    val bracketMatchBg = themeColors.primary.copy(alpha = 0.22f)
+    val bracketMismatchBg = themeColors.errorDiagnostic.copy(alpha = 0.28f)
+    val transientHighlightBg = themeColors.primary.copy(alpha = 0.18f)
+    val errorColor = themeColors.errorDiagnostic
+    val warningColor = themeColors.warningDiagnostic
 
     val inputTransformation = remember(preferences) {
         InputTransformation {
@@ -177,13 +188,13 @@ fun SqlEditor(
         }
     }
 
-    val outputTransformation = remember(palette, mindColors) {
+    val outputTransformation = remember(palette, themeColors, topPaddingPx) {
         OutputTransformation {
             val currentSnapshot = highlightSnapshot.value
             val doc = currentSnapshot.document
             val layout = textLayoutResult
             val (visStart, visEnd) = if (layout != null && viewportHeightPx > 0 && layout.lineCount > 0) {
-                val topY = verticalScroll.value.toFloat().coerceAtLeast(0f)
+                val topY = (verticalScroll.value - topPaddingPx).coerceAtLeast(0f)
                 val bottomY = (topY + viewportHeightPx).coerceAtLeast(topY + 1f)
                 val firstLine = layout.getLineForVerticalPosition(topY).coerceIn(0, layout.lineCount - 1)
                 val lastLine = layout.getLineForVerticalPosition(bottomY).coerceIn(firstLine, layout.lineCount - 1)
@@ -257,150 +268,146 @@ fun SqlEditor(
         }
     }
 
-    val gutterBackdropState = rememberLiquidGlassBackdropState()
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(mindColors.editorBackground),
+            .background(themeColors.editorBackground),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidGlassBackdropSource(gutterBackdropState)
-                .padding(
-                    start = 12.dp + gutterWidth + 16.dp,
-                    top = topContentPadding,
-                    bottom = bottomContentPadding,
-                )
-                .clipToBounds()
-                .onSizeChanged { viewportHeightPx = it.height }
-                .horizontalScroll(horizontalScroll)
-                .onPreviewKeyEvent { keyEvent ->
-                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val chord = keyEvent.toKeyChordOrNull() ?: return@onPreviewKeyEvent false
-                    val cmd = DefaultKeyBindings.resolve(chord) ?: return@onPreviewKeyEvent false
-                    when (cmd) {
-                        EditorCommand.UNDO -> {
-                            state.undoState.undo()
-                            true
-                        }
-                        EditorCommand.REDO -> {
-                            state.undoState.redo()
-                            true
-                        }
-                        else -> onCommand(cmd)
-                    }
-                },
-        ) {
-        CompositionLocalProvider(
-            LocalTextSelectionColors provides TextSelectionColors(
-                handleColor = mindColors.cursor,
-                backgroundColor = mindColors.selection,
-            ),
-        ) {
-            BasicTextField(
-                state = state,
-                enabled = enabled,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(verticalScroll)
-                    .padding(end = 12.dp),
-                textStyle = TextStyle(
-                    color = defaultTextColor,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 14.sp,
-                    lineHeight = 22.sp,
-                ),
-                cursorBrush = SolidColor(mindColors.cursor),
-                lineLimits = TextFieldLineLimits.MultiLine(
-                    minHeightInLines = 1,
-                    maxHeightInLines = Int.MAX_VALUE,
-                ),
-                inputTransformation = inputTransformation,
-                outputTransformation = outputTransformation,
-                onTextLayout = { getResult ->
-                    textLayoutResult = getResult()
-                },
-                decorator = { innerTextField ->
-                    val layout = textLayoutResult
-                    val activeOffset = state.selection.end.coerceIn(0, state.text.length)
-                    Box(
-                        modifier = Modifier.drawBehind {
-                            if (layout != null && activeOffset <= layout.layoutInput.text.length) {
-                                val visualLine = layout.getLineForOffset(activeOffset)
-                                val top = layout.getLineTop(visualLine)
-                                val bottom = layout.getLineBottom(visualLine)
-                                drawRect(
-                                    color = palette.currentLineHighlight,
-                                    topLeft = Offset(0f, top),
-                                    size = Size(size.width, bottom - top),
-                                )
-                            }
-                            if (layout != null) {
-                                val layoutLen = layout.layoutInput.text.length
-                                for (diag in diagnostics.value) {
-                                    val start = diag.startOffset.coerceIn(0, layoutLen)
-                                    val end = diag.endOffset.coerceIn(start, layoutLen)
-                                    if (start >= layoutLen) continue
-                                    val line = layout.getLineForOffset(start)
-                                    val lineEnd = minOf(end, layout.getLineEnd(line, visibleEnd = true))
-                                    val startBox = layout.getHorizontalPosition(start, usePrimaryDirection = true)
-                                    val endBox = if (lineEnd > start) {
-                                        layout.getHorizontalPosition(lineEnd, usePrimaryDirection = true)
-                                    } else {
-                                        startBox + 8f
-                                    }
-                                    val underlineY = layout.getLineBottom(line) - 2f
-                                    val lineColor = when (diag.severity) {
-                                        DiagnosticSeverity.ERROR -> errorColor
-                                        DiagnosticSeverity.WARNING -> warningColor
-                                        DiagnosticSeverity.INFO -> mindColors.information
-                                    }
-                                    drawLine(
-                                        color = lineColor,
-                                        start = Offset(startBox, underlineY),
-                                        end = Offset(maxOf(endBox, startBox + 8f), underlineY),
-                                        strokeWidth = 2.5f,
-                                    )
+        renderWithGlass(
+            { sourceModifier ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(sourceModifier)
+                        .padding(start = 12.dp + gutterWidth + 16.dp)
+                        .clipToBounds()
+                        .onSizeChanged { viewportHeightPx = it.height }
+                        .horizontalScroll(horizontalScroll)
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            val chord = keyEvent.toKeyChordOrNull() ?: return@onPreviewKeyEvent false
+                            val cmd = DefaultKeyBindings.resolve(chord) ?: return@onPreviewKeyEvent false
+                            when (cmd) {
+                                EditorCommand.UNDO -> {
+                                    state.undoState.undo()
+                                    true
                                 }
+                                EditorCommand.REDO -> {
+                                    state.undoState.redo()
+                                    true
+                                }
+                                else -> onCommand(cmd)
                             }
                         },
+                ) {
+                    CompositionLocalProvider(
+                        LocalTextSelectionColors provides TextSelectionColors(
+                            handleColor = themeColors.cursor,
+                            backgroundColor = themeColors.selection,
+                        ),
                     ) {
-                        innerTextField()
+                        BasicTextField(
+                            state = state,
+                            enabled = enabled,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(verticalScroll)
+                                .padding(
+                                    top = topContentPadding,
+                                    bottom = bottomContentPadding,
+                                    end = 12.dp,
+                                ),
+                            textStyle = TextStyle(
+                                color = defaultTextColor,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 14.sp,
+                                lineHeight = 22.sp,
+                            ),
+                            cursorBrush = SolidColor(themeColors.cursor),
+                            lineLimits = TextFieldLineLimits.MultiLine(
+                                minHeightInLines = 1,
+                                maxHeightInLines = Int.MAX_VALUE,
+                            ),
+                            inputTransformation = inputTransformation,
+                            outputTransformation = outputTransformation,
+                            onTextLayout = { getResult ->
+                                textLayoutResult = getResult()
+                            },
+                            decorator = { innerTextField ->
+                                val layout = textLayoutResult
+                                val activeOffset = state.selection.end.coerceIn(0, state.text.length)
+                                Box(
+                                    modifier = Modifier.drawBehind {
+                                        if (layout != null && activeOffset <= layout.layoutInput.text.length) {
+                                            val visualLine = layout.getLineForOffset(activeOffset)
+                                            val top = layout.getLineTop(visualLine)
+                                            val bottom = layout.getLineBottom(visualLine)
+                                            drawRect(
+                                                color = palette.currentLineHighlight,
+                                                topLeft = Offset(0f, top),
+                                                size = Size(size.width, bottom - top),
+                                            )
+                                        }
+                                        if (layout != null) {
+                                            val layoutLen = layout.layoutInput.text.length
+                                            for (diag in diagnostics.value) {
+                                                val start = diag.startOffset.coerceIn(0, layoutLen)
+                                                val end = diag.endOffset.coerceIn(start, layoutLen)
+                                                if (start >= layoutLen) continue
+                                                val line = layout.getLineForOffset(start)
+                                                val lineEnd = minOf(end, layout.getLineEnd(line, visibleEnd = true))
+                                                val startBox = layout.getHorizontalPosition(start, usePrimaryDirection = true)
+                                                val endBox = if (lineEnd > start) {
+                                                    layout.getHorizontalPosition(lineEnd, usePrimaryDirection = true)
+                                                } else {
+                                                    startBox + 8f
+                                                }
+                                                val underlineY = layout.getLineBottom(line) - 2f
+                                                val lineColor = when (diag.severity) {
+                                                    DiagnosticSeverity.ERROR -> errorColor
+                                                    DiagnosticSeverity.WARNING -> warningColor
+                                                    DiagnosticSeverity.INFO -> themeColors.information
+                                                }
+                                                drawLine(
+                                                    color = lineColor,
+                                                    start = Offset(startBox, underlineY),
+                                                    end = Offset(maxOf(endBox, startBox + 8f), underlineY),
+                                                    strokeWidth = 2.5f,
+                                                )
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    innerTextField()
+                                }
+                            },
+                        )
                     }
-                },
-            )
-        }
-        }
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .width(12.dp + gutterWidth + 8.dp)
-                .fillMaxHeight()
-                .liquidGlassSurface(
-                    backdropState = gutterBackdropState,
-                    tintColor = mindColors.editorBackground,
-                    edge = LiquidGlassEdge.END,
-                    blurRadius = 16.dp,
-                    shadowElevation = 4.dp,
-                )
-                .padding(
-                    start = 12.dp,
-                    end = 8.dp,
-                    top = topContentPadding,
-                    bottom = bottomContentPadding,
-                ),
-        ) {
-            LineNumberGutter(
-                document = snapshot.document,
-                textLayout = textLayoutResult,
-                scrollOffset = verticalScroll.value,
-                color = mindColors.lineNumbers,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+                }
+            },
+            { surfaceModifier ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(12.dp + gutterWidth + 8.dp)
+                        .fillMaxHeight()
+                        .then(surfaceModifier)
+                        .padding(
+                            start = 12.dp,
+                            end = 8.dp,
+                        ),
+                ) {
+                    LineNumberGutter(
+                        document = snapshot.document,
+                        textLayout = textLayoutResult,
+                        scrollOffset = verticalScroll.value,
+                        color = themeColors.lineNumbers,
+                        modifier = Modifier.fillMaxSize(),
+                        topPaddingPx = topPaddingPx,
+                    )
+                }
+            },
+        )
     }
 }
 

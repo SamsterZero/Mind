@@ -1,4 +1,4 @@
-package com.mysteriouszero.mind.feature.editor.ui
+package com.mysteriouszero.mind.editor.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
