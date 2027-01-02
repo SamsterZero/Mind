@@ -329,7 +329,10 @@ fun MindTheme(
         themeKey = themeKey,
         enabled = animateTransitions,
     ) {
-        CompositionLocalProvider(LocalMindColors provides ext) {
+        CompositionLocalProvider(
+            LocalMindColors provides ext,
+            com.mysteriouszero.mind.editor.ui.LocalEditorThemeColors provides ext.toEditorThemeColors(),
+        ) {
             MaterialTheme(
                 colorScheme = colorScheme,
                 typography = MindTypography,
@@ -339,6 +342,34 @@ fun MindTheme(
         }
     }
 }
+
+fun MindExtendedColors.toSqlSyntaxPalette(): com.mysteriouszero.mind.editor.ui.SyntaxPalette =
+    com.mysteriouszero.mind.editor.ui.SyntaxPalette(
+        currentLineHighlight = currentLine,
+        keyword = keyword,
+        function = function,
+        type = type,
+        string = string,
+        number = number,
+        comment = comment,
+        parameter = parameter,
+        operator = operator,
+        punctuation = punctuation,
+    )
+
+fun MindExtendedColors.toEditorThemeColors(): com.mysteriouszero.mind.editor.ui.EditorThemeColors =
+    com.mysteriouszero.mind.editor.ui.EditorThemeColors(
+        editorBackground = editorBackground,
+        editorForeground = editorForeground,
+        cursor = cursor,
+        selection = selection,
+        lineNumbers = lineNumbers,
+        primary = primary,
+        warningDiagnostic = warningDiagnostic,
+        errorDiagnostic = errorDiagnostic,
+        information = information,
+        syntax = toSqlSyntaxPalette(),
+    )
 
 private fun MindExtendedColors.withDynamicScheme(s: ColorScheme): MindExtendedColors = copy(
     background = s.background,

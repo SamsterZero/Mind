@@ -1,6 +1,6 @@
 package com.mysteriouszero.mind.feature.database.data
 
-import com.mysteriouszero.mind.editor.core.SqlDialectProfile
+import com.mysteriouszero.mind.feature.editor.language.SqlDialectProfile
 import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
 import com.mysteriouszero.mind.feature.database.domain.DataExchange
 import com.mysteriouszero.mind.feature.database.domain.DataValue

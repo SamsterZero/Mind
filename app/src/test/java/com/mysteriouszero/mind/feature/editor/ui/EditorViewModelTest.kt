@@ -407,8 +407,8 @@ class EditorViewModelTest {
             kotlinx.coroutines.runBlocking {
                 fmtStore.save(
                     com.mysteriouszero.mind.feature.editor.data.SqlFormattingSettings(
-                        beautify = com.mysteriouszero.mind.editor.core.SqlBeautifyOptions(tabSize = 4),
-                        uglify = com.mysteriouszero.mind.editor.core.SqlUglifyOptions(preserveComments = false),
+                        beautify = com.mysteriouszero.mind.feature.editor.language.SqlBeautifyOptions(tabSize = 4),
+                        uglify = com.mysteriouszero.mind.feature.editor.language.SqlUglifyOptions(preserveComments = false),
                     ),
                 )
             }
@@ -421,7 +421,7 @@ class EditorViewModelTest {
                 scope = scope,
             )
             // Update only beautifyOptions before restoreDraftAndPreferences() runs
-            session.updateBeautifyOptions(com.mysteriouszero.mind.editor.core.SqlBeautifyOptions(tabSize = 2))
+            session.updateBeautifyOptions(com.mysteriouszero.mind.feature.editor.language.SqlBeautifyOptions(tabSize = 2))
             ioDispatcher.runAll()
 
             assertEquals(2, session.beautifyOptions.value.tabSize)
