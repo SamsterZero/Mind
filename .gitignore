@@ -35,3 +35,5 @@ keystore.properties
 *.dex
 *.hprof
 *.log
+
+bin/
