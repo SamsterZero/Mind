@@ -995,7 +995,7 @@ fun SqlWorkspace(
                                 onClick = {
                                     if (onRunQuery != null) {
                                         onRunQuery()
-                                    } else if (!activeEngine.defaultQueryLanguage.equals("sql", ignoreCase = true)) {
+                                    } else if (!isSqlLanguage(activeEngine.defaultQueryLanguage)) {
                                         databaseViewModel.runQuery(
                                             fullText = editorState.text,
                                             selectionStart = editorState.selection.start,
@@ -1048,7 +1048,7 @@ fun SqlWorkspace(
                                 },
                                 onLongClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    if (!activeEngine.defaultQueryLanguage.equals("sql", ignoreCase = true)) {
+                                    if (!isSqlLanguage(activeEngine.defaultQueryLanguage)) {
                                         databaseViewModel.runQuery(
                                             fullText = editorState.text,
                                             selectionStart = 0,
@@ -1441,3 +1441,7 @@ private data class PendingDestructiveRun(
     val isRunAll: Boolean,
     val connectionId: String?,
 )
+
+private fun isSqlLanguage(queryLanguage: String): Boolean =
+    queryLanguage.equals("sql", ignoreCase = true) ||
+        queryLanguage.startsWith("sql-", ignoreCase = true)

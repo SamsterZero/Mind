@@ -147,7 +147,7 @@ class EditorSession(
     private val _uglifyOptions = MutableStateFlow(SqlUglifyOptions())
     val uglifyOptions: StateFlow<SqlUglifyOptions> = _uglifyOptions.asStateFlow()
 
-    private var _currentDialectProfile: SqlDialectProfile = SqlDialectProfile.SQLITE
+    private val _dialectProfile = MutableStateFlow(SqlDialectProfile.SQLITE)
     private val _isSqlLanguageMode = MutableStateFlow(true)
     val isSqlLanguageMode: StateFlow<Boolean> = _isSqlLanguageMode.asStateFlow()
 
@@ -361,8 +361,10 @@ class EditorSession(
                 snapshotFlow { active.text }
             }.distinctUntilChanged()
 
-            activeTextFlow
-                .debounce(250L)
+            combine(
+                activeTextFlow.debounce(250L),
+                _dialectProfile,
+            ) { textSeq, _ -> textSeq }
                 .mapLatest { textSeq ->
                     if (!_isSqlLanguageMode.value) {
                         emptyList()
@@ -390,7 +392,8 @@ class EditorSession(
                 cursorStateFlow.debounce(60L),
                 _schemaCompletionSource,
                 _completionsDismissedAtOffset,
-            ) { (text, selStart, selEnd), schema, dismissedOffset ->
+                _dialectProfile,
+            ) { (text, selStart, selEnd), schema, dismissedOffset, _ ->
                 Triple(Triple(text, selStart, selEnd), schema, dismissedOffset)
             }
                 .mapLatest { (cursorTriple, schema, dismissedOffset) ->
@@ -422,9 +425,8 @@ class EditorSession(
         noBackslashEscapes: Boolean = false,
         queryLanguage: String = "sql",
     ) {
-        val isSql = queryLanguage.equals("sql", ignoreCase = true)
+        val isSql = isSqlQueryLanguage(queryLanguage)
         if (_isSqlLanguageMode.value != isSql) {
-            _isSqlLanguageMode.value = isSql
             if (isSql) {
                 userHighlighter.setLexer(SqlLexer)
                 benchmarkHighlighter.setLexer(SqlLexer)
@@ -435,16 +437,21 @@ class EditorSession(
                 _bracketMatch.value = null
                 _completionItems.value = emptyList()
             }
+            _isSqlLanguageMode.value = isSql
         }
         if (isSql) {
             val baseProfile = SqlDialectProfile.forEngine(engineId)
             val profile = if (noBackslashEscapes) baseProfile.copy(allowBackslashEscapes = false) else baseProfile
-            if (profile != _currentDialectProfile) {
-                _currentDialectProfile = profile
+            if (profile != _dialectProfile.value) {
                 languageIntelligence = SqlLanguageIntelligence(profile)
+                _dialectProfile.value = profile
             }
         }
     }
+
+    private fun isSqlQueryLanguage(queryLanguage: String): Boolean =
+        queryLanguage.equals("sql", ignoreCase = true) ||
+            queryLanguage.startsWith("sql-", ignoreCase = true)
 
     fun updateSchemaCompletion(
         tables: List<String>,
