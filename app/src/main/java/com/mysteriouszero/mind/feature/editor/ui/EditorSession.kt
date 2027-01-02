@@ -4,20 +4,20 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import com.mysteriouszero.mind.editor.core.BracketMatch
-import com.mysteriouszero.mind.editor.core.CompletionItem
 import com.mysteriouszero.mind.editor.core.EditorBufferOps
-import com.mysteriouszero.mind.editor.core.EditorDiagnostic
 import com.mysteriouszero.mind.editor.core.EditorPreferences
 import com.mysteriouszero.mind.editor.core.FindReplaceEngine
-import com.mysteriouszero.mind.editor.core.HighlightSnapshot
-import com.mysteriouszero.mind.editor.core.IncrementalHighlighter
-import com.mysteriouszero.mind.editor.core.LanguageIntelligenceProvider
-import com.mysteriouszero.mind.editor.core.SchemaCompletionSource
 import com.mysteriouszero.mind.editor.core.SearchMatch
-import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
-import com.mysteriouszero.mind.editor.core.SqlDialectProfile
-import com.mysteriouszero.mind.editor.core.SqlLanguageIntelligence
-import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
+import com.mysteriouszero.mind.editor.language.api.CompletionItem
+import com.mysteriouszero.mind.editor.language.api.EditorDiagnostic
+import com.mysteriouszero.mind.editor.language.api.HighlightSnapshot
+import com.mysteriouszero.mind.editor.language.api.SchemaCompletionSource
+import com.mysteriouszero.mind.editor.language.runtime.IncrementalHighlighter
+import com.mysteriouszero.mind.feature.editor.language.SqlBeautifyOptions
+import com.mysteriouszero.mind.feature.editor.language.SqlDialectProfile
+import com.mysteriouszero.mind.feature.editor.language.SqlLanguageIntelligence
+import com.mysteriouszero.mind.feature.editor.language.SqlLexer
+import com.mysteriouszero.mind.feature.editor.language.SqlUglifyOptions
 import com.mysteriouszero.mind.editor.core.TextDocument
 import com.mysteriouszero.mind.editor.core.TextPosition
 import com.mysteriouszero.mind.feature.editor.data.DocumentDraftRepository
@@ -65,11 +65,11 @@ class EditorSession(
     private val defaultDispatcher: CoroutineDispatcher,
     private val ioDispatcher: CoroutineDispatcher,
     private val scope: CoroutineScope,
-    private var languageIntelligence: LanguageIntelligenceProvider = SqlLanguageIntelligence(),
+    private var languageIntelligence: SqlLanguageIntelligence = SqlLanguageIntelligence(),
     private val formattingPreferencesStore: SqlFormattingPreferencesStore? = null,
 ) {
-    private val userHighlighter = IncrementalHighlighter()
-    private val benchmarkHighlighter = IncrementalHighlighter()
+    private val userHighlighter = IncrementalHighlighter(SqlLexer)
+    private val benchmarkHighlighter = IncrementalHighlighter(SqlLexer)
     private val highlightRevision = AtomicLong(0L)
     private val nextTabCounter = AtomicInteger(1)
 

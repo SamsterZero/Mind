@@ -63,13 +63,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.core.designsystem.LocalMindColors
-import com.mysteriouszero.mind.editor.core.LexerLineState
-import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
-import com.mysteriouszero.mind.editor.core.SqlKeywordCasing
-import com.mysteriouszero.mind.editor.core.SqlLanguageIntelligence
-import com.mysteriouszero.mind.editor.core.SqlLexer
-import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
-import com.mysteriouszero.mind.feature.editor.ui.SqlSyntaxPalette
+import com.mysteriouszero.mind.editor.language.api.LexerLineState
+import com.mysteriouszero.mind.feature.editor.language.SqlBeautifyOptions
+import com.mysteriouszero.mind.feature.editor.language.SqlKeywordCasing
+import com.mysteriouszero.mind.feature.editor.language.SqlLanguageIntelligence
+import com.mysteriouszero.mind.feature.editor.language.SqlLexer
+import com.mysteriouszero.mind.feature.editor.language.SqlUglifyOptions
+import com.mysteriouszero.mind.core.designsystem.toSqlSyntaxPalette
 import com.mysteriouszero.mind.feature.theme.engine.ThemeResolver
 import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset
@@ -329,7 +329,7 @@ fun ThemeSettingsScreen(
                 )
             }
             val mindColors = LocalMindColors.current
-            val palette = remember(mindColors) { SqlSyntaxPalette.fromMindColors(mindColors) }
+            val palette = remember(mindColors) { mindColors.toSqlSyntaxPalette() }
             val highlightedSample = remember(formattedSample, palette, mindColors.editorForeground) {
                 buildAnnotatedString {
                     append(formattedSample)

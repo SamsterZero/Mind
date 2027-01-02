@@ -1,5 +1,12 @@
-package com.mysteriouszero.mind.editor.core
+package com.mysteriouszero.mind.feature.editor.language
 
+import com.mysteriouszero.mind.editor.core.EditorController
+import com.mysteriouszero.mind.editor.core.TextDocument
+import com.mysteriouszero.mind.editor.core.TextEdit
+import com.mysteriouszero.mind.editor.language.api.LexedLine
+import com.mysteriouszero.mind.editor.language.api.LexerLineState
+import com.mysteriouszero.mind.editor.language.api.LineLexer
+import com.mysteriouszero.mind.editor.language.runtime.IncrementalHighlighter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +31,7 @@ class IncrementalHighlighterTest {
     @Test
     fun `multi-line block comment propagates and closes cleanly`() {
         val doc = TextDocument.fromString("/* start\nstill comment\nend */ SELECT 1;")
-        val highlighter = IncrementalHighlighter()
+        val highlighter = IncrementalHighlighter(SqlLexer)
         highlighter.update(doc)
 
         assertEquals(listOf(SqlTokenType.COMMENT), highlighter.tokensForLine(0).map { it.type })
@@ -45,15 +52,18 @@ class IncrementalHighlighterTest {
             }
         }
         val controller = EditorController(largeSql)
+        val highlighter = IncrementalHighlighter(SqlLexer)
+        val initialStats = highlighter.update(controller.document)
         assertEquals(10_001, controller.document.lineCount)
-        assertEquals(10_001, controller.lastHighlightStats.linesRelexed)
+        assertEquals(10_001, initialStats.linesRelexed)
 
-        val startNs = System.nanoTime()
         controller.replaceText(start = 0, end = 6, replacement = "UPDATE")
+        val startNs = System.nanoTime()
+        val editStats = highlighter.update(controller.document)
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
 
-        assertEquals(1, controller.lastHighlightStats.linesRelexed)
-        assertEquals(10_001, controller.lastHighlightStats.totalLines)
+        assertEquals(1, editStats.linesRelexed)
+        assertEquals(10_001, editStats.totalLines)
         assertTrue("Incremental edit took too long: $elapsedMs ms", elapsedMs < 100.0)
     }
 
@@ -66,7 +76,7 @@ class IncrementalHighlighterTest {
                 append(" AND active = 1;\n")
             }
         }
-        val highlighter = IncrementalHighlighter()
+        val highlighter = IncrementalHighlighter(SqlLexer)
         val initialDoc = TextDocument.fromString(largeSql)
         val initialStats = highlighter.update(initialDoc)
         assertEquals(30_001, initialStats.linesRelexed)

@@ -1,4 +1,9 @@
-package com.mysteriouszero.mind.editor.core
+package com.mysteriouszero.mind.feature.editor.language
+
+import com.mysteriouszero.mind.editor.core.BracketMatcher
+import com.mysteriouszero.mind.editor.language.api.CompletionKind
+import com.mysteriouszero.mind.editor.language.api.DiagnosticSeverity
+import com.mysteriouszero.mind.editor.language.api.SchemaCompletionSource
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

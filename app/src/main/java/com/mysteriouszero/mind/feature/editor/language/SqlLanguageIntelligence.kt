@@ -1,4 +1,44 @@
-package com.mysteriouszero.mind.editor.core
+package com.mysteriouszero.mind.feature.editor.language
+
+import com.mysteriouszero.mind.editor.core.BracketMatch
+import com.mysteriouszero.mind.editor.core.BracketMatcher
+import com.mysteriouszero.mind.editor.core.EditorBufferOps
+import com.mysteriouszero.mind.editor.language.api.CompletionContext
+import com.mysteriouszero.mind.editor.language.api.CompletionItem
+import com.mysteriouszero.mind.editor.language.api.CompletionKind
+import com.mysteriouszero.mind.editor.language.api.DiagnosticSeverity
+import com.mysteriouszero.mind.editor.language.api.EditorDiagnostic
+import com.mysteriouszero.mind.editor.language.api.LanguageIntelligenceProvider
+import com.mysteriouszero.mind.editor.language.api.LanguageProvider
+import com.mysteriouszero.mind.editor.language.api.LineLexer
+import com.mysteriouszero.mind.editor.language.api.SchemaCompletionSource
+
+enum class SqlKeywordCasing {
+    UPPERCASE,
+    LOWERCASE,
+    PRESERVE,
+}
+
+data class SqlBeautifyOptions(
+    val tabSize: Int = 4,
+    val useSpaces: Boolean = true,
+    val keywordCasing: SqlKeywordCasing = SqlKeywordCasing.UPPERCASE,
+    val breakMajorClauses: Boolean = true,
+    val breakBeforeComma: Boolean = false,
+)
+
+data class SqlUglifyOptions(
+    val preserveComments: Boolean = false,
+)
+
+class SqlLanguageProvider(
+    profile: SqlDialectProfile = SqlDialectProfile.SQLITE,
+) : LanguageProvider {
+    private val sqlIntelligence = SqlLanguageIntelligence(profile)
+    override val languageId: String = sqlIntelligence.languageId
+    override val lexer: LineLexer = SqlLexer
+    override val intelligence: LanguageIntelligenceProvider = sqlIntelligence
+}
 
 data class SqlDialectProfile(
     val id: String,
@@ -444,9 +484,9 @@ class SqlLanguageIntelligence(
         options = SqlBeautifyOptions(tabSize = tabSize, useSpaces = useSpaces),
     )
 
-    override fun beautify(
+    fun beautify(
         text: CharSequence,
-        options: SqlBeautifyOptions,
+        options: SqlBeautifyOptions = SqlBeautifyOptions(),
     ): String {
         val raw = text.toString()
         if (raw.isBlank()) return raw
@@ -822,18 +862,18 @@ class SqlLanguageIntelligence(
         return sb.toString().trim()
     }
 
-    override fun uglify(
+    fun uglify(
         text: CharSequence,
-        options: SqlUglifyOptions,
+        options: SqlUglifyOptions = SqlUglifyOptions(),
     ): String = compactTokens(
         raw = text.toString(),
         options = options,
         preserveStatementLines = true,
     )
 
-    override fun minify(
+    fun minify(
         text: CharSequence,
-        options: SqlUglifyOptions,
+        options: SqlUglifyOptions = SqlUglifyOptions(),
     ): String = compactTokens(
         raw = text.toString(),
         options = options,

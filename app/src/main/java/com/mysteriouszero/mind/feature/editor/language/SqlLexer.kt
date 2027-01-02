@@ -1,38 +1,13 @@
-package com.mysteriouszero.mind.editor.core
+package com.mysteriouszero.mind.feature.editor.language
 
-enum class SqlTokenType {
-    KEYWORD,
-    FUNCTION,
-    TYPE,
-    STRING,
-    NUMBER,
-    COMMENT,
-    PARAMETER,
-    IDENTIFIER,
-    OPERATOR,
-    PUNCTUATION,
-    WHITESPACE,
-    UNKNOWN,
-}
+import com.mysteriouszero.mind.editor.language.api.LexToken
+import com.mysteriouszero.mind.editor.language.api.LexedLine
+import com.mysteriouszero.mind.editor.language.api.LexerLineState
+import com.mysteriouszero.mind.editor.language.api.LineLexer
+import com.mysteriouszero.mind.editor.language.api.TokenType
 
-data class SqlToken(
-    val start: Int,
-    val end: Int,
-    val type: SqlTokenType,
-)
-
-enum class LexerLineState {
-    NORMAL,
-    IN_BLOCK_COMMENT,
-    IN_SINGLE_QUOTE_STRING,
-    IN_DOUBLE_QUOTE_IDENTIFIER,
-}
-
-data class LexedLine(
-    val startState: LexerLineState,
-    val endState: LexerLineState,
-    val tokens: List<SqlToken>,
-)
+typealias SqlTokenType = TokenType
+typealias SqlToken = LexToken
 
 /**
  * Single-pass, line-stateful SQL lexer (SQLite-first) with zero regex allocations.

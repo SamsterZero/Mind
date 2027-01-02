@@ -1,8 +1,8 @@
 package com.mysteriouszero.mind.feature.editor.data
 
-import com.mysteriouszero.mind.editor.core.SqlBeautifyOptions
-import com.mysteriouszero.mind.editor.core.SqlKeywordCasing
-import com.mysteriouszero.mind.editor.core.SqlUglifyOptions
+import com.mysteriouszero.mind.feature.editor.language.SqlBeautifyOptions
+import com.mysteriouszero.mind.feature.editor.language.SqlKeywordCasing
+import com.mysteriouszero.mind.feature.editor.language.SqlUglifyOptions
 import com.mysteriouszero.mind.feature.editor.ui.EditorSession
 import java.io.File
 import java.nio.file.Files
