@@ -252,12 +252,17 @@ class EditorSession(
 
     private fun observeTextForHighlighting() {
         scope.launch {
-            combine(_activeTextFieldState, _benchmarkTextFieldState, _isSqlLanguageMode) { activeTab, bench, isSqlMode ->
-                Triple(bench != null, bench ?: activeTab, isSqlMode)
+            combine(
+                _activeTextFieldState,
+                _benchmarkTextFieldState,
+                _isSqlLanguageMode,
+                _dialectProfile,
+            ) { activeTab, bench, isSqlMode, dialectProfile ->
+                Triple(bench != null, bench ?: activeTab, isSqlMode to dialectProfile)
             }
-                .flatMapLatest { (isBenchmark, active, isSqlMode) ->
+                .flatMapLatest { (isBenchmark, active, modeAndDialect) ->
                     snapshotFlow {
-                        Triple(isBenchmark to isSqlMode, active.text, highlightRevision.incrementAndGet())
+                        Triple(isBenchmark to modeAndDialect, active.text, highlightRevision.incrementAndGet())
                     }
                 }
                 .distinctUntilChanged { old, new ->
@@ -426,26 +431,30 @@ class EditorSession(
         queryLanguage: String = "sql",
     ) {
         val isSql = isSqlQueryLanguage(queryLanguage)
-        if (_isSqlLanguageMode.value != isSql) {
-            if (isSql) {
-                userHighlighter.setLexer(SqlLexer)
-                benchmarkHighlighter.setLexer(SqlLexer)
-            } else {
-                userHighlighter.setLexer(null)
-                benchmarkHighlighter.setLexer(null)
-                _diagnostics.value = emptyList()
-                _bracketMatch.value = null
-                _completionItems.value = emptyList()
-            }
-            _isSqlLanguageMode.value = isSql
-        }
+        val wasSql = _isSqlLanguageMode.value
         if (isSql) {
             val baseProfile = SqlDialectProfile.forEngine(engineId)
             val profile = if (noBackslashEscapes) baseProfile.copy(allowBackslashEscapes = false) else baseProfile
-            if (profile != _dialectProfile.value) {
+            val dialectChanged = profile != _dialectProfile.value
+            if (!wasSql || dialectChanged) {
+                val dialectLexer = SqlLexer.forDialect(profile)
+                userHighlighter.setLexer(dialectLexer)
+                benchmarkHighlighter.setLexer(dialectLexer)
+            }
+            if (dialectChanged) {
                 languageIntelligence = SqlLanguageIntelligence(profile)
                 _dialectProfile.value = profile
             }
+            if (!wasSql) {
+                _isSqlLanguageMode.value = true
+            }
+        } else if (wasSql) {
+            userHighlighter.setLexer(null)
+            benchmarkHighlighter.setLexer(null)
+            _diagnostics.value = emptyList()
+            _bracketMatch.value = null
+            _completionItems.value = emptyList()
+            _isSqlLanguageMode.value = false
         }
     }
 

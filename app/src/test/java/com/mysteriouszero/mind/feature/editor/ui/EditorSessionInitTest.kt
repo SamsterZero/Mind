@@ -181,4 +181,43 @@ class EditorSessionInitTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `SQL dialects isolate keywords types comments and identifiers without mixing`() {
+        val sqliteLexer = com.mysteriouszero.mind.feature.editor.language.SqlLexer.forDialect(
+            com.mysteriouszero.mind.feature.editor.language.SqlDialectProfile.SQLITE,
+        )
+        val mysqlLexer = com.mysteriouszero.mind.feature.editor.language.SqlLexer.forDialect(
+            com.mysteriouszero.mind.feature.editor.language.SqlDialectProfile.MYSQL,
+        )
+        val pgLexer = com.mysteriouszero.mind.feature.editor.language.SqlLexer.forDialect(
+            com.mysteriouszero.mind.feature.editor.language.SqlDialectProfile.POSTGRESQL,
+        )
+
+        // PostgreSQL ILIKE and JSONB are not SQLite keywords/types
+        val pgLine = "SELECT ILIKE JSONB"
+        val pgTokens = pgLexer.lexLine(pgLine).tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(listOf(TokenType.KEYWORD, TokenType.KEYWORD, TokenType.TYPE), pgTokens.map { it.type })
+
+        val sqliteOnPg = sqliteLexer.lexLine(pgLine).tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(listOf(TokenType.KEYWORD, TokenType.IDENTIFIER, TokenType.IDENTIFIER), sqliteOnPg.map { it.type })
+
+        // MySQL SHOW and TINYTEXT and # comment are MySQL-specific
+        val mysqlLine = "SHOW TINYTEXT # note"
+        val mysqlTokens = mysqlLexer.lexLine(mysqlLine).tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(listOf(TokenType.KEYWORD, TokenType.TYPE, TokenType.COMMENT), mysqlTokens.map { it.type })
+
+        val sqliteOnMysql = sqliteLexer.lexLine("SHOW TINYTEXT").tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(listOf(TokenType.IDENTIFIER, TokenType.IDENTIFIER), sqliteOnMysql.map { it.type })
+
+        // SQLite PRAGMA and [col] bracket identifier do not apply to PostgreSQL
+        val sqliteBracket = sqliteLexer.lexLine("PRAGMA [user_id]").tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(listOf(TokenType.KEYWORD, TokenType.IDENTIFIER), sqliteBracket.map { it.type })
+
+        val pgBracket = pgLexer.lexLine("PRAGMA [user_id]").tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(
+            listOf(TokenType.IDENTIFIER, TokenType.PUNCTUATION, TokenType.IDENTIFIER, TokenType.PUNCTUATION),
+            pgBracket.map { it.type },
+        )
+    }
 }
