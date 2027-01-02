@@ -147,6 +147,10 @@ class EditorSession(
     private val _uglifyOptions = MutableStateFlow(SqlUglifyOptions())
     val uglifyOptions: StateFlow<SqlUglifyOptions> = _uglifyOptions.asStateFlow()
 
+    private var _currentDialectProfile: SqlDialectProfile = SqlDialectProfile.SQLITE
+    private val _isSqlLanguageMode = MutableStateFlow(true)
+    val isSqlLanguageMode: StateFlow<Boolean> = _isSqlLanguageMode.asStateFlow()
+
     private val formattingSaveMutex = Mutex()
     private var beautifyModifiedByUser = false
     private var uglifyModifiedByUser = false
@@ -412,10 +416,6 @@ class EditorSession(
             }
         }
     }
-
-    private var _currentDialectProfile: SqlDialectProfile = SqlDialectProfile.SQLITE
-    private val _isSqlLanguageMode = MutableStateFlow(true)
-    val isSqlLanguageMode: StateFlow<Boolean> = _isSqlLanguageMode.asStateFlow()
 
     fun setDialectEngine(
         engineId: String,
