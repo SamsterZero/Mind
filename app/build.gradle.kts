@@ -41,6 +41,11 @@ android {
 }
 
 dependencies {
+    implementation(project(":editor:core"))
+    implementation(project(":editor:language-api"))
+    implementation(project(":editor:language-runtime"))
+    implementation(project(":editor:ui"))
+
     // Android core
     implementation(libs.androidx.core.ktx)
 

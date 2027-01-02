@@ -24,3 +24,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Mind"
 include(":app")
+include(":editor:core")
+include(":editor:language-api")
+include(":editor:language-runtime")
+include(":editor:ui")
