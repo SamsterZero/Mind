@@ -31,7 +31,7 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 
 - **Language:** Kotlin (`2.5.0`)
 - **UI:** Jetpack Compose (Material 3, Compose BOM `2026.12.00`)
-- **Architecture:** Pure-Kotlin `editor.core` + `EditorSession` / `AndroidViewModel` + `DocumentDraftRepository`
+- **Architecture:** Modular `editor/*` (`core`, `language-api`, `language-runtime`, `ui`) + `database/*` (`api`, `common`, `runtime`, `drivers/{sqlite,postgresql,mysql,mariadb}`) + `app` ViewModels/UI (`EditorSession`, `DatabaseViewModel`, `DocumentDraftRepository`)
 - **Build System:** Gradle Kotlin DSL (AGP `9.5.3`)
 - **SDK Configuration:** `compileSdk` 37.2, `minSdk` 29, `targetSdk` 37 (JVM target 17; daemon toolchain 25)
 
@@ -41,8 +41,8 @@ An editor-centric native Android SQL client built with Kotlin and Jetpack Compos
 # Build debug APK
 ./gradlew assembleDebug
 
-# Run JVM unit tests (includes 1.7 MB incremental lexing, concurrency & ViewModel session tests)
-./gradlew testDebugUnitTest
+# Run JVM unit tests (Android + JVM database/editor modules)
+./gradlew testDebugUnitTest :database:api:test :database:common:test :database:runtime:test :database:drivers:postgresql:test :database:drivers:mysql:test :database:drivers:mariadb:test :editor:core:test :editor:language-api:test :editor:language-runtime:test
 
 # Run live PostgreSQL / MySQL / MariaDB integration tests (requires docker/podman compose)
 podman compose -f docker/docker-compose.test.yml up -d
@@ -60,7 +60,7 @@ MIND_DB_INTEGRATION=true ./gradlew testDebugUnitTest --tests "com.mysteriouszero
 Pull requests to `main` and pushes to `main` / `feat/**` are validated by [Android CI](.github/workflows/ci.yml) across five checks:
 
 1. **Gradle Wrapper Validation** (`gradle/actions/wrapper-validation`)
-2. **Kotlin Compile & Unit Tests** (`compileDebugKotlin testDebugUnitTest`)
+2. **Kotlin Compile & Unit Tests** (`compileDebugKotlin testDebugUnitTest` + JVM `:database:*:test` and `:editor:*:test`)
 3. **Assemble Debug APK** (`assembleDebug`)
 4. **Compile Instrumentation Tests** (`compileDebugAndroidTestKotlin`)
 5. **Android Lint** (`lintDebug`)

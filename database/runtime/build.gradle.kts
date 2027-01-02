@@ -8,7 +8,7 @@ kotlin {
 
 dependencies {
     api(project(":database:api"))
-    implementation(project(":database:common"))
+    api(project(":database:common"))
     api(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
 }

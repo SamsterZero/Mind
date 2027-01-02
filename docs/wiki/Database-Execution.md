@@ -1,6 +1,13 @@
 # Database Platform & Execution (Phases 2–5)
 
-Mind keeps database execution decoupled from `editor.core` behind `DatabaseExecutor` (`com.mysteriouszero.mind.feature.database.domain`), with `SqlExecutor` extending it for SQL-capable engines, `SqliteExecutor` as the local/in-memory reference driver, and `JdbcRelationalExecutor` powering remote PostgreSQL, MySQL, and MariaDB connections.
+Mind keeps database execution decoupled from `editor.core` and `app` UI across dedicated `database/*` Gradle modules:
+
+- **`:database:api`** (`com.mysteriouszero.mind.database.api`) — `DatabaseExecutor`, `SqlExecutor`, `DatabaseDriver`, capability interfaces, and shared models.
+- **`:database:common`** (`com.mysteriouszero.mind.database.common`) — `SqlStatementSplitter`, `DataExchange`, `JsonCodec`, and `CreateIndexSqlBuilder`.
+- **`:database:runtime`** (`com.mysteriouszero.mind.database.runtime`) — `DatabaseDriverRegistry` and `JdbcRelationalExecutor`.
+- **`:database:drivers:sqlite`** (`com.mysteriouszero.mind.database.drivers.sqlite`) — `SqliteExecutor` (`SqliteDriver`) and `SqliteRowIdentity` for local/in-memory SQLite.
+- **`:database:drivers:postgresql`** (`com.mysteriouszero.mind.database.drivers.postgresql`) — `PostgresDriver` and `SystemOrCustomCaSslSocketFactory`.
+- **`:database:drivers:mysql`** (`com.mysteriouszero.mind.database.drivers.mysql`) & **`:database:drivers:mariadb`** (`com.mysteriouszero.mind.database.drivers.mariadb`) — `MysqlDriver` and `MariadbDriver`.
 
 ## Platform & Driver Boundary
 
