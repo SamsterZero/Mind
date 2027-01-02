@@ -1,8 +1,8 @@
 package com.mysteriouszero.mind.editor.core
 
 /**
- * Pure-Kotlin editor state coordinator independent of Compose UI and Android APIs.
- * Manages [TextDocument], [TextSelection], [UndoManager], and [IncrementalHighlighter].
+ * Pure-Kotlin editor state coordinator independent of Compose UI, language lexers, and Android APIs.
+ * Manages [TextDocument], [TextSelection], and [UndoManager].
  */
 class EditorController(
     initialText: String = "",
@@ -15,11 +15,7 @@ class EditorController(
     var selection: TextSelection = TextSelection.Zero
         private set
 
-    val highlighter = IncrementalHighlighter()
     private val undoManager = UndoManager()
-
-    var lastHighlightStats: HighlightUpdateStats = highlighter.update(document)
-        private set
 
     val canUndo: Boolean get() = undoManager.canUndo
     val canRedo: Boolean get() = undoManager.canRedo
@@ -57,20 +53,10 @@ class EditorController(
         val selAfter = (newSelection ?: TextSelection(safeStart + replacement.length))
             .clamped(oldDoc.length - (safeEnd - safeStart) + replacement.length)
 
-        val oldStartLine = oldDoc.offsetToPosition(safeStart).line
-        val oldEndLine = oldDoc.offsetToPosition(safeEnd).line
-
         val newDoc = oldDoc.applyEdit(edit)
-        val newEndLine = newDoc.offsetToPosition(safeStart + replacement.length).line
 
         document = newDoc
         selection = selAfter
-        lastHighlightStats = highlighter.updateRange(
-            document = newDoc,
-            startLine = oldStartLine,
-            oldEndLine = oldEndLine,
-            newEndLine = newEndLine,
-        )
 
         if (recordUndo) {
             undoManager.record(
@@ -152,21 +138,9 @@ class EditorController(
     }
 
     private fun applyInverseOrRedo(edit: TextEdit, targetSelection: TextSelection) {
-        val oldDoc = document
-        val oldStartLine = oldDoc.offsetToPosition(edit.start.coerceIn(0, oldDoc.length)).line
-        val oldEndLine = oldDoc.offsetToPosition(edit.end.coerceIn(0, oldDoc.length)).line
-
-        val newDoc = oldDoc.applyEdit(edit)
-        val newEndLine = newDoc.offsetToPosition((edit.start + edit.replacement.length).coerceIn(0, newDoc.length)).line
-
+        val newDoc = document.applyEdit(edit)
         document = newDoc
         selection = targetSelection.clamped(newDoc.length)
-        lastHighlightStats = highlighter.updateRange(
-            document = newDoc,
-            startLine = oldStartLine,
-            oldEndLine = oldEndLine,
-            newEndLine = newEndLine,
-        )
     }
 
     private fun indentSelectedLines(): Boolean {

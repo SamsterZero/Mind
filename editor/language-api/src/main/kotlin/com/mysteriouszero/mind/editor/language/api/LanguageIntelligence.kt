@@ -1,4 +1,7 @@
-package com.mysteriouszero.mind.editor.core
+package com.mysteriouszero.mind.editor.language.api
+
+import com.mysteriouszero.mind.editor.core.BracketMatch
+import com.mysteriouszero.mind.editor.core.BracketMatcher
 
 enum class CompletionKind {
     KEYWORD,
@@ -46,33 +49,9 @@ data class EditorDiagnostic(
     val severity: DiagnosticSeverity = DiagnosticSeverity.WARNING,
 )
 
-data class BracketMatch(
-    val openOffset: Int,
-    val closeOffset: Int,
-    val isMatched: Boolean,
-)
-
-enum class SqlKeywordCasing {
-    UPPERCASE,
-    LOWERCASE,
-    PRESERVE,
-}
-
-data class SqlBeautifyOptions(
-    val tabSize: Int = 4,
-    val useSpaces: Boolean = true,
-    val keywordCasing: SqlKeywordCasing = SqlKeywordCasing.UPPERCASE,
-    val breakMajorClauses: Boolean = true,
-    val breakBeforeComma: Boolean = false,
-)
-
-data class SqlUglifyOptions(
-    val preserveComments: Boolean = false,
-)
-
 /**
  * Pure-Kotlin extension point for editor language intelligence (completion,
- * diagnostics, formatting, and bracket matching) decoupled from database drivers.
+ * diagnostics, formatting, and bracket matching).
  */
 interface LanguageIntelligenceProvider {
     val languageId: String
@@ -95,23 +74,18 @@ interface LanguageIntelligenceProvider {
         useSpaces: Boolean = true,
     ): String
 
-    fun beautify(
-        text: CharSequence,
-        options: SqlBeautifyOptions = SqlBeautifyOptions(),
-    ): String = format(text, options.tabSize, options.useSpaces)
-
-    fun uglify(
-        text: CharSequence,
-        options: SqlUglifyOptions = SqlUglifyOptions(),
-    ): String = text.toString()
-
-    fun minify(
-        text: CharSequence,
-        options: SqlUglifyOptions = SqlUglifyOptions(),
-    ): String = uglify(text, options)
-
     fun matchBracket(
         text: CharSequence,
         cursorOffset: Int,
     ): BracketMatch? = BracketMatcher.findMatch(text, cursorOffset)
+}
+
+/**
+ * Language bundle combining an optional [LineLexer] and [LanguageIntelligenceProvider]
+ * for a given [languageId].
+ */
+interface LanguageProvider {
+    val languageId: String
+    val lexer: LineLexer? get() = null
+    val intelligence: LanguageIntelligenceProvider? get() = null
 }

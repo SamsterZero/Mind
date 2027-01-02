@@ -1,76 +1,37 @@
-package com.mysteriouszero.mind.editor.core
+package com.mysteriouszero.mind.editor.language.runtime
 
-/**
- * Diagnostics returned by [IncrementalHighlighter.update] to verify and profile
- * how many lines were re-lexed after an edit.
- */
-data class HighlightUpdateStats(
-    val linesRelexed: Int,
-    val totalLines: Int,
-)
-
-/**
- * Immutable snapshot of lexed lines and document line offsets for safe,
- * lock-free reading on the UI thread while lexing runs on a background dispatcher.
- */
-class HighlightSnapshot(
-    val document: TextDocument,
-    val lines: List<LexedLine>,
-    val stats: HighlightUpdateStats,
-    val revision: Long = 0L,
-) {
-    fun tokensInRange(startOffset: Int, endOffset: Int): List<SqlToken> {
-        if (document.length == 0 || startOffset >= endOffset) return emptyList()
-        val firstLine = document.offsetToPosition(startOffset).line
-        val lastLine = document.offsetToPosition(endOffset.coerceAtMost(document.length)).line
-        val result = ArrayList<SqlToken>()
-        for (line in firstLine..lastLine) {
-            if (line !in lines.indices) continue
-            val lineStart = document.lineStartOffset(line)
-            for (token in lines[line].tokens) {
-                if (token.type == SqlTokenType.WHITESPACE) continue
-                val absStart = lineStart + token.start
-                val absEnd = lineStart + token.end
-                if (absEnd > startOffset && absStart < endOffset) {
-                    result.add(SqlToken(absStart, absEnd, token.type))
-                }
-            }
-        }
-        return result
-    }
-
-    companion object {
-        val Empty = HighlightSnapshot(
-            document = TextDocument.Empty,
-            lines = emptyList(),
-            stats = HighlightUpdateStats(0, 1),
-        )
-    }
-}
+import com.mysteriouszero.mind.editor.core.TextDocument
+import com.mysteriouszero.mind.editor.language.api.HighlightSnapshot
+import com.mysteriouszero.mind.editor.language.api.HighlightUpdateStats
+import com.mysteriouszero.mind.editor.language.api.LexToken
+import com.mysteriouszero.mind.editor.language.api.LexedLine
+import com.mysteriouszero.mind.editor.language.api.LexerLineState
+import com.mysteriouszero.mind.editor.language.api.LineLexer
+import com.mysteriouszero.mind.editor.language.api.TokenType
 
 /**
  * Maintains per-line cached [LexedLine] results for a [TextDocument].
- * On edits, finds the changed line span in O(log L) using the previous [TextDocument]
- * without re-scanning the old text, re-lexes from `startLine`, and stops as soon as
- * the outgoing [LexerLineState] converges with the previous cache.
+ * Supports plain-text mode when [lexer] is `null`.
  */
 class IncrementalHighlighter(
-    private var lexer: LineLexer = SqlLexer,
+    private var lexer: LineLexer? = null,
 ) {
     private val cachedLines = ArrayList<LexedLine>()
     private var lastDocument: TextDocument? = null
 
     val lineCount: Int get() = cachedLines.size
 
-    fun setLexer(newLexer: LineLexer, document: TextDocument? = null): HighlightUpdateStats? {
-        if (lexer.languageId == newLexer.languageId) return null
+    fun setLexer(newLexer: LineLexer?, document: TextDocument? = null): HighlightUpdateStats? {
+        if (lexer?.languageId == newLexer?.languageId && (lexer == null) == (newLexer == null)) {
+            return null
+        }
         lexer = newLexer
         cachedLines.clear()
         lastDocument = null
         return document?.let { rebuildAll(it) }
     }
 
-    fun tokensForLine(line: Int): List<SqlToken> {
+    fun tokensForLine(line: Int): List<LexToken> {
         if (line !in cachedLines.indices) return emptyList()
         return cachedLines[line].tokens
     }
@@ -82,12 +43,18 @@ class IncrementalHighlighter(
     ): HighlightSnapshot =
         HighlightSnapshot(
             document = document,
-            lines = cachedLines.toList(),
+            lines = if (lexer == null) emptyList() else cachedLines.toList(),
             stats = stats,
             revision = revision,
         )
 
     fun update(document: TextDocument): HighlightUpdateStats {
+        if (lexer == null) {
+            cachedLines.clear()
+            lastDocument = document
+            return HighlightUpdateStats(linesRelexed = 0, totalLines = document.lineCount)
+        }
+
         val prevDoc = lastDocument
         if (prevDoc != null && prevDoc.text == document.text) {
             return HighlightUpdateStats(linesRelexed = 0, totalLines = document.lineCount)
@@ -132,6 +99,13 @@ class IncrementalHighlighter(
         oldEndLine: Int,
         newEndLine: Int,
     ): HighlightUpdateStats {
+        val activeLexer = lexer
+        if (activeLexer == null) {
+            cachedLines.clear()
+            lastDocument = document
+            return HighlightUpdateStats(linesRelexed = 0, totalLines = document.lineCount)
+        }
+
         val newLineCount = document.lineCount
         val lineDelta = newEndLine - oldEndLine
 
@@ -166,7 +140,7 @@ class IncrementalHighlighter(
         var line = startLine.coerceAtLeast(0)
         while (line < newLineCount) {
             val prevCached = cachedLines[line]
-            val lexed = lexer.lexLine(document.lineText(line), state)
+            val lexed = activeLexer.lexLine(document.lineText(line), state)
             cachedLines[line] = lexed
             linesRelexed++
 
@@ -184,27 +158,24 @@ class IncrementalHighlighter(
         return HighlightUpdateStats(linesRelexed = linesRelexed, totalLines = newLineCount)
     }
 
-    /**
-     * Returns document-relative [SqlToken]s for lines overlapping [startOffset, endOffset).
-     */
     fun tokensInRange(
         document: TextDocument,
         startOffset: Int,
         endOffset: Int,
-    ): List<SqlToken> {
-        if (document.length == 0 || startOffset >= endOffset) return emptyList()
+    ): List<LexToken> {
+        if (lexer == null || document.length == 0 || startOffset >= endOffset) return emptyList()
         val firstLine = document.offsetToPosition(startOffset).line
         val lastLine = document.offsetToPosition(endOffset.coerceAtMost(document.length)).line
-        val result = ArrayList<SqlToken>()
+        val result = ArrayList<LexToken>()
         for (line in firstLine..lastLine) {
             if (line !in cachedLines.indices) continue
             val lineStart = document.lineStartOffset(line)
             for (token in cachedLines[line].tokens) {
-                if (token.type == SqlTokenType.WHITESPACE) continue
+                if (token.type == TokenType.WHITESPACE) continue
                 val absStart = lineStart + token.start
                 val absEnd = lineStart + token.end
                 if (absEnd > startOffset && absStart < endOffset) {
-                    result.add(SqlToken(absStart, absEnd, token.type))
+                    result.add(LexToken(absStart, absEnd, token.type))
                 }
             }
         }
@@ -212,11 +183,17 @@ class IncrementalHighlighter(
     }
 
     private fun rebuildAll(document: TextDocument): HighlightUpdateStats {
+        val activeLexer = lexer
+        if (activeLexer == null) {
+            cachedLines.clear()
+            lastDocument = document
+            return HighlightUpdateStats(linesRelexed = 0, totalLines = document.lineCount)
+        }
         cachedLines.clear()
         cachedLines.ensureCapacity(document.lineCount)
         var state = LexerLineState.NORMAL
         for (line in 0 until document.lineCount) {
-            val lexed = lexer.lexLine(document.lineText(line), state)
+            val lexed = activeLexer.lexLine(document.lineText(line), state)
             cachedLines.add(lexed)
             state = lexed.endState
         }

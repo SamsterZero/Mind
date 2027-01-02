@@ -1,5 +1,11 @@
 package com.mysteriouszero.mind.editor.core
 
+data class BracketMatch(
+    val openOffset: Int,
+    val closeOffset: Int,
+    val isMatched: Boolean,
+)
+
 /**
  * Comment- and string-aware bracket matcher for `()`, `[]`, and `{}`.
  */
