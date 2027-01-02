@@ -39,10 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import com.mysteriouszero.mind.feature.database.domain.AttachedDatabaseInfo
-import com.mysteriouszero.mind.feature.database.domain.DatabaseProperties
-import com.mysteriouszero.mind.feature.database.domain.ForeignKeyViolation
-import com.mysteriouszero.mind.feature.database.domain.IntegrityCheckResult
+import com.mysteriouszero.mind.database.api.AttachedDatabaseInfo
+import com.mysteriouszero.mind.database.api.DatabaseProperties
+import com.mysteriouszero.mind.database.api.ForeignKeyViolation
+import com.mysteriouszero.mind.database.api.IntegrityCheckResult
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

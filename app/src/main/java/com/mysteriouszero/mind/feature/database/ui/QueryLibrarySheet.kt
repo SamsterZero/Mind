@@ -55,7 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
-import com.mysteriouszero.mind.feature.database.domain.SqlDialect
+import com.mysteriouszero.mind.database.common.SqlDialect
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

@@ -1,8 +1,8 @@
 package com.mysteriouszero.mind.feature.database.data
 
-import com.mysteriouszero.mind.feature.database.domain.JsonCodec
+import com.mysteriouszero.mind.database.common.JsonCodec
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
-import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
+import com.mysteriouszero.mind.database.api.cleanDatabaseDisplayName
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files

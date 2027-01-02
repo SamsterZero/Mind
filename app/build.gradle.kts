@@ -46,6 +46,14 @@ dependencies {
     implementation(project(":editor:language-runtime"))
     implementation(project(":editor:ui"))
 
+    implementation(project(":database:api"))
+    implementation(project(":database:common"))
+    implementation(project(":database:runtime"))
+    implementation(project(":database:drivers:sqlite"))
+    implementation(project(":database:drivers:postgresql"))
+    implementation(project(":database:drivers:mysql"))
+    implementation(project(":database:drivers:mariadb"))
+
     // Android core
     implementation(libs.androidx.core.ktx)
 
@@ -66,10 +74,6 @@ dependencies {
 
     // Navigation
     implementation(libs.androidx.navigation.compose)
-
-    // Relational database drivers (PostgreSQL, MySQL/MariaDB)
-    implementation(libs.postgres.jdbc)
-    implementation(libs.mariadb.jdbc)
 
     // Unit testing
     testImplementation(libs.junit)

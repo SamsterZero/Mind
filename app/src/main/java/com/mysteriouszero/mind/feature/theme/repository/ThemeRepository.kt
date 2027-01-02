@@ -1,6 +1,6 @@
 package com.mysteriouszero.mind.feature.theme.repository
 
-import com.mysteriouszero.mind.feature.database.domain.JsonCodec
+import com.mysteriouszero.mind.database.common.JsonCodec
 import com.mysteriouszero.mind.feature.theme.engine.ThemeValidator
 import com.mysteriouszero.mind.feature.theme.model.AppearanceMode
 import com.mysteriouszero.mind.feature.theme.model.ThemePreset

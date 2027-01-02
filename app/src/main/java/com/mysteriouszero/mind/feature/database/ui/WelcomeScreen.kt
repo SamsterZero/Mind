@@ -52,7 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.R
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
-import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
+import com.mysteriouszero.mind.database.api.cleanDatabaseDisplayName
 
 @Composable
 fun WelcomeScreen(

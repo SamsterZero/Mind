@@ -3,7 +3,7 @@ package com.mysteriouszero.mind.feature.editor.data
 import com.mysteriouszero.mind.feature.editor.language.SqlBeautifyOptions
 import com.mysteriouszero.mind.feature.editor.language.SqlKeywordCasing
 import com.mysteriouszero.mind.feature.editor.language.SqlUglifyOptions
-import com.mysteriouszero.mind.feature.database.domain.JsonCodec
+import com.mysteriouszero.mind.database.common.JsonCodec
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files

@@ -62,16 +62,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysteriouszero.mind.core.designsystem.LocalMindColors
-import com.mysteriouszero.mind.feature.database.domain.CellValue
-import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
-import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
-import com.mysteriouszero.mind.feature.database.domain.DatabaseConnectionInfo
-import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
-import com.mysteriouszero.mind.feature.database.domain.QueryExecutionSummary
-import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.database.api.CellValue
+import com.mysteriouszero.mind.database.common.DataExchangeFormat
+import com.mysteriouszero.mind.database.api.DatabaseCapabilities
+import com.mysteriouszero.mind.database.api.DatabaseConnectionInfo
+import com.mysteriouszero.mind.database.api.DatabaseEngine
+import com.mysteriouszero.mind.database.api.QueryExecutionSummary
+import com.mysteriouszero.mind.database.api.QueryResult
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
-import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
-import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
+import com.mysteriouszero.mind.database.api.cleanDatabaseDisplayName
+import com.mysteriouszero.mind.database.api.SqlParameterValue
 
 @Composable
 fun QueryResultsPanel(

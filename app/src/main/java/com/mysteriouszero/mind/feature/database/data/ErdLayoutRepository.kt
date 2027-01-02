@@ -1,7 +1,7 @@
 package com.mysteriouszero.mind.feature.database.data
 
 import com.mysteriouszero.mind.feature.database.domain.ErdPoint
-import com.mysteriouszero.mind.feature.database.domain.JsonCodec
+import com.mysteriouszero.mind.database.common.JsonCodec
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files

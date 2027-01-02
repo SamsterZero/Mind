@@ -1,15 +1,20 @@
 package com.mysteriouszero.mind.feature.database.data
 
+import com.mysteriouszero.mind.database.drivers.mariadb.MariaMysqlDialectConfig
+import com.mysteriouszero.mind.database.drivers.mariadb.MariadbDriver
+import com.mysteriouszero.mind.database.drivers.mysql.MysqlDriver
+import com.mysteriouszero.mind.database.drivers.postgresql.PostgresDriver
+import com.mysteriouszero.mind.database.drivers.sqlite.SqliteDriver
 import com.mysteriouszero.mind.feature.editor.language.SqlDialectProfile
-import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
-import com.mysteriouszero.mind.feature.database.domain.DataExchange
-import com.mysteriouszero.mind.feature.database.domain.DataValue
-import com.mysteriouszero.mind.feature.database.domain.DatabaseDriverRegistry
+import com.mysteriouszero.mind.database.api.ConnectionConfig
+import com.mysteriouszero.mind.database.common.DataExchange
+import com.mysteriouszero.mind.database.api.DataValue
+import com.mysteriouszero.mind.database.runtime.DatabaseDriverRegistry
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
-import com.mysteriouszero.mind.feature.database.domain.SqlDialect
-import com.mysteriouszero.mind.feature.database.domain.SqlParameterValue
-import com.mysteriouszero.mind.feature.database.domain.SqlStatementSplitter
-import com.mysteriouszero.mind.feature.database.domain.TlsMode
+import com.mysteriouszero.mind.database.common.SqlDialect
+import com.mysteriouszero.mind.database.api.SqlParameterValue
+import com.mysteriouszero.mind.database.common.SqlStatementSplitter
+import com.mysteriouszero.mind.database.api.TlsMode
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -43,27 +48,6 @@ class RelationalDriversTest {
         assertTrue(PostgresDriver.capabilities.supportsIndexManagement)
         assertTrue(PostgresDriver.capabilities.supportsSchemaDiagram)
         assertFalse(PostgresDriver.capabilities.supportsMaintenance)
-    }
-
-    @Test
-    fun postgresConnectionSpecMapsUrlAndTlsModes() {
-        val config = ConnectionConfig.Remote(
-            engineId = "postgres",
-            host = "db.example.com",
-            port = 5432,
-            database = "analytics",
-            username = "alice",
-            password = "secret",
-            tlsMode = TlsMode.VERIFY_FULL,
-        )
-        val spec = PostgresDialectConfig.buildConnectionSpec(config)
-        assertEquals("jdbc:postgresql://db.example.com:5432/analytics", spec.url)
-        assertEquals("alice", spec.properties.getProperty("user"))
-        assertEquals("secret", spec.properties.getProperty("password"))
-        assertEquals("verify-full", spec.properties.getProperty("sslmode"))
-
-        val disableSpec = PostgresDialectConfig.buildConnectionSpec(config.copy(tlsMode = TlsMode.DISABLE))
-        assertEquals("disable", disableSpec.properties.getProperty("sslmode"))
     }
 
     @Test

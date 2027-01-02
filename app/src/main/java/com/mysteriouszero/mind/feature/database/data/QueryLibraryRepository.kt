@@ -1,6 +1,6 @@
 package com.mysteriouszero.mind.feature.database.data
 
-import com.mysteriouszero.mind.feature.database.domain.JsonCodec
+import com.mysteriouszero.mind.database.common.JsonCodec
 import com.mysteriouszero.mind.feature.database.domain.QueryHistoryEntry
 import com.mysteriouszero.mind.feature.database.domain.SavedQuery
 import java.io.File

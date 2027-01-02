@@ -12,8 +12,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mysteriouszero.mind.core.designsystem.MindTheme
-import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
+import com.mysteriouszero.mind.database.api.CreateIndexRequest
+import com.mysteriouszero.mind.database.api.DatabaseObjectField
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
