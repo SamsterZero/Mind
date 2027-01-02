@@ -1,6 +1,7 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.5.0"
+coroutines = "1.9.0"
 
 coreKtx = "1.20.0"
 activityCompose = "1.13.1"
@@ -45,6 +46,9 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 # Relational database drivers
 postgres-jdbc = { group = "org.postgresql", name = "postgresql", version.ref = "postgresJdbc" }
 mariadb-jdbc = { group = "org.mariadb.jdbc", name = "mariadb-java-client", version.ref = "mariadbJdbc" }
+
+# Coroutines
+kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
