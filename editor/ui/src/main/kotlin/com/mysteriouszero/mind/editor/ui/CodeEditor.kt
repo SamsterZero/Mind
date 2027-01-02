@@ -147,40 +147,75 @@ fun CodeEditor(
             val insertedLen = insertedRange.length
             val origLen = origRange.length
 
-            // Auto-indent on newline
-            if (preferences.autoIndent && origLen == 0 && insertedLen == 1 &&
-                asCharSequence()[insertedRange.start] == '\n'
-            ) {
-                val indent = SmartEditHelper.leadingIndentAt(originalText, origRange.start)
-                if (indent.isNotEmpty()) {
-                    val afterNewline = insertedRange.end
-                    replace(afterNewline, afterNewline, indent)
-                    selection = TextRange(afterNewline + indent.length)
-                }
-                return@InputTransformation
-            }
+            val isSingleCharAppend = insertedLen == origLen + 1 &&
+                insertedRange.end > insertedRange.start &&
+                (
+                    origLen == 0 ||
+                        asCharSequence().subSequence(insertedRange.start, insertedRange.end - 1).toString() ==
+                        originalText.subSequence(origRange.start, origRange.end).toString()
+                    )
 
-            // Auto-close or skip-over delimiter pairs
-            if (preferences.autoClosePairs && origLen == 0 && insertedLen == 1) {
-                val ch = asCharSequence()[insertedRange.start]
+            if (isSingleCharAppend) {
+                val appendedIdx = insertedRange.end - 1
+                val ch = asCharSequence()[appendedIdx]
                 val after = insertedRange.end
-                if (SmartEditHelper.isClosingDelimiter(ch) && after < length && asCharSequence()[after] == ch) {
-                    delete(insertedRange.start, insertedRange.end)
-                    selection = TextRange(insertedRange.start + 1)
+
+                // Auto-indent on newline
+                if (preferences.autoIndent && ch == '\n') {
+                    val baseIndent = SmartEditHelper.leadingIndentAt(asCharSequence(), appendedIdx)
+                    val indent = SmartEditHelper.newlineIndentAt(asCharSequence(), appendedIdx, preferences)
+                    var prevNonWsIdx = appendedIdx - 1
+                    while (prevNonWsIdx >= 0 && (asCharSequence()[prevNonWsIdx] == ' ' || asCharSequence()[prevNonWsIdx] == '\t')) {
+                        prevNonWsIdx--
+                    }
+                    val prevNonWs = if (prevNonWsIdx >= 0 && asCharSequence()[prevNonWsIdx] != '\n') {
+                        asCharSequence()[prevNonWsIdx]
+                    } else {
+                        null
+                    }
+                    val betweenBrackets = prevNonWs != null &&
+                        after < length &&
+                        SmartEditHelper.isAutoPair(prevNonWs, asCharSequence()[after]) &&
+                        (prevNonWs == '{' || prevNonWs == '(')
+
+                    if (betweenBrackets) {
+                        val insertion = "$indent\n$baseIndent"
+                        replace(after, after, insertion)
+                        selection = TextRange(after + indent.length)
+                    } else if (indent.isNotEmpty()) {
+                        replace(after, after, indent)
+                        selection = TextRange(after + indent.length)
+                    }
                     return@InputTransformation
                 }
-                val closing = SmartEditHelper.matchingCloseFor(ch)
-                if (closing != null && SmartEditHelper.shouldAutoClose(asCharSequence(), insertedRange.start, ch)) {
-                    replace(after, after, closing.toString())
-                    selection = TextRange(after)
+
+                // Auto-close or skip-over delimiter pairs
+                if (preferences.autoClosePairs) {
+                    if (SmartEditHelper.isClosingDelimiter(ch) && after < length && asCharSequence()[after] == ch) {
+                        delete(appendedIdx, after)
+                        selection = TextRange(appendedIdx + 1)
+                        return@InputTransformation
+                    }
+                    val closing = SmartEditHelper.matchingCloseFor(ch)
+                    if (closing != null && SmartEditHelper.shouldAutoClose(asCharSequence(), appendedIdx, ch)) {
+                        replace(after, after, closing.toString())
+                        selection = TextRange(after)
+                    }
+                    return@InputTransformation
                 }
-                return@InputTransformation
             }
 
             // Delete matching empty pair on backspace
-            if (preferences.autoClosePairs && origLen == 1 && insertedLen == 0) {
-                val deletedChar = originalText[origRange.start]
-                val cursor = insertedRange.start
+            val isSingleCharDelete = origLen == insertedLen + 1 &&
+                origRange.end > origRange.start &&
+                (
+                    insertedLen == 0 ||
+                        asCharSequence().subSequence(insertedRange.start, insertedRange.end).toString() ==
+                        originalText.subSequence(origRange.start, origRange.end - 1).toString()
+                    )
+            if (preferences.autoClosePairs && isSingleCharDelete) {
+                val deletedChar = originalText[origRange.end - 1]
+                val cursor = insertedRange.end
                 if (cursor < length && SmartEditHelper.isAutoPair(deletedChar, asCharSequence()[cursor])) {
                     delete(cursor, cursor + 1)
                 }

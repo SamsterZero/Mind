@@ -19,9 +19,27 @@ object SmartEditHelper {
         return text.subSequence(lineStart, indentEnd).toString()
     }
 
+    fun newlineIndentAt(
+        text: CharSequence,
+        offset: Int,
+        preferences: EditorPreferences = EditorPreferences(),
+    ): String {
+        val baseIndent = leadingIndentAt(text, offset)
+        val clamped = offset.coerceIn(0, text.length)
+        var i = clamped - 1
+        while (i >= 0 && (text[i] == ' ' || text[i] == '\t')) i--
+        val prevNonWs = if (i >= 0 && text[i] != '\n') text[i] else null
+        return if (prevNonWs == '{' || prevNonWs == '(') {
+            baseIndent + preferences.indentUnit()
+        } else {
+            baseIndent
+        }
+    }
+
     fun matchingCloseFor(open: Char): Char? = when (open) {
         '(' -> ')'
         '[' -> ']'
+        '{' -> '}'
         '\'' -> '\''
         '"' -> '"'
         '`' -> '`'
@@ -29,7 +47,7 @@ object SmartEditHelper {
     }
 
     fun isClosingDelimiter(ch: Char): Boolean =
-        ch == ')' || ch == ']' || ch == '\'' || ch == '"' || ch == '`'
+        ch == ')' || ch == ']' || ch == '}' || ch == '\'' || ch == '"' || ch == '`'
 
     fun isAutoPair(open: Char, close: Char): Boolean =
         matchingCloseFor(open) == close
@@ -50,7 +68,7 @@ object SmartEditHelper {
         val prevChar = if (insertedOffset > 0) bufferText[insertedOffset - 1] else null
 
         val nextAllowsClose = nextChar == null || nextChar.isWhitespace() ||
-            nextChar == ')' || nextChar == ']' || nextChar == ',' || nextChar == ';'
+            nextChar == ')' || nextChar == ']' || nextChar == '}' || nextChar == ',' || nextChar == ';'
 
         if (!nextAllowsClose) return false
 
