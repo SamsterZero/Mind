@@ -196,10 +196,52 @@ data class SqlDialectProfile(
             types = MYSQL.types + setOf("INET4", "INET6", "UUID"),
         )
 
+        val CLICKHOUSE = SqlDialectProfile(
+            id = "clickhouse",
+            supportsBracketIdentifiers = false,
+            allowBackslashEscapes = true,
+            supportsHashLineComments = true,
+            keywords = setOf(
+                "SELECT", "FROM", "WHERE", "PREWHERE", "AND", "OR", "NOT", "IN",
+                "GLOBAL", "IS", "NULL", "AS", "DISTINCT", "ORDER", "BY", "ASC",
+                "DESC", "GROUP", "HAVING", "WITH", "TOTALS", "LIMIT", "OFFSET",
+                "BY", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "ANY",
+                "ALL", "ARRAY", "ON", "USING", "UNION", "EXCEPT", "INTERSECT",
+                "INSERT", "INTO", "VALUES", "FORMAT", "ALTER", "TABLE", "VIEW",
+                "MATERIALIZED", "DATABASE", "CREATE", "DROP", "TRUNCATE", "RENAME",
+                "ATTACH", "DETACH", "EXISTS", "IF", "ENGINE", "PARTITION", "PRIMARY",
+                "KEY", "SAMPLE", "FINAL", "SETTINGS", "TTL", "CODEC", "SYSTEM",
+                "OPTIMIZE", "DEDUPLICATE", "SHOW", "DESCRIBE", "EXPLAIN", "USE",
+                "KILL", "QUERY", "SYNC", "CASE", "WHEN", "THEN", "ELSE", "END",
+                "CAST", "LIKE", "ILIKE", "BETWEEN", "TRUE", "FALSE", "OVER",
+                "WINDOW",
+            ),
+            functions = setOf(
+                "COUNT", "COUNTIF", "SUM", "SUMIF", "AVG", "MIN", "MAX", "UNIQ",
+                "UNIQEXACT", "UNIQHLL12", "ARGMAX", "ARGMIN", "GROUPARRAY",
+                "GROUPUNIQARRAY", "ANY", "ANYLAST", "COALESCE", "IFNULL", "NULLIF",
+                "IF", "MULTI_IF", "LENGTH", "LOWER", "UPPER", "TRIM", "SUBSTRING",
+                "CONCAT", "REPLACEONE", "REPLACEALL", "SPLITBYCHAR", "ARRAYJOIN",
+                "NOW", "TODAY", "YESTERDAY", "TOSTARTOFHOUR",
+                "TOSTARTOFDAY", "TOSTARTOFMINUTE", "TODATE", "TODATETIME",
+                "TOSTRING", "TOINT64", "TOFLOAT64", "JSONEXTRACTSTRING",
+                "JSONEXTRACTINT", "VERSION",
+            ),
+            types = setOf(
+                "INT8", "INT16", "INT32", "INT64", "INT128", "INT256",
+                "UINT8", "UINT16", "UINT32", "UINT64", "UINT128", "UINT256",
+                "FLOAT32", "FLOAT64", "DECIMAL", "BOOLEAN", "BOOL", "STRING",
+                "FIXEDSTRING", "DATE", "DATE32", "DATETIME", "DATETIME64",
+                "UUID", "ENUM8", "ENUM16", "ARRAY", "MAP", "TUPLE", "NULLABLE",
+                "LOWCARDINALITY", "JSON", "IPV4", "IPV6",
+            ),
+        )
+
         fun forEngine(engineId: String): SqlDialectProfile = when (engineId.lowercase()) {
             "postgres", "postgresql" -> POSTGRESQL
             "mysql" -> MYSQL
             "mariadb" -> MARIADB
+            "clickhouse" -> CLICKHOUSE
             else -> SQLITE
         }
     }

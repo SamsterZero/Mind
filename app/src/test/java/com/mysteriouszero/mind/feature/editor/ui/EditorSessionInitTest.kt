@@ -219,5 +219,15 @@ class EditorSessionInitTest {
             listOf(TokenType.IDENTIFIER, TokenType.PUNCTUATION, TokenType.IDENTIFIER, TokenType.PUNCTUATION),
             pgBracket.map { it.type },
         )
+
+        // ClickHouse PREWHERE and UInt64 are ClickHouse-specific, not SQLite
+        val chLexer = com.mysteriouszero.mind.feature.editor.language.SqlLexer.forDialect(
+            com.mysteriouszero.mind.feature.editor.language.SqlDialectProfile.CLICKHOUSE,
+        )
+        val chTokens = chLexer.lexLine("PREWHERE UInt64").tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(listOf(TokenType.KEYWORD, TokenType.TYPE), chTokens.map { it.type })
+
+        val sqliteOnCh = sqliteLexer.lexLine("PREWHERE UInt64").tokens.filter { it.type != TokenType.WHITESPACE }
+        assertEquals(listOf(TokenType.IDENTIFIER, TokenType.IDENTIFIER), sqliteOnCh.map { it.type })
     }
 }

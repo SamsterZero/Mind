@@ -7,6 +7,7 @@ enum class SqlDialect {
     POSTGRESQL,
     MYSQL,
     MARIADB,
+    CLICKHOUSE,
     ;
 
     val isMysqlFamily: Boolean get() = this == MYSQL || this == MARIADB
@@ -16,6 +17,7 @@ enum class SqlDialect {
             "postgres", "postgresql" -> POSTGRESQL
             "mysql" -> MYSQL
             "mariadb" -> MARIADB
+            "clickhouse" -> CLICKHOUSE
             else -> SQLITE
         }
     }

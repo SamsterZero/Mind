@@ -178,7 +178,7 @@ class ClickhouseExecutor(
         )
         onCancelHook?.invoke { cancelActiveQuery() }
 
-        val statements = SqlStatementSplitter.split(sql, SqlDialect.POSTGRESQL)
+        val statements = SqlStatementSplitter.split(sql, SqlDialect.CLICKHOUSE)
         if (statements.isEmpty()) {
             return@withContext QueryExecutionSummary(emptyList(), 0L)
         }

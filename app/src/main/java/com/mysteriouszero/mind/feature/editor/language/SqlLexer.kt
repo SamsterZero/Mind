@@ -22,6 +22,7 @@ object SqlLexer : LineLexer {
     private val postgresLexer = DialectSqlLexer(SqlDialectProfile.POSTGRESQL)
     private val mysqlLexer = DialectSqlLexer(SqlDialectProfile.MYSQL)
     private val mariadbLexer = DialectSqlLexer(SqlDialectProfile.MARIADB)
+    private val clickhouseLexer = DialectSqlLexer(SqlDialectProfile.CLICKHOUSE)
 
     override val languageId: String = sqliteLexer.languageId
 
@@ -33,6 +34,7 @@ object SqlLexer : LineLexer {
         SqlDialectProfile.POSTGRESQL -> postgresLexer
         SqlDialectProfile.MYSQL -> mysqlLexer
         SqlDialectProfile.MARIADB -> mariadbLexer
+        SqlDialectProfile.CLICKHOUSE -> clickhouseLexer
         else -> DialectSqlLexer(profile)
     }
 }
