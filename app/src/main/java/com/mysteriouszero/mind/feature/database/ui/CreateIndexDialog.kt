@@ -51,10 +51,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mysteriouszero.mind.core.designsystem.LocalMindColors
 import com.mysteriouszero.mind.core.designsystem.MindCompactTextField
-import com.mysteriouszero.mind.feature.database.domain.CreateIndexFormState
-import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
-import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
+import com.mysteriouszero.mind.database.common.CreateIndexFormState
+import com.mysteriouszero.mind.database.api.CreateIndexRequest
+import com.mysteriouszero.mind.database.api.DatabaseEngine
+import com.mysteriouszero.mind.database.api.DatabaseObjectField
 
 @Composable
 fun CreateIndexDialog(
@@ -71,7 +71,7 @@ fun CreateIndexDialog(
     val isPhoneLayout = LocalConfiguration.current.screenWidthDp < 600
     val supportsPartialWhere = engineId != "mysql" && engineId != "mariadb"
     val validation = formState.validation
-    val previewSql = com.mysteriouszero.mind.feature.database.domain.CreateIndexSqlBuilder.buildPreviewSql(
+    val previewSql = com.mysteriouszero.mind.database.common.CreateIndexSqlBuilder.buildPreviewSql(
         formState.toRequest().copy(ifNotExists = false),
         engineId,
     )

@@ -76,23 +76,23 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysteriouszero.mind.feature.database.domain.CellValue
-import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
-import com.mysteriouszero.mind.feature.database.domain.CsvImportOptions
-import com.mysteriouszero.mind.feature.database.domain.DataExchangeFormat
-import com.mysteriouszero.mind.feature.database.domain.DataImportResult
-import com.mysteriouszero.mind.feature.database.domain.DataRecord
-import com.mysteriouszero.mind.feature.database.domain.DataValue
-import com.mysteriouszero.mind.feature.database.domain.DatabaseCapabilities
-import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
-import com.mysteriouszero.mind.feature.database.domain.DatabaseIndexInfo
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectDetails
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectField
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
-import com.mysteriouszero.mind.feature.database.domain.ImportAtomicityPolicy
-import com.mysteriouszero.mind.feature.database.domain.ObjectDataPage
-import com.mysteriouszero.mind.feature.database.domain.RecordKey
+import com.mysteriouszero.mind.database.api.CellValue
+import com.mysteriouszero.mind.database.api.CreateIndexRequest
+import com.mysteriouszero.mind.database.common.CsvImportOptions
+import com.mysteriouszero.mind.database.common.DataExchangeFormat
+import com.mysteriouszero.mind.database.api.DataImportResult
+import com.mysteriouszero.mind.database.api.DataRecord
+import com.mysteriouszero.mind.database.api.DataValue
+import com.mysteriouszero.mind.database.api.DatabaseCapabilities
+import com.mysteriouszero.mind.database.api.DatabaseEngine
+import com.mysteriouszero.mind.database.api.DatabaseIndexInfo
+import com.mysteriouszero.mind.database.api.DatabaseObject
+import com.mysteriouszero.mind.database.api.DatabaseObjectDetails
+import com.mysteriouszero.mind.database.api.DatabaseObjectField
+import com.mysteriouszero.mind.database.api.DatabaseObjectKind
+import com.mysteriouszero.mind.database.api.ImportAtomicityPolicy
+import com.mysteriouszero.mind.database.api.ObjectDataPage
+import com.mysteriouszero.mind.database.api.RecordKey
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -795,10 +795,11 @@ private fun ObjectDetailsPanel(
                 }
             }
         }
-            if (details.obj.kind == DatabaseObjectKind.TRIGGER && details.definitionSql != null) {
+            val definitionSql = details.definitionSql
+            if (details.obj.kind == DatabaseObjectKind.TRIGGER && definitionSql != null) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 Text(
-                    text = details.definitionSql,
+                    text = definitionSql,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

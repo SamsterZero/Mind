@@ -11,7 +11,7 @@ Thank you for your interest in contributing to **Mind**!
 2. **Make your changes** following the project's Kotlin and Jetpack Compose conventions.
 3. **Verify locally** before pushing:
    ```bash
-   ./gradlew testDebugUnitTest
+   ./gradlew testDebugUnitTest :database:api:test :database:common:test :database:runtime:test :database:drivers:postgresql:test :database:drivers:mysql:test :database:drivers:mariadb:test :editor:core:test :editor:language-api:test :editor:language-runtime:test
    ./gradlew lintDebug
    ```
 4. **Open a Pull Request** targeting `main` and fill out the [Pull Request Template](.github/PULL_REQUEST_TEMPLATE.md).

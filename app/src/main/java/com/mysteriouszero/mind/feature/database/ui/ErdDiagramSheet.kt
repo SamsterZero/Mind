@@ -69,14 +69,14 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mysteriouszero.mind.feature.database.domain.AnchorSide
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
+import com.mysteriouszero.mind.database.api.DatabaseObject
 import com.mysteriouszero.mind.feature.database.domain.ErdEndSymbol
 import com.mysteriouszero.mind.feature.database.domain.ErdLayoutEngine
 import com.mysteriouszero.mind.feature.database.domain.ErdLayoutMetrics
 import com.mysteriouszero.mind.feature.database.domain.ErdPoint
-import com.mysteriouszero.mind.feature.database.domain.RelationshipCardinality
-import com.mysteriouszero.mind.feature.database.domain.SchemaDiagram
-import com.mysteriouszero.mind.feature.database.domain.SchemaTableNode
+import com.mysteriouszero.mind.database.api.RelationshipCardinality
+import com.mysteriouszero.mind.database.api.SchemaDiagram
+import com.mysteriouszero.mind.database.api.SchemaTableNode
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)

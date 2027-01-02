@@ -1,11 +1,12 @@
 package com.mysteriouszero.mind.feature.database.data
 
+import com.mysteriouszero.mind.database.drivers.sqlite.SqliteExecutor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.mysteriouszero.mind.feature.database.domain.CreateIndexRequest
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObject
-import com.mysteriouszero.mind.feature.database.domain.DatabaseObjectKind
-import com.mysteriouszero.mind.feature.database.domain.QueryResult
+import com.mysteriouszero.mind.database.api.CreateIndexRequest
+import com.mysteriouszero.mind.database.api.DatabaseObject
+import com.mysteriouszero.mind.database.api.DatabaseObjectKind
+import com.mysteriouszero.mind.database.api.QueryResult
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

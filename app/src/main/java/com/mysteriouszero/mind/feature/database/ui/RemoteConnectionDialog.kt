@@ -39,11 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import com.mysteriouszero.mind.feature.database.domain.ConnectionConfig
-import com.mysteriouszero.mind.feature.database.domain.DatabaseEngine
+import com.mysteriouszero.mind.database.api.ConnectionConfig
+import com.mysteriouszero.mind.database.api.DatabaseEngine
 import com.mysteriouszero.mind.feature.database.domain.RecentConnection
-import com.mysteriouszero.mind.feature.database.domain.TlsMode
-import com.mysteriouszero.mind.feature.database.domain.cleanDatabaseDisplayName
+import com.mysteriouszero.mind.database.api.TlsMode
+import com.mysteriouszero.mind.database.api.cleanDatabaseDisplayName
 
 @Composable
 fun RemoteConnectionDialog(

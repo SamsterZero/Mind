@@ -1,5 +1,12 @@
 package com.mysteriouszero.mind.feature.database.domain
 
+import com.mysteriouszero.mind.database.api.DatabaseObject
+import com.mysteriouszero.mind.database.api.DatabaseObjectField
+import com.mysteriouszero.mind.database.api.DatabaseObjectKind
+import com.mysteriouszero.mind.database.api.RelationshipCardinality
+import com.mysteriouszero.mind.database.api.SchemaDiagram
+import com.mysteriouszero.mind.database.api.SchemaRelationship
+import com.mysteriouszero.mind.database.api.SchemaTableNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue

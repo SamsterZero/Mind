@@ -15,11 +15,11 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mysteriouszero.mind.core.designsystem.MindTheme
-import com.mysteriouszero.mind.feature.database.data.SqliteExecutor
+import com.mysteriouszero.mind.database.drivers.sqlite.SqliteExecutor
 import com.mysteriouszero.mind.feature.database.domain.ErdLayoutEngine
 import com.mysteriouszero.mind.feature.database.domain.ErdLayoutMetrics
 import com.mysteriouszero.mind.feature.database.domain.ErdPoint
-import com.mysteriouszero.mind.feature.database.domain.RelationshipCardinality
+import com.mysteriouszero.mind.database.api.RelationshipCardinality
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
