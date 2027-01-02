@@ -22,7 +22,7 @@ class IncrementalHighlighter(
     val lineCount: Int get() = cachedLines.size
 
     fun setLexer(newLexer: LineLexer?, document: TextDocument? = null): HighlightUpdateStats? {
-        if (lexer?.languageId == newLexer?.languageId && (lexer == null) == (newLexer == null)) {
+        if (lexer === newLexer) {
             return null
         }
         lexer = newLexer

@@ -2,6 +2,8 @@ package com.mysteriouszero.mind.editor.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -108,6 +112,7 @@ fun CodeEditor(
     val renderWithGlass = gutterGlassRenderer ?: defaultRenderer
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var isFocused by remember { mutableStateOf(false) }
 
     val verticalScroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
@@ -116,6 +121,31 @@ fun CodeEditor(
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val topPaddingPx = with(density) { topContentPadding.toPx() }
+    val bottomPaddingPx = with(density) { bottomContentPadding.toPx() }
+    val verticalBringIntoViewSpec = remember(topPaddingPx, bottomPaddingPx) {
+        OverlayAwareBringIntoViewSpec(
+            topObstructionPx = topPaddingPx,
+            bottomObstructionPx = bottomPaddingPx,
+        )
+    }
+
+    LaunchedEffect(viewportHeightPx, topPaddingPx, bottomPaddingPx, isFocused) {
+        if (!isFocused || viewportHeightPx <= 0) return@LaunchedEffect
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        val textLen = layout.layoutInput.text.length
+        val offset = state.selection.end.coerceIn(0, textLen)
+        val line = layout.getLineForOffset(offset)
+        val caretTopInViewport = topPaddingPx + layout.getLineTop(line) - verticalScroll.value
+        val caretHeight = (layout.getLineBottom(line) - layout.getLineTop(line)).coerceAtLeast(1f)
+        val delta = verticalBringIntoViewSpec.calculateScrollDistance(
+            offset = caretTopInViewport,
+            size = caretHeight,
+            containerSize = viewportHeightPx.toFloat(),
+        )
+        if (kotlin.math.abs(delta) > 0.5f) {
+            verticalScroll.scrollBy(delta)
+        }
+    }
     val digitCount = GutterMetrics.digitCount(snapshot.document.lineCount)
 
     val gutterWidth = remember(digitCount, density) {
@@ -144,81 +174,32 @@ fun CodeEditor(
             if (changes.changeCount != 1) return@InputTransformation
             val insertedRange = changes.getRange(0)
             val origRange = changes.getOriginalRange(0)
-            val insertedLen = insertedRange.length
-            val origLen = origRange.length
-
-            val isSingleCharAppend = insertedLen == origLen + 1 &&
-                insertedRange.end > insertedRange.start &&
-                (
-                    origLen == 0 ||
-                        asCharSequence().subSequence(insertedRange.start, insertedRange.end - 1).toString() ==
-                        originalText.subSequence(origRange.start, origRange.end).toString()
-                    )
-
-            if (isSingleCharAppend) {
-                val appendedIdx = insertedRange.end - 1
-                val ch = asCharSequence()[appendedIdx]
-                val after = insertedRange.end
-
-                // Auto-indent on newline
-                if (preferences.autoIndent && ch == '\n') {
-                    val baseIndent = SmartEditHelper.leadingIndentAt(asCharSequence(), appendedIdx)
-                    val indent = SmartEditHelper.newlineIndentAt(asCharSequence(), appendedIdx, preferences)
-                    var prevNonWsIdx = appendedIdx - 1
-                    while (prevNonWsIdx >= 0 && (asCharSequence()[prevNonWsIdx] == ' ' || asCharSequence()[prevNonWsIdx] == '\t')) {
-                        prevNonWsIdx--
-                    }
-                    val prevNonWs = if (prevNonWsIdx >= 0 && asCharSequence()[prevNonWsIdx] != '\n') {
-                        asCharSequence()[prevNonWsIdx]
-                    } else {
-                        null
-                    }
-                    val betweenBrackets = prevNonWs != null &&
-                        after < length &&
-                        SmartEditHelper.isAutoPair(prevNonWs, asCharSequence()[after]) &&
-                        (prevNonWs == '{' || prevNonWs == '(')
-
-                    if (betweenBrackets) {
-                        val insertion = "$indent\n$baseIndent"
-                        replace(after, after, insertion)
-                        selection = TextRange(after + indent.length)
-                    } else if (indent.isNotEmpty()) {
-                        replace(after, after, indent)
-                        selection = TextRange(after + indent.length)
-                    }
-                    return@InputTransformation
+            when (
+                val action = resolveSmartEditAction(
+                    originalText = originalText,
+                    originalSelection = originalSelection,
+                    currentText = asCharSequence(),
+                    origRange = origRange,
+                    insertedRange = insertedRange,
+                    preferences = preferences,
+                )
+            ) {
+                is SmartEditAction.AutoIndent -> {
+                    replace(action.insertAt, action.insertAt, action.insertion)
+                    selection = TextRange(action.cursorOffset)
                 }
-
-                // Auto-close or skip-over delimiter pairs
-                if (preferences.autoClosePairs) {
-                    if (SmartEditHelper.isClosingDelimiter(ch) && after < length && asCharSequence()[after] == ch) {
-                        delete(appendedIdx, after)
-                        selection = TextRange(appendedIdx + 1)
-                        return@InputTransformation
-                    }
-                    val closing = SmartEditHelper.matchingCloseFor(ch)
-                    if (closing != null && SmartEditHelper.shouldAutoClose(asCharSequence(), appendedIdx, ch)) {
-                        replace(after, after, closing.toString())
-                        selection = TextRange(after)
-                    }
-                    return@InputTransformation
+                is SmartEditAction.SkipClosing -> {
+                    delete(action.deleteStart, action.deleteEnd)
+                    selection = TextRange(action.cursorOffset)
                 }
-            }
-
-            // Delete matching empty pair on backspace
-            val isSingleCharDelete = origLen == insertedLen + 1 &&
-                origRange.end > origRange.start &&
-                (
-                    insertedLen == 0 ||
-                        asCharSequence().subSequence(insertedRange.start, insertedRange.end).toString() ==
-                        originalText.subSequence(origRange.start, origRange.end - 1).toString()
-                    )
-            if (preferences.autoClosePairs && isSingleCharDelete) {
-                val deletedChar = originalText[origRange.end - 1]
-                val cursor = insertedRange.end
-                if (cursor < length && SmartEditHelper.isAutoPair(deletedChar, asCharSequence()[cursor])) {
-                    delete(cursor, cursor + 1)
+                is SmartEditAction.AutoClose -> {
+                    replace(action.insertAt, action.insertAt, action.closing.toString())
+                    selection = TextRange(action.cursorOffset)
                 }
+                is SmartEditAction.DeleteEmptyPair -> {
+                    delete(action.deleteStart, action.deleteEnd)
+                }
+                SmartEditAction.None -> Unit
             }
         }
     }
@@ -340,12 +321,14 @@ fun CodeEditor(
                             handleColor = themeColors.cursor,
                             backgroundColor = themeColors.selection,
                         ),
+                        LocalBringIntoViewSpec provides verticalBringIntoViewSpec,
                     ) {
                         BasicTextField(
                             state = state,
                             enabled = enabled,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .onFocusChanged { isFocused = it.isFocused }
                                 .verticalScroll(verticalScroll)
                                 .padding(
                                     top = topContentPadding,
@@ -466,4 +449,128 @@ private fun KeyEvent.toKeyChordOrNull(): KeyChord? {
         shift = isShiftPressed,
         alt = isAltPressed,
     )
+}
+
+internal sealed interface SmartEditAction {
+    data class AutoIndent(
+        val insertAt: Int,
+        val insertion: String,
+        val cursorOffset: Int,
+    ) : SmartEditAction
+
+    data class SkipClosing(
+        val deleteStart: Int,
+        val deleteEnd: Int,
+        val cursorOffset: Int,
+    ) : SmartEditAction
+
+    data class AutoClose(
+        val insertAt: Int,
+        val closing: Char,
+        val cursorOffset: Int,
+    ) : SmartEditAction
+
+    data class DeleteEmptyPair(
+        val deleteStart: Int,
+        val deleteEnd: Int,
+    ) : SmartEditAction
+
+    data object None : SmartEditAction
+}
+
+internal fun resolveSmartEditAction(
+    originalText: CharSequence,
+    originalSelection: TextRange,
+    currentText: CharSequence,
+    origRange: TextRange,
+    insertedRange: TextRange,
+    preferences: EditorPreferences,
+): SmartEditAction {
+    if (!originalSelection.collapsed) return SmartEditAction.None
+
+    val insertedLen = insertedRange.length
+    val origLen = origRange.length
+
+    val isSingleCharAppend = insertedLen == origLen + 1 &&
+        insertedRange.end > insertedRange.start &&
+        (
+            origLen == 0 ||
+                currentText.subSequence(insertedRange.start, insertedRange.end - 1).toString() ==
+                originalText.subSequence(origRange.start, origRange.end).toString()
+            )
+
+    if (isSingleCharAppend) {
+        val appendedIdx = insertedRange.end - 1
+        val ch = currentText[appendedIdx]
+        val after = insertedRange.end
+
+        if (preferences.autoIndent && ch == '\n') {
+            val baseIndent = SmartEditHelper.leadingIndentAt(currentText, appendedIdx)
+            val indent = SmartEditHelper.newlineIndentAt(currentText, appendedIdx, preferences)
+            var prevNonWsIdx = appendedIdx - 1
+            while (prevNonWsIdx >= 0 && (currentText[prevNonWsIdx] == ' ' || currentText[prevNonWsIdx] == '\t')) {
+                prevNonWsIdx--
+            }
+            val prevNonWs = if (prevNonWsIdx >= 0 && currentText[prevNonWsIdx] != '\n') {
+                currentText[prevNonWsIdx]
+            } else {
+                null
+            }
+            val betweenBrackets = prevNonWs != null &&
+                after < currentText.length &&
+                SmartEditHelper.isAutoPair(prevNonWs, currentText[after]) &&
+                (prevNonWs == '{' || prevNonWs == '(')
+
+            return if (betweenBrackets) {
+                SmartEditAction.AutoIndent(
+                    insertAt = after,
+                    insertion = "$indent\n$baseIndent",
+                    cursorOffset = after + indent.length,
+                )
+            } else if (indent.isNotEmpty()) {
+                SmartEditAction.AutoIndent(
+                    insertAt = after,
+                    insertion = indent,
+                    cursorOffset = after + indent.length,
+                )
+            } else {
+                SmartEditAction.None
+            }
+        }
+
+        if (preferences.autoClosePairs) {
+            if (SmartEditHelper.isClosingDelimiter(ch) && after < currentText.length && currentText[after] == ch) {
+                return SmartEditAction.SkipClosing(
+                    deleteStart = appendedIdx,
+                    deleteEnd = after,
+                    cursorOffset = appendedIdx + 1,
+                )
+            }
+            val closing = SmartEditHelper.matchingCloseFor(ch)
+            if (closing != null && SmartEditHelper.shouldAutoClose(currentText, appendedIdx, ch)) {
+                return SmartEditAction.AutoClose(
+                    insertAt = after,
+                    closing = closing,
+                    cursorOffset = after,
+                )
+            }
+        }
+        return SmartEditAction.None
+    }
+
+    val isSingleCharDelete = origLen == insertedLen + 1 &&
+        origRange.end > origRange.start &&
+        (
+            insertedLen == 0 ||
+                currentText.subSequence(insertedRange.start, insertedRange.end).toString() ==
+                originalText.subSequence(origRange.start, origRange.end - 1).toString()
+            )
+    if (preferences.autoClosePairs && isSingleCharDelete) {
+        val deletedChar = originalText[origRange.end - 1]
+        val cursor = insertedRange.end
+        if (cursor < currentText.length && SmartEditHelper.isAutoPair(deletedChar, currentText[cursor])) {
+            return SmartEditAction.DeleteEmptyPair(deleteStart = cursor, deleteEnd = cursor + 1)
+        }
+    }
+    return SmartEditAction.None
 }

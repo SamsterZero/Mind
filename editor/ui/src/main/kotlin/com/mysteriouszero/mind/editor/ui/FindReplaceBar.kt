@@ -57,7 +57,17 @@ fun FindReplaceBar(
             placeholder = { Text(placeholder) },
             singleLine = true,
             modifier = fieldModifier,
-            trailingIcon = trailing,
+            trailingIcon = trailing?.let {
+                {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(end = 6.dp),
+                    ) {
+                        it()
+                    }
+                }
+            },
         )
     },
 ) {

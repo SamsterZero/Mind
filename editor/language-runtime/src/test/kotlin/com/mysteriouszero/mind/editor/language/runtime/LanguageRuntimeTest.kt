@@ -76,4 +76,29 @@ class LanguageRuntimeTest {
         assertNull(session.activeProvider)
         assertTrue(plain.tokensInRange(0, doc.length).isEmpty())
     }
+
+    @Test
+    fun `setLexer replaces instance with same languageId and skips invalidation for identical instance`() {
+        val secondLexerSameId = object : LineLexer {
+            override val languageId: String = "mock-lang"
+            override fun lexLine(line: CharSequence, initialState: LexerLineState): LexedLine {
+                val tokens = if (line.isEmpty()) emptyList() else listOf(LexToken(0, line.length, TokenType.STRING))
+                return LexedLine(initialState, LexerLineState.NORMAL, tokens)
+            }
+        }
+
+        val doc = TextDocument.fromString("alpha\nbeta")
+        val highlighter = IncrementalHighlighter(wordLexer)
+        highlighter.update(doc)
+        assertEquals(listOf(TokenType.KEYWORD), highlighter.tokensForLine(0).map { it.type })
+
+        // Supplying the same lexer instance again must not invalidate cache
+        assertNull(highlighter.setLexer(wordLexer, doc))
+        assertEquals(listOf(TokenType.KEYWORD), highlighter.tokensForLine(0).map { it.type })
+
+        // Supplying a different lexer instance with the same languageId must invalidate and re-lex
+        val stats = highlighter.setLexer(secondLexerSameId, doc)
+        assertEquals(2, stats?.linesRelexed)
+        assertEquals(listOf(TokenType.STRING), highlighter.tokensForLine(0).map { it.type })
+    }
 }
