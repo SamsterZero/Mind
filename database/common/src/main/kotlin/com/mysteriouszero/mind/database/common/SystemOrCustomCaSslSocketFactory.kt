@@ -1,4 +1,4 @@
-package com.mysteriouszero.mind.database.drivers.postgresql
+package com.mysteriouszero.mind.database.common
 
 import java.io.ByteArrayInputStream
 import java.net.InetAddress
@@ -10,9 +10,8 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 
 /**
- * SSLSocketFactory for PostgreSQL `VERIFY_CA` and `VERIFY_FULL` modes.
- * Uses the system default TrustManager when no custom PEM certificate is supplied
- * (avoiding pgjdbc's desktop-only `~/.postgresql/root.crt` lookup on Android),
+ * SSLSocketFactory for `VERIFY_CA` and `VERIFY_FULL` modes.
+ * Uses the system default TrustManager when no custom PEM certificate is supplied,
  * or trusts the supplied PEM CA certificate(s) when [caPem] is provided.
  */
 class SystemOrCustomCaSslSocketFactory(

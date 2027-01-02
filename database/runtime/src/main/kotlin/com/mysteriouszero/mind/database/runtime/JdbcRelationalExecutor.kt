@@ -2,6 +2,7 @@ package com.mysteriouszero.mind.database.runtime
 
 import com.mysteriouszero.mind.database.api.CellValue
 import com.mysteriouszero.mind.database.api.ConnectionConfig
+import com.mysteriouszero.mind.database.api.ConnectionTestProvider
 import com.mysteriouszero.mind.database.api.CreateIndexRequest
 import com.mysteriouszero.mind.database.common.CreateIndexSqlBuilder
 import com.mysteriouszero.mind.database.common.DataExchange
@@ -101,7 +102,8 @@ class JdbcRelationalExecutor(
     DatabaseDataProvider,
     DatabaseIndexProvider,
     DatabaseIndexManager,
-    DatabaseDiagramProvider {
+    DatabaseDiagramProvider,
+    ConnectionTestProvider {
 
     private val mutex = Mutex()
     private val activeStatement = AtomicReference<Statement?>(null)
@@ -115,7 +117,7 @@ class JdbcRelationalExecutor(
     private val _activeConnection = MutableStateFlow<DatabaseConnectionInfo?>(null)
     override val activeConnection: StateFlow<DatabaseConnectionInfo?> = _activeConnection.asStateFlow()
 
-    suspend fun testConnection(config: ConnectionConfig.Remote): Result<String> = withContext(ioDispatcher) {
+    override suspend fun testConnection(config: ConnectionConfig.Remote): Result<String> = withContext(ioDispatcher) {
         runCatching {
             val driver = dialect.createDriver()
             val conn = dialect.connectWithFallback(driver, config)
